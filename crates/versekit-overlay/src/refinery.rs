@@ -270,11 +270,14 @@ mod tests {
     fn without_a_grab_the_notice_of_the_running_reading_is_not_let_out() {
         let folder = versekit_core::testdir::fresh("overlay-raffinerie-abgriff");
         let home = folder.to_string_lossy().into_owned();
-        let paths = Paths::new(versekit_core::paths::Host::new(
-            versekit_core::pypath::Flavor::native(),
-            &[(versekit_core::envvars::ENV_HOME, home.as_str())],
-            &home,
-        ));
+        let paths = Paths::new(
+            versekit_core::paths::Host::new(
+                versekit_core::pypath::Flavor::native(),
+                &[(versekit_core::envvars::ENV_HOME, home.as_str())],
+                &home,
+            )
+            .with_drives(&[]),
+        );
         let (tx, rx) = mpsc::channel();
         let grabbed = Arc::new(AtomicBool::new(false));
         if versekit_core::screen_grab::game_rect().is_none() {

@@ -1060,6 +1060,34 @@ fn failures(ui: &mut Ui, scheme: &Scheme, failed: &mut [bool; 2]) {
     }
 }
 
+/// What the shopping list still has to get, counted as the page counts it: the lines of the bill for the ships,
+/// ship by ship, the open parts from the shops, and the ships the bill cannot say anything about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ToGet {
+    pub open: usize,
+    pub by_ship: Vec<(String, usize)>,
+    pub from_shops: usize,
+    pub without_slot_data: Vec<String>,
+}
+
+pub(crate) fn to_get(fleet: &Map, basket: &Basket, sources: &dyn Sources) -> ToGet {
+    let bill = cart::invoice(fleet, sources);
+    let (still, _) = bill.of_ships();
+    let mut by_ship: Vec<(String, usize)> = Vec::new();
+    for line in &still {
+        match by_ship.last_mut() {
+            Some((ship, count)) if *ship == line.ship => *count += 1,
+            _ => by_ship.push((line.ship.clone(), 1)),
+        }
+    }
+    ToGet {
+        open: still.len(),
+        by_ship,
+        from_shops: basket::lines(basket, sources).iter().filter(|l| !l.done).count(),
+        without_slot_data: bill.without_slot_data,
+    }
+}
+
 /// The page with the sources it computes from.
 fn page(
     ui: &mut Ui,
@@ -1091,9 +1119,7 @@ fn page(
     let mut open: Vec<Line> = Vec::new();
     if has_ships {
         let bill = cart::invoice(&view.fleet, sources);
-        let mut all: Vec<Line> = bill.lines.iter().filter(|l| l.origin != Origin::Notepad).cloned().collect();
-        cart::bill_order(&mut all);
-        let (done, still): (Vec<Line>, Vec<Line>) = all.iter().cloned().partition(|l| l.done);
+        let (still, done) = bill.of_ships();
         // The head counts what is still to do, not what was once planned; without anything open the card is
         // called after the ships.
         let head = if still.is_empty() {
@@ -1109,7 +1135,7 @@ fn page(
         widgets::card(ui, scheme, |ui| {
             widgets::card_title(ui, scheme, &head);
             failures(ui, scheme, &mut failed);
-            if all.is_empty() {
+            if still.is_empty() && done.is_empty() {
                 // Ships whose slots are unknown are no ships "as the factory built them": then only the note stands.
                 if bill.without_slot_data.is_empty() {
                     if from_shops {
@@ -1910,6 +1936,18 @@ mod tests {
         (texts(&output.shapes), over)
     }
 
+    /// The head of the page and the tile ([`to_get`]) say the same number for the same hangar.
+    #[test]
+    fn the_head_of_the_page_counts_what_the_tile_counts() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let mut state = ShoppingState::default();
+        let (shown, _) = draw(&context(), &mut state, 900.0);
+        let counted = to_get(&state.view.fleet, &state.view.basket, &Sample);
+        let head = tf("s_ek_kopf", &[("n", Arg::from(counted.open)), ("schiffe", Arg::from(counted.by_ship.len()))]);
+        assert!(shown.contains(&head), "{head:?}: {shown:?}");
+    }
+
     #[test]
     fn the_sample_bill_shows_ships_positions_sum_and_route() {
         let _language = crate::language_lock();
@@ -2195,7 +2233,7 @@ mod tests {
         // test failed now and then in the full run. Written again until the time differs.
         let foreign = parse(r#"{"format": 1, "schiffe": [], "wunsch": [{"name": "Carrack"}]}"#);
         let seen = state.view.fleet_seen;
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let end = std::time::Instant::now() + crate::wait_limit();
         loop {
             assert!(hangar::write(&file, &foreign));
             if file_time(&file) != seen || std::time::Instant::now() > end {
@@ -2268,7 +2306,7 @@ mod tests {
         assert!(view.job.is_some(), "the first frame starts the lookup");
         let asked = view.asked.get(reference).copied().expect("asked");
         // Wait for the lookup (the tests ask no net: it ends without a result).
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while view.job.is_some() && std::time::Instant::now() < end {
             frame(&ctx, |ui| view.poll(ui));
             std::thread::sleep(std::time::Duration::from_millis(20));

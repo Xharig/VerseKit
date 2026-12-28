@@ -1,0 +1,12 @@
+{
+  "ships": [
+    {
+      "shipType": {
+        "uexId": 18
+      }
+    }
+  ],
+  "startTerminal": {
+    "name": "Area 18"
+  }
+}

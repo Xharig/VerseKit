@@ -52,6 +52,13 @@ pub struct Place {
     pub more: i64,
 }
 
+impl Way {
+    /// The amount the way pays and whether it is only a base value; `None` where neither is known.
+    pub fn payout(&self) -> Option<(i64, bool)> {
+        self.reward.map(|amount| (amount, false)).or_else(|| self.reward_base.map(|amount| (amount, true)))
+    }
+}
+
 /// One way to a blueprint: a contract that gives it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Way {

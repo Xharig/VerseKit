@@ -414,6 +414,7 @@ fn the_thread_shows_the_number_while_the_pill_is_there_follows_it_and_clears_whe
         shipped: scan::SHIPPED_TEMPLATES.to_string(),
         own: OwnFiles::in_folder(|name| folder.join(name).to_string_lossy().into_owned()),
         mining: folder.join("fehlt.json").to_string_lossy().into_owned(),
+        rocks: folder.join("fehlt-steine.json").to_string_lossy().into_owned(),
     };
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = woken.clone();
@@ -469,6 +470,7 @@ fn a_stopped_watch_has_cleared_its_number_and_a_dead_thread_is_not_alive() {
         shipped: scan::SHIPPED_TEMPLATES.to_string(),
         own: OwnFiles::in_folder(|name| folder.join(name).to_string_lossy().into_owned()),
         mining: folder.join("fehlt.json").to_string_lossy().into_owned(),
+        rocks: folder.join("fehlt-steine.json").to_string_lossy().into_owned(),
     };
     let watch = Watch::start(Box::new(Nothing), files, fast(), Hint::default(), || {}).expect("thread");
     // Waits for the first look instead of a fixed time: under load a fixed wait can pass without one.
@@ -580,6 +582,7 @@ fn files_in(name: &str) -> Files {
         shipped: scan::SHIPPED_TEMPLATES.to_string(),
         own: OwnFiles::in_folder(|name| folder.join(name).to_string_lossy().into_owned()),
         mining: folder.join("fehlt.json").to_string_lossy().into_owned(),
+        rocks: folder.join("fehlt-steine.json").to_string_lossy().into_owned(),
     }
 }
 

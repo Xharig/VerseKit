@@ -24,7 +24,7 @@
 //! knows it and a backup leaves its lines out ([`without_in`], [`without_in_cfg`]).
 
 use std::ops::Range;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::remote::Host;
 use crate::basetool::secrets::{SecretError, SecretStore, SystemSecrets};
@@ -231,6 +231,80 @@ pub fn choose(paths: &Paths, folder: Option<&str>, pasted: Option<&Passphrase>) 
     Some(found)
 }
 
+/// Why a source holds no passphrase. It carries nothing of what stands there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lack {
+    NoFile,
+    NoEntry,
+    Empty,
+    /// An entry the game would not take ([`Passphrase::new`]).
+    Invalid,
+    Unreadable,
+}
+
+/// What [`choose`] finds, for the error report: the source of the passphrase, or why each source holds none. It
+/// never carries the passphrase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    Some(Source),
+    /// `profile` and `cfg` are `None` where the game runs on another computer and only the pasted one counts.
+    None {
+        profile: Option<Lack>,
+        pasted: Lack,
+        cfg: Option<Lack>,
+    },
+}
+
+/// The reason an entry with the text `value` is none, `Ok` where it is one.
+fn judged(value: &str) -> Result<(), Lack> {
+    if value.is_empty() { Err(Lack::Empty) } else { Passphrase::new(value).map(|_| ()).ok_or(Lack::Invalid) }
+}
+
+fn profile_holds(paths: &Paths, folder: Option<&str>) -> Result<(), Lack> {
+    let file = folder.and_then(|folder| crate::graphics::attribute_file(paths, Some(folder))).ok_or(Lack::NoFile)?;
+    let bytes = std::fs::read(file).map_err(|_| Lack::Unreadable)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let element = &text[element(text.as_bytes(), 0).ok_or(Lack::NoEntry)?];
+    let value_at = element.find("value=\"").ok_or(Lack::NoEntry)? + "value=\"".len();
+    let length = element[value_at..].find('"').ok_or(Lack::Invalid)?;
+    judged(&unescape(&element[value_at..value_at + length]))
+}
+
+fn pasted_holds(paths: &Paths, secrets: &dyn SecretStore) -> Result<(), Lack> {
+    if crate::testmode::on_copy(paths) {
+        return Err(Lack::NoEntry);
+    }
+    match secrets.load(SECRET) {
+        Ok(Some(text)) => judged(text.trim()),
+        Ok(None) => Err(Lack::NoEntry),
+        Err(_) => Err(Lack::Unreadable),
+    }
+}
+
+fn cfg_holds(folder: Option<&str>) -> Result<(), Lack> {
+    let folder = folder.ok_or(Lack::NoFile)?;
+    if !std::path::Path::new(folder).join(usercfg::FILE).is_file() {
+        return Err(Lack::NoFile);
+    }
+    judged(usercfg::value(folder, CVAR).ok_or(Lack::NoEntry)?.trim_matches('"'))
+}
+
+/// Where the passphrase the reader would send comes from, or why there is none ([`Found`]); in the order of
+/// [`choose`]. `elsewhere`: the game runs on another computer.
+pub fn look_up(paths: &Paths, folder: Option<&str>, secrets: &dyn SecretStore, elsewhere: bool) -> Found {
+    let folder = folder.filter(|f| !f.is_empty()).map(str::to_string).or_else(|| paths.game_folder());
+    let profile = (!elsewhere).then(|| profile_holds(paths, folder.as_deref()));
+    if profile == Some(Ok(())) {
+        return Found::Some(Source::Profile);
+    }
+    let Err(pasted) = pasted_holds(paths, secrets) else { return Found::Some(Source::Pasted) };
+    let cfg = (!elsewhere).then(|| cfg_holds(folder.as_deref()));
+    if cfg == Some(Ok(())) {
+        return Found::Some(Source::UserCfg);
+    }
+    Found::None { profile: profile.and_then(Result::err), pasted, cfg: cfg.and_then(Result::err) }
+}
+
 /// [`choose`] with the pasted one of the system's store, without its source.
 pub fn read(paths: &Paths, folder: Option<&str>) -> Option<Passphrase> {
     let pasted = load(paths, &SystemSecrets::from_host(&paths.host));
@@ -325,6 +399,30 @@ pub struct Offer {
     pub port: Option<u16>,
     /// Where the game runs ([`super::remote`]).
     pub host: Host,
+    /// Whether what was typed for this offer still stands, asked while its connection lasts.
+    pub stands: Stands,
+}
+
+/// Looks whether the address and the passphrase the player set are still those of an [`Offer`]. They are set in the
+/// settings, by this process of the program or by another one (the main window, while the overlay reads), so the
+/// look reads the settings; [`super::remote::changed`] only reaches its own process. Without a look it stands.
+#[derive(Clone, Default)]
+pub struct Stands(Option<Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl Stands {
+    pub fn look(look: impl Fn() -> bool + Send + Sync + 'static) -> Stands {
+        Stands(Some(Arc::new(look)))
+    }
+
+    pub fn holds(&self) -> bool {
+        self.0.as_ref().is_none_or(|look| look())
+    }
+}
+
+impl std::fmt::Debug for Stands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Stands(look)" } else { "Stands" })
+    }
 }
 
 /// The pasted passphrase as last loaded, with the [`STAMP`] of that moment.
@@ -360,9 +458,18 @@ impl Keeper {
     pub fn offer(&self) -> Offer {
         let typed = self.paths.setting(super::remote::SETTING).unwrap_or_default();
         let (host, port) = super::remote::resolve(&typed);
+        let stands = {
+            let paths = self.paths.working_copy();
+            let typed = typed.clone();
+            let stamp = paths.setting_int(STAMP, 0, None, None);
+            Stands::look(move || {
+                paths.setting(super::remote::SETTING).unwrap_or_default() == typed
+                    && paths.setting_int(STAMP, 0, None, None) == stamp
+            })
+        };
         // The game on another computer: what this one has of the game does not count, only the pasted passphrase.
         if host != Host::Here {
-            return Offer { passphrase: self.pasted(), port, host };
+            return Offer { passphrase: self.pasted(), port, host, stands };
         }
         let folder = self.paths.game_folder();
         if let Some(folder) = &folder
@@ -375,7 +482,7 @@ impl Keeper {
         let found = choose(&self.paths, folder.as_deref(), pasted.as_ref());
         let port =
             folder.as_deref().and_then(|folder| super::port_in(usercfg::value(folder, super::PORT_CVAR).as_deref()));
-        Offer { passphrase: found.map(|(passphrase, _)| passphrase), port, host }
+        Offer { passphrase: found.map(|(passphrase, _)| passphrase), port, host, stands }
     }
 }
 

@@ -6,6 +6,71 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.14.0 - 2026-12-28
+
+> Update 5.14.0 shows the same thing the same way everywhere: blueprints, rewards,
+> finances, stock and statistics match on the page, the overlay and the Stream Deck.
+> It also brings a new contract finder, coloured warning tiles with their own symbols,
+> a skeleton in the biometrics card and the way back to your own Stream Deck profile.
+
+### Added
+
+- **Long pages:** Search, filters and column heads stay at the top while only the list scrolls below them. After about one window height a button "Back to top" appears at the bottom right.
+- **Stream Deck, automatic switch and “Back” key:** When Star Citizen starts, your Stream Deck switches to the VerseKit profile by itself. The new “Back” key takes you back to your own profile. It replaces the long press on “VerseKit”, so install the new profile for it. You can switch the change off on the “Stream Deck” page.
+- **Stream Deck, “Open VerseKit profile” key:** Put the new key on your own profile, also as a step of a multi action. It opens the VerseKit profile, and “Back” takes you to your own again. It works without VerseKit running too.
+- **Stream Deck, more keys on small devices:** Mini, Neo, MK.2 and XL now also have the keys they were missing, for example scan angle, salvage modifiers, stance and role. They come with the new profile too.
+- **Joystick map, VKB Gladiator left:** The VKB Gladiator NXT EVO for the left hand now has a picture of its own too. VerseKit knows it by its name.
+- **Mining:** The QV Breaker Stations in Nyx are listed as a place of their own with Savrilium and Torite.
+- **Fleet analysis:** A new “Crafting / Fabrication” area and new ships such as the M60, Marauder and Hyūn. The data comes from Maluh.
+- **Trade routes from the Basetool, for members with a Basetool connection:** On the “Trade runs” tab of “Trade” you can search, save and fly the trade routes of the KRT Profit Basetool step by step, beside the calculation of VerseKit. This works once the Basetool releases them and you grant the permission for it under Basetool in the settings. Without a connection the page stays as it is.
+- **Setup asks for the data folder first:** On a new computer, VerseKit asks where your data should be kept and saves nothing before that. If the folder cannot be written to, it tells you why. Thanks to tpihl.
+- **Contract finder, new contracts:** Contracts of the newest patch carry the mark “New”, and a drop-down shows only the new ones of a game version.
+- **Menu:** Under General you can switch off that a jump to a page folds its menu group.
+
+### Changed
+
+- **Warning tiles:** The warning tiles for your ship now show green, yellow or red, with their own symbols and shorter, larger titles, on the Stream Deck too. Instead of “Minor on” and “Major on” they say “Warning” or “Critical”. No title disappears any more, the quantum drive included. The “Warning lamps” tile shows the symbol in every field. (Thanks to Lord Cyberus)
+- **Biometrics, new figure:** Instead of flat areas the card shows a skeleton in your colour. Hurt body parts light up in the colour of the medical bed; at low health the outline warns.
+- **Old Stream Deck profiles:** Instead of two notes, one now says for each device which VerseKit profile to keep and which can go.
+- **New “Changed game values” page:** one page without tabs and without a “Compare” button. At the top you choose “What is new in … compared with …”, below it are the search, the sections and cards with “old → new”; blue means better, yellow worse. A change many parts share stands in one box, and what existed before is no longer called “new” but “Now with” those values.
+- **Contract finder:** It is now one list with rank, reputation, payout, cooldown and your blueprints. Open a contract and you see first where to accept it and which rank and reputation you need, then what to do. Empty [CONTRACTOR] entries are gone. “Missions & log” is now called “Contract log” and sits right below. When a giver has several rank ladders, such as Covalex, the rank filter shows them apart.
+- **Less memory:** VerseKit needs noticeably less memory. Switching between LIVE and PTU needs far less too and no longer reads the game data anew every time.
+- **Stream Deck, more at a glance:** The CrimeStat key and the pilot dial show the level (“CS 1” to “CS 5”) instead of only “WANTED”. The ship field shows the maker and the weapons, the contract field shows the reward.
+- **Basetool:** VerseKit is ready for the Basetool's new catalogue permissions. Please connect once again when VerseKit asks you to.
+- **Error report:** It says why no telemetry passphrase was found, without showing it.
+- **Stream Deck:** The switch “Compact dials” is gone because the new dials no longer use it. Simple dials always show name and value.
+
+### Fixed
+
+- **Hangar and Basetool:** The sync no longer adds ships twice, and existing doubles are merged unless their outfit differs. VerseKit makes a copy of the hangar first. Linking also keeps the ship's name in the Basetool.
+- **Stream Deck:** The page now lists every device with a ready-made profile, even when it is not connected.
+- **Crafting:** For coolers, power plants and quantum drives the table of values now also shows cooling, power, speed and fuel use by quality.
+- **Trade, goods in pieces:** Goods you carry one by one in your hand in the game, such as the cryptokeys, are now counted in pieces instead of SCU. When only a city takes a good, the route says so.
+- **Selling goods carried by hand:** When you sell goods you carry in your hand, the statement shows the amount of money without the wrong “1 SCU”, and VerseKit no longer offers to take 1 SCU out of your stock.
+- **Crash on wake-up:** VerseKit no longer crashes when the display wakes up from power saving.
+- **Blueprints, sights are not magazines:** Sights, barrel and underbarrel attachments are no longer called “Magazine”. The overlay, the blueprint search, the filters, the progress and the crafting search now tell them apart.
+- **Shops:** The Axiom L-22 Repeater is no longer listed where only the ATVS Repeater is sold.
+- **Ship values, cargo:** The Anvil Auxilia shows its cargo of 2 SCU.
+- **Data folder:** An existing data folder is backed up before VerseKit takes it into use.
+- **Telemetry:** After the telemetry address changes, the old connection ends.
+- **Stream Deck, turning on game actions:** A line in your `user.cfg` that the game does not read no longer stops it. Thanks to Autobrake.
+- **Stream Deck, setup questions:** They no longer come twice, and you see beforehand which device they are for. The profiles carry the name of the device.
+- **Stream Deck, German dial names:** Four dials still had English names in the German Stream Deck app.
+- **Linux:** While the launcher patches, VerseKit no longer reads the game archive, also when the game lies outside `drive_c`. If the drive with your data is missing, VerseKit no longer writes to the system disk. The menu filter finds “Start on login”, and removing your data also clears the entries in the keyring. A security hole in a third-party component (zbus) is closed.
+- **Blueprints, one number everywhere:** The overlay, the blueprint catalogue, crafting and the Stream Deck now show the same number of blueprints. Blueprints you own are no longer hidden, even when there is no known way to get them. Ambiguous names and entries without a recipe or catalogue entry follow as “… of them”. The old name “Parallax” becomes “Parallax Energy Assault Rifle”. In the catalogue, blueprints without a catalogue entry have rows of their own, so “all”, “mine” and “missing” add up; while a second account plays, its name stands at its number. Reported by Morkhan.
+- **Finances, “today” is the same everywhere:** Home page, finances, overlay and Stream Deck name the same result. On the Stream Deck it is now called “Result” instead of “Revenue”.
+- **Reward and reputation:** Contract finder, blueprints, finances and Stream Deck name the same reward, with “approx.” on approximate values everywhere. The reputation is the giver's share everywhere.
+- **Stock and quantities:** Full terminals no longer count anywhere towards the value of your stock. Amounts in SCU and pieces, “Still to get” and the unit's demand read the same everywhere, and so does the number at a ship in the hangar.
+- **Statistics:** Tiles and pages show the same figures. “Last 7 days” means the same seven days everywhere, completed contracts and quantum jumps count your own only, and the contract log shows your local time.
+- **Stream Deck and Touch Portal:** The refinery key and the running contracts count like the page and the overlay. The start page and the contract log show as open exactly the contracts the overlay shows.
+- **Mining:** The page, the overlay and the stock say the same about a scanner number and an ore everywhere. The best refinery and the prices of parts match in every view.
+- **Executive hangar and refinery:** The page, the overlay, the Stream Deck and Touch Portal show the same phase and the same time left, also during the reset.
+- **Overlay, running contracts:** Several running contracts of the same title are all counted at once.
+- **Update check:** If GitHub does not answer in time once, VerseKit no longer reports that as an error. Thanks to Rhinopias.
+- **Main window:** On a busy computer it no longer freezes while it checks whether the game is running.
+- **Contract objectives:** Placeholders of the game such as “%ls” no longer show in the text.
+- **Stream Deck:** “Show keys” also works on the new keys, and warnings such as “not bound” now show there too.
+
 ## v5.13.2 - 2026-12-23
 
 > 5.13.2 fixes an error at the first start when Windows locks the folder

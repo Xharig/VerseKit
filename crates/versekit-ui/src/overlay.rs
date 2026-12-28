@@ -1351,7 +1351,7 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
                 .max_height(room)
                 .min_scrolled_height(room)
                 .auto_shrink([false, true]);
-            let shown = crate::widgets::scroll_area(content, s, area, |ui| contracts_bar(ui, view, out));
+            let shown = crate::widgets::scroll_area_bare(content, s, area, |ui| contracts_bar(ui, view, out));
             out.contracts_need = Some(shown.content_size.y - room);
         }
         let (refinery, bank) = if other { (view.refinery, view.bank) } else { (&[][..], &[][..]) };
@@ -1384,7 +1384,7 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
             content.add_space(4.0);
         }
         if finds || hints {
-            crate::widgets::scroll_area(
+            crate::widgets::scroll_area_bare(
                 content,
                 s,
                 ScrollArea::vertical().id_salt("overlay-zeilen").auto_shrink([false, false]),
@@ -1776,7 +1776,7 @@ fn dashboard_tiles(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, kept: f32, ou
         .max_height(room)
         .min_scrolled_height(room)
         .auto_shrink([false, true]);
-    crate::widgets::scroll_area(ui, s, area, |ui| tile_rows(ui, s, dashboard, &grid, width, out));
+    crate::widgets::scroll_area_bare(ui, s, area, |ui| tile_rows(ui, s, dashboard, &grid, width, out));
 }
 
 /// The rows of tiles of `grid`, `width` wide; each row is laid out as a whole and its tiles placed in it, so the gaps
@@ -1827,7 +1827,7 @@ fn value_row(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
         let time = ui.input(|i| i.time);
         crate::telemetry_board::lamp_board(ui, s, inner, lamps, time, false);
     } else {
-        let tint = if dim { s.sub } else { s.accent };
+        let tint = if dim { s.sub } else { crate::telemetry_board::symbol_colour(s, tile.gauge) };
         let symbol_rect =
             Rect::from_center_size(pos2(inner.left() + MINI_SYMBOL / 2.0, inner.center().y), Vec2::splat(MINI_SYMBOL));
         if let Some(symbol) = crate::icons::image(tile.icon, tint, MINI_SYMBOL) {
@@ -1907,7 +1907,8 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
         crate::telemetry_board::lamp_board(ui, s, board, lamps, time, false);
     } else {
         crate::telemetry_board::ring(ui, s, center, MINI_RING, tile.gauge);
-        if let Some(symbol) = crate::icons::image(tile.icon, if dim { s.sub } else { s.accent }, MINI_SYMBOL) {
+        let tint = if dim { s.sub } else { crate::telemetry_board::symbol_colour(s, tile.gauge) };
+        if let Some(symbol) = crate::icons::image(tile.icon, tint, MINI_SYMBOL) {
             symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(MINI_SYMBOL)));
         }
         // Placed without moving the cursor of the row: the row itself says where the next one starts.
@@ -2683,6 +2684,60 @@ mod tests {
 
     /// Pictures of the location in the overlay (the view with rows at the width of the report, and the small tiles)
     /// and in the overview, with made-up values, in one picture; kept where `VERSEKIT_PICTURES` names a folder.
+    /// The warning lamps of the ship in the overlay, green, amber, red and off, in small tiles and in rows; kept where
+    /// `VERSEKIT_PICTURES` names a folder.
+    #[test]
+    fn the_warning_values_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        use versekit_core::telemetry::catalog::{self, Reading};
+        use versekit_core::telemetry::look;
+        use versekit_core::telemetry::warnings::Limits;
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let scheme = dark_and_light()[0];
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let states = ["tm_c_normal", "tm_c_klein_an", "tm_c_gross_an", "tm_c_aus"];
+        let tiles: Vec<DashTile> = ["warn_shld", "warn_wpn", "warn_qdrv", "warn_radr"]
+            .into_iter()
+            .zip(states)
+            .map(|(key, state)| {
+                let entry = catalog::entry(key).expect("entry");
+                let reading = Reading::Choice(state);
+                DashTile {
+                    icon: catalog::icon(entry),
+                    name: entry.title(),
+                    value: catalog::short_in(language::current(), entry, &reading),
+                    gauge: look::gauge_or_none(entry, Some(&reading), &Limits::default()),
+                    lamps: None,
+                    whole: None,
+                    text: false,
+                }
+            })
+            .collect();
+        for (rows_view, size, file) in
+            [(false, vec2(264.0, 190.0), "overlay-kacheln.png"), (true, vec2(480.0, 190.0), "overlay-zeilen.png")]
+        {
+            let board = Dashboard {
+                presets: Vec::new(),
+                chosen: 0,
+                tiles: tiles.clone(),
+                waiting: None,
+                names: true,
+                rows: rows_view,
+            };
+            let mut shown = view(scheme, &rows, &status, Shown::Open);
+            shown.dashboard = Some(&board);
+            shown.parts = Parts::only(Pane::Dashboard);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            let image = frame(&ctx, scheme, size, 2.0, |ui| {
+                show(ui, &shown);
+            });
+            keep(&image, file);
+        }
+    }
+
     #[test]
     fn the_location_in_pictures() {
         use crate::test_picture::{dark_and_light, frame, keep};
@@ -3643,7 +3698,7 @@ mod tests {
     fn the_line_earned_today_has_no_button() {
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
-        let earned = crate::earned_today::Earned { net: 245_000, posts: Vec::new() };
+        let earned = crate::earned_today::Earned { net: 245_000, ..Default::default() };
         let lines = TelemetryLines { earned: Some(earned), ..TelemetryLines::default() };
         let without = TelemetryLines { balance: Some("Kontostand: 9 aUEC".into()), ..TelemetryLines::default() };
         let with = TelemetryLines { balance: without.balance.clone(), ..lines };
@@ -3723,7 +3778,11 @@ mod tests {
     fn the_line_earned_today_stands_in_other() {
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
-        let earned = crate::earned_today::Earned { net: 245_000, posts: vec![("Verkauf".into(), 260_000)] };
+        let earned = crate::earned_today::Earned {
+            net: 245_000,
+            posts: vec![("Verkauf".into(), 260_000)],
+            ..Default::default()
+        };
         let lines = TelemetryLines { earned: Some(earned.clone()), ..TelemetryLines::default() };
         let mut v = view(scheme, &rows, &status, Shown::Open);
         let size = vec2(440.0, 400.0);

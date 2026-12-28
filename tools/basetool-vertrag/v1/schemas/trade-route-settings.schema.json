@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-settings.schema.json",
+  "title": "Trade-route times",
+  "description": "The member's stop overheads and convoy surcharges in minutes by the kind of place, as their search form shows them: the defaults where they set none. No route of the exchange writes them; the member sets them in the Basetool.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The version of the member's own values; 0 while they set none."
+    },
+    "stopOverheads": {
+      "$ref": "#/$defs/minutes",
+      "description": "The minutes planned per stop."
+    },
+    "convoySurcharges": {
+      "$ref": "#/$defs/minutes",
+      "description": "The minutes planned per further ship of a convoy."
+    }
+  },
+  "required": [
+    "version",
+    "stopOverheads",
+    "convoySurcharges"
+  ],
+  "$defs": {
+    "minutes": {
+      "type": "object",
+      "properties": {
+        "spaceStation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At a space station."
+        },
+        "city": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "In a city."
+        },
+        "outpost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At an outpost."
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At any other place."
+        }
+      },
+      "required": [
+        "spaceStation",
+        "city",
+        "outpost",
+        "other"
+      ]
+    }
+  }
+}

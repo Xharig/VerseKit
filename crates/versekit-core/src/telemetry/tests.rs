@@ -49,6 +49,9 @@ fn the_values_of_a_flight_come_out_of_the_message_with_their_meaning() {
     assert!((number(&state, "g_kraft", now) - 6.37).abs() < 0.001);
     assert!((number(&state, "g_hoechst", now) - 7.13).abs() < 0.001);
     assert_eq!(state.read_key("waffen", now), Some(Reading::Whole(4)));
+    let laser = "KLWE_LaserRepeater_S3";
+    let cannon = "GATS_BallisticCannon_S3";
+    assert_eq!(state.weapon_classes(now), [laser, laser, cannon, cannon], "without the number of the weapon");
     assert_eq!(state.read_key("taeuschkoerper", now), Some(Reading::Whole(48)));
     assert_eq!(state.read_key("stoerer", now), Some(Reading::Whole(5)));
     assert_eq!(state.read_key("modus", now), Some(Reading::Choice("tm_c_scm")));
@@ -992,6 +995,79 @@ fn a_passphrase_the_game_refused_is_not_sent_again_until_the_offer_changes() {
     let _ = server;
 }
 
+/// A server on this computer that counts the calls; `refuse` answers each with "unauthenticated", else the call
+/// stays open and nothing comes back.
+fn counting_server(refuse: bool) -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut peer) = stream else { break };
+            let counted = Arc::clone(&counted);
+            std::thread::spawn(move || {
+                let mut preface = [0u8; 24];
+                if peer.read_exact(&mut preface).is_ok() {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    if refuse {
+                        let mut block = vec![0x88, 0x00, 11];
+                        block.extend_from_slice(b"grpc-status\x0216");
+                        let _ = peer.write_all(&http2::frame(1, 0x5, 1, &block));
+                    }
+                    let _ = io::copy(&mut peer, &mut io::sink());
+                }
+            });
+        }
+    });
+    (address, calls)
+}
+
+fn waited_for(calls: &std::sync::atomic::AtomicUsize, wanted: usize) -> usize {
+    let until = Instant::now() + Duration::from_secs(8);
+    while calls.load(Ordering::Relaxed) < wanted && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    calls.load(Ordering::Relaxed)
+}
+
+/// The address set by another process of the program (the main window, while the overlay reads: no
+/// [`remote::changed`] in this process) ends the open connection, and the reader goes to the new address.
+#[test]
+fn an_address_set_by_another_process_ends_the_open_connection() {
+    let root = std::env::temp_dir().join(format!("versekit-adresse-{}", crate::testdir::run_tag()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = crate::paths::Paths::new(crate::paths::Host::current().contained(&root.to_string_lossy()));
+    let (old, old_calls) = counting_server(false);
+    let (new, new_calls) = counting_server(false);
+    assert!(paths.set_setting(remote::SETTING, Value::str(format!("127.0.0.1:{}", old.port()))));
+    let keeper = passphrase::Keeper::with_store(
+        crate::paths::Paths::new(paths.host.clone()),
+        Box::new(crate::basetool::secrets::MemorySecrets::default()),
+    );
+    let reader = Reader::spawn(ADDRESS, Box::new(move || keeper.offer()), || true, || {}, None);
+    assert_eq!(waited_for(&old_calls, 1), 1, "connected to the first address");
+    assert!(paths.set_setting(remote::SETTING, Value::str(format!("127.0.0.1:{}", new.port()))));
+    assert_eq!(waited_for(&new_calls, 1), 1, "the new address is called");
+    drop(reader);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A passphrase the game at one address refused is sent to another address.
+#[test]
+fn a_refused_passphrase_is_tried_again_at_a_new_address() {
+    let (old, old_calls) = counting_server(true);
+    let (new, new_calls) = counting_server(true);
+    let port = Arc::new(Mutex::new(old.port()));
+    let current = Arc::clone(&port);
+    let key = move || Offer { passphrase: Some(secret()), port: Some(*current.lock().unwrap()), ..Offer::default() };
+    let reader = Reader::spawn(ADDRESS, Box::new(key), || true, || {}, None);
+    assert_eq!(waited_for(&old_calls, 1), 1);
+    *port.lock().unwrap() = new.port();
+    assert_eq!(waited_for(&new_calls, 1), 1, "the new address is called with the same passphrase");
+    drop(reader);
+}
+
 #[test]
 fn the_reader_says_that_the_game_refuses_and_asks_for_the_passphrase_each_time() {
     for (has, wanted) in [(false, Link::NoPassphrase), (true, Link::WrongPassphrase)] {
@@ -1206,6 +1282,25 @@ fn the_tracked_contract_stays_while_the_game_sends_only_its_revision() {
     // The memory follows the freshness of the group: a stale frame shows no contract.
     assert!(state.take(&contract_frame(5, Some("Haul")), now));
     assert_eq!(title_of(&state, now + FRESH + Duration::from_millis(1)), None);
+}
+
+/// The game leaves placeholders in the texts of the contract: every display reads them without, and a text that
+/// is only a placeholder counts as not sent.
+#[test]
+fn the_contract_texts_are_read_without_unfilled_placeholders() {
+    let now = Instant::now();
+    let details = Writer::new()
+        .text(2, "Wellen %ls abwehren")
+        .text(3, "~mission(Contractor)")
+        .message(4, Writer::new().text(1, "Besiegte Wellen: %ls"));
+    let contract = Writer::new().int(1, 1).message(2, details);
+    let frame = Writer::new().message(6, Writer::new().message(2, Writer::new().message(7, contract))).finish();
+    let mut state = State::default();
+    assert!(state.take(&frame, now));
+    let text = |key: &str| state.read_key(key, now);
+    assert_eq!(text("auftrag_ziel"), Some(Reading::Text("Besiegte Wellen".into())));
+    assert_eq!(text("auftrag"), Some(Reading::Text("Wellen abwehren".into())));
+    assert_eq!(text("auftrag_geber"), None, "nothing is left of it");
 }
 
 #[test]

@@ -233,7 +233,7 @@ fn entry(name: &str, zeit: &str, quelle: &str) -> Value {
 }
 
 #[test]
-fn blueprint_numbers_count_owned_of_the_catalog_and_the_week_over_every_entry() {
+fn blueprint_numbers_count_every_entry_held_and_the_week_over_them() {
     let now = crate::export::local_stamp("2026-10-22 20:00:00").unwrap();
     let own = vec![
         ("a".to_string(), entry("Arclight", "2026-10-20 10:00:00", "spiel")),
@@ -241,8 +241,8 @@ fn blueprint_numbers_count_owned_of_the_catalog_and_the_week_over_every_entry() 
         ("c".to_string(), entry("", "2026-10-22 19:00:00", "basetool")),
         ("d".to_string(), entry("Dust", "kaputt", "spiel")),
     ];
-    let numbers = blueprint_numbers(&own, &|key| key != "c", 10, now);
-    assert_eq!((numbers.mine, numbers.total, numbers.week), (3, 10, 2));
+    let numbers = blueprint_numbers(&own, 10, now);
+    assert_eq!((numbers.mine, numbers.total, numbers.week), (4, 10, 2));
     assert_eq!(numbers.newest, "c", "a nameless entry is named by its key");
     assert_eq!(numbers.newest_at, crate::export::local_stamp("2026-10-22 19:00:00"));
     let finds = latest_finds(&own, 3);
@@ -250,9 +250,13 @@ fn blueprint_numbers_count_owned_of_the_catalog_and_the_week_over_every_entry() 
 }
 
 #[test]
-fn play_time_of_the_week_cuts_what_lies_before() {
+fn play_time_of_the_week_counts_calendar_days() {
     let now = 1_000_000;
-    let spans = [(now - WEEK_SEC - 100, now - WEEK_SEC + 50), (now - 60, now + 30)];
+    let today = crate::finance::day_start(now, &crate::finance::local_offset);
+    let first = played_by_day(&[], now)[0].0;
+    assert_eq!(played_by_day(&[], now)[6].0, today);
+    // What lies before the first of the seven days is cut off, what lies after now as well.
+    let spans = [(first - 100, first + 50), (now - 60, now + 30)];
     assert_eq!(playtime_week(&spans, now), 50 + 60);
 }
 
@@ -287,9 +291,9 @@ fn refinery_jobs_split_into_running_and_done_and_old_ones_go() {
     let (running, done) = refinery_current(&[job(now + 60.0), job(now - 10.0), job(now - KEEP_DONE_SEC - 1.0)], now);
     assert_eq!((running.len(), done.len()), (1, 1));
     assert_eq!(countdown_text(2.0 * 86_400.0 + 4.0 * 3600.0 + 5.0), "2d 4h");
-    assert_eq!(countdown_text(3600.0 + 180.0), "1h 3m");
-    assert_eq!(countdown_text(43.0 * 60.0 + 57.0), "43m 57s");
-    assert_eq!(countdown_text(-3.0), "0s");
+    assert_eq!(countdown_text(3600.0 + 180.0), "1:03:00");
+    assert_eq!(countdown_text(43.0 * 60.0 + 57.9), "43:57", "cut off");
+    assert_eq!(countdown_text(-3.0), "00:00");
 }
 
 #[test]
@@ -324,9 +328,9 @@ fn the_overlay_lines_of_the_refinery_put_the_running_first_and_mark_the_done() {
     let lines = refinery_lines(&jobs, now);
     let marks: Vec<bool> = lines.iter().map(|(_, done)| *done).collect();
     assert_eq!(marks, [false, false, true], "{lines:?}");
-    assert!(lines[0].0.starts_with("Iron") && lines[0].0.contains("1m 0s"), "the nearest end first: {lines:?}");
-    assert!(lines[1].0.starts_with("Quarz") && lines[1].0.contains("10m 0s"), "{lines:?}");
-    assert!(lines[2].0.starts_with("Gold") && !lines[2].0.contains("0s"), "a done one has no time left: {lines:?}");
+    assert!(lines[0].0.starts_with("Iron") && lines[0].0.contains("01:00"), "the nearest end first: {lines:?}");
+    assert!(lines[1].0.starts_with("Quarz") && lines[1].0.contains("10:00"), "{lines:?}");
+    assert!(lines[2].0.starts_with("Gold") && !lines[2].0.contains(':'), "a done one has no time left: {lines:?}");
     assert!(refinery_lines(&[], now).is_empty());
 }
 
@@ -446,7 +450,7 @@ fn the_list_counts_exactly_what_the_tile_calls_this_week() {
     let list = received(&own);
     // Around every edge of the week, also with the clock behind some entries (a time after now counts).
     for now in [base - 5 * 86_400, base - 1, base, base + 1, base + WEEK_SEC, base + WEEK_SEC + 1, base + 30 * 86_400] {
-        let week = blueprint_numbers(&own, &|_| true, 0, now).week;
+        let week = blueprint_numbers(&own, 0, now).week;
         assert_eq!(count_in(&list, Period::Days7, now), week, "now {now}");
     }
 }

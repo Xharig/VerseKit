@@ -44,10 +44,13 @@ use versekit_core::theme::{Color, Scheme};
 use crate::color;
 use crate::handle_search::{self, HandleSearch};
 use crate::layout::GAP;
+use crate::scrolling;
 use crate::widgets::{self, ButtonKind};
 
 /// How many rows the list shows at first, and how many more each click on "show more" adds.
 const PAGE_ROWS: usize = 200;
+/// The side of [`widgets::list_frame`], its margin and its stroke: how far in the rows of a list stand.
+const LIST_INSET: i8 = 5;
 /// The widths of the columns beside the name.
 const STANCE_WIDTH: f32 = 110.0;
 const KIND_WIDTH: f32 = 70.0;
@@ -625,38 +628,57 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut HandlePageState, now: f64, whi
         widgets::empty_state(ui, scheme, "users", empty);
         return;
     }
-    if which == Which::Relations {
-        filters(ui, scheme, state);
-        ui.add_space(4.0);
-    }
-    head(ui, scheme, state, which);
-    let shown_rows = state.list_of(which).shown_rows;
-    let total = state.arranged_of(which).len();
-    let shown: Vec<Row> = state.arranged_of(which).iter().take(shown_rows).cloned().collect();
-    if shown.is_empty() {
-        // No relation yet: the list says how to set one; else nothing fits the filters.
-        let marked_only = which == Which::Relations && state.list.view.stance == 0;
-        if marked_only && state.search.relations().is_empty() {
-            widgets::empty_state(ui, scheme, "users", empty);
-        } else {
-            widgets::hint(ui, scheme, &t("s_hqs_keine_treffer"));
-        }
-        return;
-    }
-    widgets::list_frame(ui, scheme, |ui| {
-        ui.set_min_width(ui.available_width());
-        for entry in &shown {
-            row(ui, scheme, state, entry, now);
-        }
-    });
-    let left = total.saturating_sub(shown_rows);
-    if left > 0 {
-        ui.add_space(4.0);
-        let word = tf("s_hqs_mehr", &[("n", Arg::Int(left.min(PAGE_ROWS) as i64))]);
-        if ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
-            state.list_of(which).shown_rows += PAGE_ROWS;
-        }
-    }
+    let salt = match which {
+        Which::Relations => "handle-relations",
+        Which::Recent => "handle-recent",
+    };
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        salt,
+        scheme.surface,
+        state,
+        |ui, state| {
+            if which == Which::Relations {
+                filters(ui, scheme, state);
+                ui.add_space(4.0);
+            }
+            // The column heads stand as far in as the rows of the frame below them.
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(LIST_INSET, 0)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                head(ui, scheme, state, which);
+            });
+        },
+        |ui, state, ()| {
+            let shown_rows = state.list_of(which).shown_rows;
+            let total = state.arranged_of(which).len();
+            let shown: Vec<Row> = state.arranged_of(which).iter().take(shown_rows).cloned().collect();
+            if shown.is_empty() {
+                // No relation yet: the list says how to set one; else nothing fits the filters.
+                let marked_only = which == Which::Relations && state.list.view.stance == 0;
+                if marked_only && state.search.relations().is_empty() {
+                    widgets::empty_state(ui, scheme, "users", empty);
+                } else {
+                    widgets::hint(ui, scheme, &t("s_hqs_keine_treffer"));
+                }
+                return;
+            }
+            widgets::list_frame(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                for entry in &shown {
+                    row(ui, scheme, state, entry, now);
+                }
+            });
+            let left = total.saturating_sub(shown_rows);
+            if left > 0 {
+                ui.add_space(4.0);
+                let word = tf("s_hqs_mehr", &[("n", Arg::Int(left.min(PAGE_ROWS) as i64))]);
+                if ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
+                    state.list_of(which).shown_rows += PAGE_ROWS;
+                }
+            }
+        },
+    );
 }
 
 /// The notice of a mark deleted in a list: for a few seconds its button puts the mark back at its place.

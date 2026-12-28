@@ -58,6 +58,42 @@ fn the_channel_of_a_game_folder_is_read_from_its_name_and_hotfix_is_no_test_chan
 }
 
 #[test]
+fn what_is_built_from_the_archive_of_a_test_channel_lies_in_its_folder() {
+    let (_dir, live, data) = machine("gebaut", &["LIVE", "PTU"], "LIVE");
+    let catalog = live.app_file("katalog-spieldaten.json");
+    assert_eq!(catalog, format!("{data}/katalog-spieldaten.json"), "LIVE stays where it was");
+    fs::write(&catalog, "{\"live\": 1}").unwrap();
+    let ptu = following(&data, "PTU");
+    let side = live.for_channel("PTU", "/games/PTU");
+    for name in CHANNEL_CACHES {
+        assert_eq!(ptu.app_file(name), format!("{data}/Kanaele/PTU/{name}"), "{name}");
+        // The one place with the cache a side channel builds, so it is built once.
+        assert_eq!(ptu.app_file(name), side.app_file(name), "{name}");
+    }
+    fs::write(ptu.app_file("katalog-spieldaten.json"), "{\"ptu\": 1}").unwrap();
+    assert_eq!(fs::read_to_string(&catalog).unwrap(), "{\"live\": 1}", "LIVE untouched");
+    assert_eq!(following(&data, "LIVE").app_file("katalog-spieldaten.json"), catalog);
+}
+
+#[test]
+fn a_reading_stays_with_the_channel_of_its_cache_file_when_the_channel_is_switched() {
+    let (_dir, live, data) = machine("gehalten", &["LIVE", "PTU"], "LIVE");
+    let ptu = following(&data, "PTU");
+    let (of_ptu, of_live) = (ptu.app_file("katalog-spieldaten.json"), live.app_file("katalog-spieldaten.json"));
+    // The catalog of PTU is still read while LIVE is followed again, and the other way round.
+    let held = live.holding_channel_of(&of_ptu);
+    assert_eq!(held.app_file("auftragsruf.json"), format!("{data}/Kanaele/PTU/auftragsruf.json"));
+    let held = ptu.holding_channel_of(&of_live);
+    assert_eq!(held.app_file("auftragsruf.json"), format!("{data}/auftragsruf.json"));
+    assert_eq!(ptu.holding_channel().app_file("rufstufen.json"), ptu.app_file("rufstufen.json"));
+    // A side channel keeps its flat folder.
+    let side = live.for_channel("PTU", "/games/PTU");
+    let held = side.holding_channel_of(&side.app_file("katalog-spieldaten.json"));
+    assert_eq!(held.app_file("auftragsruf.json"), side.app_file("auftragsruf.json"));
+    assert_eq!(held.channel_root(), side.channel_root());
+}
+
+#[test]
 fn what_a_ptu_session_writes_lands_apart_and_the_data_of_live_stay_as_they_are() {
     let (_dir, live, data) = machine("getrennt", &["LIVE", "PTU"], "LIVE");
     assert_eq!(live.test_channel(), None);

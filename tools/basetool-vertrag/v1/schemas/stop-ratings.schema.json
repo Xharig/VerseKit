@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/stop-ratings.schema.json",
+  "title": "Stop ratings",
+  "description": "What the members report about places and commodity terminals, as aggregates. None names who reported.",
+  "type": "object",
+  "properties": {
+    "dataVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "The data version the aggregates belong to. A report shows in them with a later version, at most an hour on."
+    },
+    "places": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "$ref": "trade-place.schema.json",
+            "description": "The place."
+          },
+          "danger": {
+            "$ref": "trade-route-job.schema.json#/$defs/rating",
+            "description": "Its danger from 1, safe, to 5, very high."
+          }
+        },
+        "required": [
+          "place",
+          "danger"
+        ]
+      },
+      "description": "The places somebody rated."
+    },
+    "terminals": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "$ref": "trade-route-job.schema.json#/$defs/named",
+            "description": "The terminal."
+          },
+          "bugs": {
+            "oneOf": [
+              {
+                "$ref": "trade-route-job.schema.json#/$defs/rating"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its bugs from 1, working, to 5, unusable; null when nobody rated them."
+          },
+          "availability": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "commodity": {
+                  "$ref": "trade-route-job.schema.json#/$defs/named",
+                  "description": "The commodity."
+                },
+                "side": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60,
+                  "description": "PURCHASE rates the terminal's stock, SALE its demand. Read a value you do not know as UNKNOWN."
+                },
+                "rating": {
+                  "$ref": "trade-route-job.schema.json#/$defs/rating",
+                  "description": "Its reliability in whole percent."
+                }
+              },
+              "required": [
+                "commodity",
+                "side",
+                "rating"
+              ]
+            },
+            "description": "How far the shown stock and demand hold."
+          }
+        },
+        "required": [
+          "terminal",
+          "bugs",
+          "availability"
+        ]
+      },
+      "description": "The terminals somebody rated."
+    }
+  },
+  "required": [
+    "dataVersion",
+    "places",
+    "terminals"
+  ]
+}

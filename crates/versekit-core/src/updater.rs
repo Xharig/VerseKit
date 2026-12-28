@@ -244,11 +244,14 @@ pub struct Checked {
     pub rate_limited: bool,
 }
 
-/// A failure that passes by itself: the limit of GitHub, a refusal, or a busy server (HTTP 5xx, e.g. 504).
+/// A failure that passes by itself: the limit of GitHub, a refusal, a busy server (HTTP 5xx, e.g. 504), or no answer
+/// in time (`timeout: …`).
 fn only_waiting(error: &FetchError) -> bool {
     match error {
         FetchError::RateLimited(_) | FetchError::Refused => true,
-        FetchError::Failed(text) => text.strip_prefix("HTTP 5").is_some_and(|rest| rest.len() == 2),
+        FetchError::Failed(text) => {
+            text.starts_with("timeout") || text.strip_prefix("HTTP 5").is_some_and(|rest| rest.len() == 2)
+        }
         _ => false,
     }
 }

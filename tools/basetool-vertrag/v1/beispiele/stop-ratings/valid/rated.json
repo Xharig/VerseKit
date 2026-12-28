@@ -1,0 +1,57 @@
+{
+  "dataVersion": "9f2c41d07be35a68",
+  "places": [
+    {
+      "place": {
+        "name": "Baijini Point",
+        "uex": {
+          "kind": "SPACE_STATION",
+          "id": 12
+        },
+        "guid": "8c1f0d2e-3b4a-4c5d-9e6f-7a8b9c0d1e2f",
+        "starmapName": "Baijini Point"
+      },
+      "danger": {
+        "value": 1.5,
+        "members": 7,
+        "ageDays": 1,
+        "distribution": [
+          {
+            "value": 1,
+            "percent": 60.0
+          },
+          {
+            "value": 2,
+            "percent": 40.0
+          }
+        ]
+      }
+    }
+  ],
+  "terminals": [
+    {
+      "terminal": {
+        "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02",
+        "uexId": 89,
+        "name": "Admin - Baijini Point"
+      },
+      "bugs": null,
+      "availability": [
+        {
+          "commodity": {
+            "bt": "3c8ec04f-5d61-4e70-9f82-9d0e1f2a3b04",
+            "uexId": 41,
+            "name": "Iron"
+          },
+          "side": "PURCHASE",
+          "rating": {
+            "value": 85,
+            "members": 3,
+            "ageDays": 0,
+            "distribution": null
+          }
+        }
+      ]
+    }
+  ]
+}

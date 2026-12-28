@@ -361,7 +361,7 @@ mod tests {
             .open(format!("{game}/Game.log"))
             .and_then(|f| f.set_modified(at))
             .expect("age");
-        let local = format!("{home}/AppData/Local");
+        let local = crate::testdir::local_appdata(&home);
         let version = format!("{local}/Star Citizen/starcitizen_(sc-alpha-4.2.0)_x/GraphicsSettings");
         std::fs::create_dir_all(&version).expect("folder");
         std::fs::write(format!("{version}/GraphicsSettings.json"), RENDERER_JSON).expect("renderer");
@@ -372,7 +372,7 @@ mod tests {
             (ENV_INSTALL_DIR, game.as_str()),
             (game_start::ENV_NO_PROCESS, "1"),
         ];
-        let paths = Paths::new(Host::new(Flavor::Windows, &vars, &home));
+        let paths = Paths::new(Host::new(Flavor::native(), &vars, &home));
         (home, paths, game)
     }
 
@@ -497,7 +497,8 @@ mod tests {
     fn a_file_that_is_missing_or_broken_is_known_before_the_first_of_the_three_is_written() {
         let (home, paths, game) = world("vorab", 7200);
         let json = format!(
-            "{home}/AppData/Local/Star Citizen/starcitizen_(sc-alpha-4.2.0)_x/GraphicsSettings/GraphicsSettings.json"
+            "{}/Star Citizen/starcitizen_(sc-alpha-4.2.0)_x/GraphicsSettings/GraphicsSettings.json",
+            crate::testdir::local_appdata(&home)
         );
         let attributes = format!("{game}/USER/Client/0/Profiles/default/attributes.xml");
         let cfg = format!("{game}/user.cfg");

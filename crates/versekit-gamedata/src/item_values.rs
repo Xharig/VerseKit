@@ -26,6 +26,10 @@
 //! Source paths (the same p4k-extractor#317 lists):
 //!
 //! * integrity: `SHealthComponentParams.Health`;
+//! * cooler and power plant: what the running state of `ItemResourceComponentParams`
+//!   generates of `Coolant` or `Power`;
+//! * quantum drive: `SCItemQuantumDriveParams` (`params.driveSpeed`,
+//!   `quantumFuelRequirement`);
 //! * shield: `SCItemShieldGeneratorParams` (`MaxShieldHealth`,
 //!   `MaxShieldRegen`, `DownedRegenDelay`, `DamagedRegenDelay`);
 //! * fire modes: `SCItemWeaponComponentParams.fireActions`, a sequence with
@@ -41,6 +45,7 @@
 use p4kx_dataforge::{RecordTree, StructValue};
 
 use crate::Localization;
+use crate::description_stats::{flow, running_state};
 use crate::fields::{Trees, class_name, component, integer, number, structs, structure, text};
 use crate::recipes::english;
 use crate::values::{Ammo, DAMAGE_KINDS, Damage, FireAction, FireMode, ItemType, ItemValues, Recoil, Stat, Weapon};
@@ -253,6 +258,18 @@ pub(crate) fn read(tree: &RecordTree<'_>, trees: &mut Trees<'_, '_>, texts: &Loc
             stats.insert(stat, value);
         }
     }
+    let made = |resource| flow(running_state(tree), "generation", resource);
+    let drive = component(tree, "SCItemQuantumDriveParams");
+    let own = match attach_type.as_deref() {
+        Some("Cooler") => vec![(Stat::CoolingRate, made("Coolant"))],
+        Some("PowerPlant") => vec![(Stat::PowerOutput, made("Power"))],
+        Some("QuantumDrive") => vec![
+            (Stat::DriveSpeed, number(structure(drive, "params"), "driveSpeed")),
+            (Stat::QuantumFuelRequirement, number(drive, "quantumFuelRequirement")),
+        ],
+        _ => Vec::new(),
+    };
+    stats.extend(own.into_iter().filter_map(|(stat, value)| Some((stat, value?))));
     let weapon = if item_type == ItemType::Weapon { weapon(tree, trees) } else { None };
     ItemValues {
         guid: tree.guid().to_string(),
@@ -276,7 +293,135 @@ pub(crate) fn read(tree: &RecordTree<'_>, trees: &mut Trees<'_, '_>, texts: &Loc
 
 #[cfg(test)]
 mod tests {
+    use p4kx_dataforge::DataForge;
+    use p4kx_testkit::{DataForgeBuilder, TestInstance, TestRecord, TestStruct, TestType, TestValue};
+
     use super::*;
+    use crate::Language;
+
+    const COOLER: u128 = 0x3000_0000_0000_4000_8000_0000_0000_0001;
+    const PLANT: u128 = 0x3000_0000_0000_4000_8000_0000_0000_0002;
+    const DRIVE: u128 = 0x3000_0000_0000_4000_8000_0000_0000_0003;
+
+    /// The two states of a part: an idle one first, then the running one with its flows.
+    fn resources(side: &str, resource: &str, unit: TestInstance) -> TestValue {
+        let delta = |resource: &str, unit: TestInstance| {
+            let amount = TestInstance::new("ItemResourceDeltaAmount")
+                .value("resource", TestValue::text(resource))
+                .value("resourceAmountPerSecond", TestValue::Struct(unit));
+            TestValue::Struct(TestInstance::new("ItemResourceDeltaConversion").value(side, TestValue::Struct(amount)))
+        };
+        let state = |name: &str, delta: TestValue| {
+            TestValue::Struct(
+                TestInstance::new("ItemResourceState")
+                    .value("name", TestValue::text(name))
+                    .value("deltas", TestValue::Array(vec![delta])),
+            )
+        };
+        let idle = TestInstance::new("SStandardResourceUnit").value("standardResourceUnits", TestValue::Single(1.0));
+        TestValue::Struct(TestInstance::new("ItemResourceComponentParams").value(
+            "states",
+            TestValue::Array(vec![state("Idle", delta(resource, idle)), state("Online", delta(resource, unit))]),
+        ))
+    }
+
+    fn part(guid: u128, attach_type: &str, components: Vec<TestValue>) -> TestRecord {
+        let definition = TestInstance::new("SItemDefinition").value("Type", TestValue::text(attach_type));
+        let attach = TestValue::Struct(
+            TestInstance::new("SAttachableComponentParams").value("AttachDef", TestValue::Struct(definition)),
+        );
+        TestRecord::new(
+            guid,
+            "EntityClassDefinition",
+            format!("EntityClassDefinition.{attach_type}"),
+            format!("libs/foundry/records/entities/scitem/{attach_type}.xml"),
+        )
+        .value("Components", TestValue::Array([attach].into_iter().chain(components).collect()))
+    }
+
+    fn database() -> Vec<u8> {
+        let class = |name: &str| TestType::Class(name.to_string());
+        let pointer = |name: &str| TestType::StrongPointer(name.to_string());
+        let structures = [
+            TestStruct::new("DataForgeComponentParams"),
+            TestStruct::new("EntityClassDefinition").array("Components", pointer("DataForgeComponentParams")),
+            TestStruct::new("SAttachableComponentParams")
+                .parent("DataForgeComponentParams")
+                .field("AttachDef", class("SItemDefinition")),
+            TestStruct::new("SItemDefinition").field("Type", TestType::Enum("EItemType".to_string())),
+            TestStruct::new("SBaseResourceUnit"),
+            TestStruct::new("SStandardResourceUnit")
+                .parent("SBaseResourceUnit")
+                .field("standardResourceUnits", TestType::Single),
+            TestStruct::new("SPowerSegmentResourceUnit").parent("SBaseResourceUnit").field("units", TestType::Int32),
+            TestStruct::new("ItemResourceDeltaAmount")
+                .field("resource", TestType::String)
+                .field("resourceAmountPerSecond", pointer("SBaseResourceUnit")),
+            TestStruct::new("ItemResourceDeltaBase"),
+            TestStruct::new("ItemResourceDeltaConversion")
+                .parent("ItemResourceDeltaBase")
+                .field("consumption", class("ItemResourceDeltaAmount"))
+                .field("generation", class("ItemResourceDeltaAmount")),
+            TestStruct::new("ItemResourceState")
+                .field("name", TestType::String)
+                .array("deltas", pointer("ItemResourceDeltaBase")),
+            TestStruct::new("ItemResourceComponentParams")
+                .parent("DataForgeComponentParams")
+                .array("states", class("ItemResourceState")),
+            TestStruct::new("SQuantumDriveParams").field("driveSpeed", TestType::Single),
+            TestStruct::new("SCItemQuantumDriveParams")
+                .parent("DataForgeComponentParams")
+                .field("quantumFuelRequirement", TestType::Single)
+                .field("params", class("SQuantumDriveParams")),
+        ];
+        let standard =
+            TestInstance::new("SStandardResourceUnit").value("standardResourceUnits", TestValue::Single(38.0));
+        let segments = TestInstance::new("SPowerSegmentResourceUnit").value("units", TestValue::Int32(17));
+        let drive = TestValue::Struct(
+            TestInstance::new("SCItemQuantumDriveParams")
+                .value("quantumFuelRequirement", TestValue::Single(0.5))
+                .value(
+                    "params",
+                    TestValue::Struct(
+                        TestInstance::new("SQuantumDriveParams").value("driveSpeed", TestValue::Single(250_000.0)),
+                    ),
+                ),
+        );
+        structures
+            .into_iter()
+            .fold(
+                DataForgeBuilder::new().version(8).enumeration("EItemType", ["Cooler", "PowerPlant", "QuantumDrive"]),
+                DataForgeBuilder::structure,
+            )
+            .record(part(COOLER, "Cooler", vec![resources("generation", "Coolant", standard)]))
+            .record(part(PLANT, "PowerPlant", vec![resources("generation", "Power", segments)]))
+            .record(part(DRIVE, "QuantumDrive", vec![drive]))
+            .build()
+    }
+
+    #[test]
+    fn cooler_power_plant_and_quantum_drive_give_the_values_quality_scales() {
+        let bytes = database();
+        let forge = DataForge::open(&bytes).expect("a readable DataForge");
+        let texts = Localization::from_files(Language::English, b"", None).expect("texts");
+        let mut trees = Trees::new(&forge);
+        let mut stats = |name: &str| {
+            let file = format!("/{}", name.to_ascii_lowercase());
+            let record = forge.records().find(|r| {
+                r.record_path().is_ok_and(|path| path.to_ascii_lowercase().trim_end_matches(".xml").ends_with(&file))
+            });
+            let tree = trees.once(record.expect("record").guid()).expect("tree");
+            read(&tree, &mut trees, &texts).stats
+        };
+        let cooler = stats("Cooler");
+        assert_eq!(cooler.get(&Stat::CoolingRate), Some(&38.0), "{cooler:?}");
+        let plant = stats("PowerPlant");
+        assert_eq!(plant.get(&Stat::PowerOutput), Some(&17.0), "{plant:?}");
+        assert_eq!(plant.get(&Stat::CoolingRate), None);
+        let drive = stats("QuantumDrive");
+        assert_eq!(drive.get(&Stat::DriveSpeed), Some(&250_000.0), "{drive:?}");
+        assert_eq!(drive.get(&Stat::QuantumFuelRequirement), Some(&0.5), "{drive:?}");
+    }
 
     /// The sequences of the game data of 4.10.2 (read from a Data.p4k): mode, entries, rate and delay per entry.
     #[test]

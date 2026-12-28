@@ -2100,3 +2100,128 @@ test('die Zeile ohne Zahl sagt den Tagesschnitt an beiden Stellen', () => {
   assert.equal(fn.split('Pro Tag sind es im Schnitt').length - 1, 2, 'ohne Zahl und beim 30-Tage-Rest');
   assert.ok(fn.indexOf('if (!w7.bereit)') > 0 && fn.indexOf('if (!w7.bereit)') < fn.indexOf('mindestens'), 'die Zahl kommt erst nach der Prüfung');
 });
+
+// ---------------------------------------------------------------- GitHub-Besucher
+
+import { traffic } from './worker.js';
+
+const DAY = (d) => Date.parse('2026-10-' + d + 'T00:17:00Z');
+
+function github({ views = [['01', 10, 4], ['02', 5, 2]], referrers = [['reddit.com', 7, 5]], paths = [['/Xharig/VerseKit', 9, 6]], status = {} } = {}) {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    const what = url.split('/traffic/')[1];
+    if (status[what]) return new Response('no', { status: status[what] });
+    const body = what === 'views'
+      ? { count: 0, uniques: 0, views: views.map(([d, count, uniques]) => ({ timestamp: '2026-10-' + d + 'T00:00:00Z', count, uniques })) }
+      : what === 'popular/referrers' ? referrers.map(([referrer, count, uniques]) => ({ referrer, count, uniques }))
+      : paths.map(([path, count, uniques]) => ({ path, title: 'x', count, uniques }));
+    return new Response(JSON.stringify(body));
+  };
+  return calls;
+}
+
+const trafficEnv = () => ({ DB: realD1(), GITHUB_TRAFFIC_TOKEN: 'probe-schluessel' });
+const all = (e, sql) => e.DB.db.prepare(sql).all().map((r) => Object.values(r));
+const DAYS = 'SELECT tag, aufrufe, personen FROM github_tage ORDER BY tag';
+const SOURCES = 'SELECT tag, art, name, aufrufe, personen FROM github_herkunft ORDER BY tag, art, name';
+
+test('GitHub-Besucher: Tage, Quellen und Seiten werden gespeichert, der Schlüssel geht nur an GitHub', async () => {
+  const e = trafficEnv();
+  const calls = github();
+  assert.equal(await traffic(e, DAY('03')), 'geholt');
+  assert.deepEqual(calls.map((c) => c.url), ['views', 'popular/referrers', 'popular/paths']
+    .map((p) => 'https://api.github.com/repos/Xharig/VerseKit/traffic/' + p));
+  assert.ok(calls.every((c) => c.init.headers.authorization === 'Bearer probe-schluessel'));
+  assert.deepEqual(all(e, DAYS), [['2026-10-01', 10, 4], ['2026-10-02', 5, 2]]);
+  assert.deepEqual(all(e, SOURCES), [['2026-10-03', 'quelle', 'reddit.com', 7, 5], ['2026-10-03', 'seite', '/Xharig/VerseKit', 9, 6]]);
+  assert.ok(!JSON.stringify(all(e, 'SELECT * FROM ablage')).includes('probe-schluessel'));
+});
+
+test('GitHub-Besucher: nur ein Abruf je Tag, und derselbe Tag wird überschrieben statt verdoppelt', async () => {
+  const e = trafficEnv();
+  github();
+  await traffic(e, DAY('03'));
+  const second = github({ views: [['02', 99, 9]] });
+  assert.equal(await traffic(e, DAY('03') + 3600000), 'schon geholt');
+  assert.equal(second.length, 0, 'am selben Tag wird GitHub nicht noch einmal gefragt');
+  // Am nächsten Tag berichtigt GitHub den jüngsten Tag.
+  github({ views: [['02', 8, 3], ['03', 4, 4]] });
+  await traffic(e, DAY('04'));
+  assert.deepEqual(all(e, DAYS), [['2026-10-01', 10, 4], ['2026-10-02', 8, 3], ['2026-10-03', 4, 4]]);
+  // Die Quellen beider Abrufe stehen nebeneinander, nie addiert.
+  assert.deepEqual(all(e, SOURCES).filter((r) => r[1] === 'quelle'), [['2026-10-03', 'quelle', 'reddit.com', 7, 5], ['2026-10-04', 'quelle', 'reddit.com', 7, 5]]);
+});
+
+test('GitHub-Besucher: ein zweiter Lauf desselben Tages ersetzt die Liste, auch wenn der Merker fehlt', async () => {
+  const e = trafficEnv();
+  github({ referrers: [['reddit.com', 7, 5], ['weg.example', 1, 1]] });
+  await traffic(e, DAY('03'));
+  e.DB.db.exec("DELETE FROM ablage WHERE schluessel = 'github_zuletzt'");
+  github();
+  await traffic(e, DAY('03') + 3600000);
+  assert.deepEqual(all(e, SOURCES).filter((r) => r[1] === 'quelle'), [['2026-10-03', 'quelle', 'reddit.com', 7, 5]]);
+  assert.deepEqual(all(e, DAYS), [['2026-10-01', 10, 4], ['2026-10-02', 5, 2]]);
+});
+
+test('GitHub-Besucher: ohne Schlüssel wird nichts gefragt und nichts geschrieben', async () => {
+  const e = { DB: realD1() };
+  const calls = github();
+  assert.equal(await traffic(e, DAY('03')), 'kein Schlüssel');
+  assert.equal(calls.length, 0);
+  assert.deepEqual(all(e, DAYS), []);
+});
+
+test('GitHub-Besucher: scheitert ein Abruf oder passt die Antwort nicht, bleibt alles wie es war und der nächste Lauf holt nach', async () => {
+  for (const broken of [{ status: { 'popular/paths': 403 } }, { referrers: [['', 1, 1]] }, { views: [['01', -1, 0]] }]) {
+    const e = trafficEnv();
+    github(broken);
+    await assert.rejects(() => traffic(e, DAY('03')), undefined, JSON.stringify(broken));
+    assert.deepEqual([all(e, DAYS), all(e, SOURCES)], [[], []]);
+    github();
+    assert.equal(await traffic(e, DAY('03') + 3600000), 'geholt');
+    assert.equal(all(e, "SELECT * FROM ablage WHERE schluessel = 'fehler_github'").length, 0);
+  }
+});
+
+test('GitHub-Besucher: eine Ablehnung hält Grund und verlangtes Recht fest, den Schlüssel nie', async () => {
+  const e = trafficEnv();
+  globalThis.fetch = async () => new Response('{"message":"Resource not accessible by personal access token"}',
+    { status: 403, headers: { 'x-accepted-github-permissions': 'administration=read', 'x-ratelimit-remaining': '4999' } });
+  await assert.rejects(() => traffic(e, DAY('03')));
+  const text = all(e, "SELECT inhalt FROM ablage WHERE schluessel = 'fehler_github'")[0][0];
+  assert.deepEqual(JSON.parse(text), { status: 403, pfad: 'views', recht: 'administration=read', rest: '4999',
+    text: '{"message":"Resource not accessible by personal access token"}' });
+  assert.ok(!text.includes(e.GITHUB_TRAFFIC_TOKEN));
+});
+
+test('GitHub-Besucher: Übersicht und Export bekommen die Zahlen, den Schlüssel nie', async () => {
+  const e = { ...env(), DB: realD1(), GITHUB_TRAFFIC_TOKEN: 'probe-schluessel', SERVICE_ID: 'abc.access' };
+  const today = new Date().toISOString().slice(0, 10);
+  e.DB.db.exec("INSERT INTO github_tage VALUES ('" + today + "', 3, 2); " +
+    "INSERT INTO github_herkunft VALUES ('2026-01-01', 'quelle', 'alt.example', 50, 5); " +
+    "INSERT INTO github_herkunft VALUES ('" + today + "', 'quelle', 'neu.example', 2, 1)");
+  globalThis.fetch = async () => new Response('[]');
+  const text = await (await worker.fetch(statsReq('/daten?tage=30', await token()), e, undefined, verify)).text();
+  const d = JSON.parse(text);
+  assert.deepEqual(d.github.tage, [{ tag: today, aufrufe: 3, personen: 2 }]);
+  assert.deepEqual(d.github.herkunft.map((r) => r.name), ['neu.example'], 'nur der jüngste Abruf');
+  assert.equal(d.github.schluessel, true);
+  assert.ok(!text.includes('probe-schluessel'));
+  const j = await (await worker.fetch(statsReq('/export', await token({ email: undefined, common_name: 'abc.access' })), e, undefined, verify)).json();
+  assert.equal(j.github_tage.length, 1);
+  assert.equal(j.github_herkunft.length, 2);
+});
+
+test('GitHub-Besucher: der stündliche Lauf holt sie neben den Downloads, ein Fehler dort stört nicht', async () => {
+  const e = trafficEnv();
+  github();
+  const answers = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (url.includes('/releases') ? new Response('limit', { status: 403 }) : answers(url, init));
+  const waiting = [];
+  await worker.scheduled({}, e, { waitUntil: (p) => waiting.push(p) });
+  const results = await Promise.allSettled(waiting);
+  assert.deepEqual(results.map((r) => r.status), ['rejected', 'fulfilled']);
+  assert.equal(all(e, DAYS).length, 2);
+});

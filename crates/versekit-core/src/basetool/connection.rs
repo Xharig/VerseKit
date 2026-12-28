@@ -31,11 +31,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::basetool::config::{self, Config};
 use crate::basetool::error::{Action, ApiError, parse_retry_after};
+use crate::basetool::feed::RESOLVE_AGAIN;
 use crate::basetool::guard::{self, Entry, Journal, WriteBudget};
 use crate::basetool::http::{Request, Response, Transport};
 use crate::basetool::key::{KeyFailure, KeyVault};
 use crate::basetool::proof::{DpopKey, NonceCache, ProofInput, ServerClock, asks_for_nonce, build_proof, header};
-use crate::basetool::scopes::{SCOPE_CONNECT, SCOPE_OFFLINE};
+use crate::basetool::scopes::{CATALOG, ROUTES_PLAN, SCOPE_CONNECT, SCOPE_OFFLINE, SCOPES_ROUTES, is_route};
 use crate::basetool::secrets::{REFRESH_SECRET, SecretError, SecretStore};
 use crate::jsonio::{self, Map, Value};
 
@@ -177,6 +178,30 @@ impl Poll {
     }
 }
 
+/// What came of asking for the rights of the trade routes.
+#[derive(Debug)]
+pub struct RoutesLogin {
+    /// The login to confirm in the browser; `None` when the right to plan was refused.
+    pub login: Option<DeviceLogin>,
+    /// The rights the Basetool refused to this program for certain.
+    pub refused: Vec<String>,
+}
+
+/// Whether the answer is a no to what was asked for, and not a limit, a fault or a missing net.
+fn turned_down(error: &ApiError) -> bool {
+    (400..500).contains(&error.status) && !matches!(error.status, 408 | 429) && error.retry_after.is_none()
+}
+
+/// A 2xx of the API, or a `304` to an `If-None-Match`.
+pub struct Answer {
+    pub body: Map,
+    /// The answer held is still the current one; `body` is empty.
+    pub unchanged: bool,
+    pub etag: Option<String>,
+    /// Seconds from `Retry-After`: how long to wait before asking again.
+    pub retry_after: Option<u64>,
+}
+
 /// Addresses from the discovery document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Endpoints {
@@ -192,6 +217,10 @@ struct Inner {
     /// The rights the issuer offers (`scopes_supported`); `None` while unknown.
     offered: Option<Vec<String>>,
     granted: Vec<String>,
+    /// The issuer refused the catalog rights at the last login of this run.
+    catalog_refused: bool,
+    /// `limits.catalogTransfersPerDay` of the service document, where it names one for this client.
+    catalog_transfers: Option<i64>,
 }
 
 #[derive(Default)]
@@ -538,24 +567,117 @@ impl Connection {
         }
     }
 
+    /// Whether the last login had to go without the catalog rights: another one would not bring them yet.
+    pub fn catalog_refused(&self) -> bool {
+        self.inner().catalog_refused
+    }
+
     // ------------------------------------------------------------ Login
 
     /// Key ready, device code fetched; no token yet.
     ///
     /// ⚠⚠ A right the issuer does not offer makes the whole login fail with
     /// `invalid_scope`, so only offered rights are asked for. The others
-    /// come by themselves once it offers them.
+    /// come by themselves once it offers them. The rights of the trade routes are never among them, whoever names
+    /// them: they have a step of their own ([`start_routes_login`](Self::start_routes_login)).
     pub fn start_login(&self, scopes: &[String]) -> Result<DeviceLogin, ApiError> {
         self.key_ready()?;
         let url = self.endpoints()?.device;
         let missing = self.not_offered(scopes);
         let mut wanted = vec![SCOPE_CONNECT.to_string()];
-        wanted.extend(scopes.iter().filter(|s| s.as_str() != SCOPE_CONNECT && !missing.contains(s)).cloned());
+        let plain = |s: &&String| s.as_str() != SCOPE_CONNECT && !missing.contains(s) && !is_route(s);
+        wanted.extend(scopes.iter().filter(plain).cloned());
         wanted.push(SCOPE_OFFLINE.to_string());
+        self.inner().catalog_refused = false;
+        match self.device_login(&url, wanted.clone()) {
+            // The issuer knows the catalog rights but has not released them for this client yet: the login must
+            // not fail on that, the areas run without them until the transition ends.
+            Err(error) if error.code == "invalid_scope" && wanted.iter().any(|s| s.starts_with(CATALOG)) => {
+                wanted.retain(|s| !s.starts_with(CATALOG));
+                let login = self.device_login(&url, wanted)?;
+                self.inner().catalog_refused = true;
+                Ok(login)
+            }
+            other => other,
+        }
+    }
+
+    /// The step that adds the rights of the trade routes to a standing connection: the rights it has now, together
+    /// with those. Until [`poll_login`](Self::poll_login) brings a new token the one held stays in use, so wherever
+    /// the step ends (here, in the browser, at the token) the connection goes on as it was.
+    ///
+    /// `scopes_supported` speaks for the whole server, so a right it names may still be refused to this client. Each
+    /// is then asked for by itself on top of what went through. A right counts as refused only when the same request
+    /// without it goes through; a limit or a missing net says nothing about a right.
+    pub fn start_routes_login(&self) -> Result<RoutesLogin, ApiError> {
+        self.key_ready()?;
+        let url = self.endpoints()?.device;
+        let mut base = vec![SCOPE_CONNECT.to_string()];
+        base.extend(
+            self.rights_now()?
+                .into_iter()
+                .filter(|s| s.starts_with("exchange.") && s.as_str() != SCOPE_CONNECT && !is_route(s)),
+        );
+        let routes: Vec<String> = SCOPES_ROUTES.iter().map(|s| (*s).to_string()).collect();
+        let missing = self.not_offered(&routes);
+        let routes: Vec<String> = routes.into_iter().filter(|s| !missing.contains(s)).collect();
+        let asking = |more: &[String]| -> Vec<String> {
+            base.iter().chain(more).cloned().chain([SCOPE_OFFLINE.to_string()]).collect()
+        };
+        let mut out = RoutesLogin { login: None, refused: Vec::new() };
+        if !routes.iter().any(|s| s == ROUTES_PLAN) {
+            return Err(ApiError::new("SCOPE_MISSING", 0));
+        }
+        match self.device_login(&url, asking(&routes)) {
+            Ok(login) => {
+                out.login = Some(login);
+                return Ok(out);
+            }
+            Err(error) if turned_down(&error) => {}
+            Err(error) => return Err(error),
+        }
+        let mut taken: Vec<String> = Vec::new();
+        for right in routes {
+            // Writing is of no use without the reading it builds on.
+            let read = right.strip_suffix(".write").map(|area| format!("{area}.read"));
+            if read.is_some_and(|read| !taken.contains(&read)) {
+                continue;
+            }
+            let mut more = taken.clone();
+            more.push(right.clone());
+            match self.device_login(&url, asking(&more)) {
+                Ok(login) => (out.login, taken) = (Some(login), more),
+                Err(error) if !turned_down(&error) => {
+                    // Not known: without the right to plan there is nothing to go on with, the others can wait.
+                    if out.login.is_none() {
+                        return Err(error);
+                    }
+                    break;
+                }
+                Err(error) => {
+                    out.refused.push(right);
+                    if out.login.is_none() {
+                        // Nothing works without planning. That it is this right shows when the rest goes through.
+                        self.device_login(&url, asking(&[])).map_err(|_| error)?;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The rights of the token in use; a token is fetched when none is held (after a start of the program).
+    fn rights_now(&self) -> Result<Vec<String>, ApiError> {
+        self.access_token()?;
+        Ok(self.granted())
+    }
+
+    fn device_login(&self, url: &str, wanted: Vec<String>) -> Result<DeviceLogin, ApiError> {
         let body = urlencode(&[("client_id", &self.config.client_id), ("scope", &wanted.join(" "))]);
         let answer = self.send(
             "POST",
-            &url,
+            url,
             vec![
                 ("User-Agent", self.user_agent.clone()),
                 ("Content-Type", "application/x-www-form-urlencoded".into()),
@@ -563,7 +685,7 @@ impl Connection {
             ],
             Some(body.into_bytes()),
         )?;
-        self.server_clock.learn(&url, &answer.headers, self.now());
+        self.server_clock.learn(url, &answer.headers, self.now());
         let doc = parse_answer(&answer.body);
         let device_code = get_str(&doc, "device_code").unwrap_or_default();
         if answer.status != 200 || device_code.is_empty() {
@@ -745,6 +867,20 @@ impl Connection {
         query: &[(&str, &str)],
         idempotency_key: Option<&str>,
     ) -> Result<Map, ApiError> {
+        self.exchange(method, path, body, query, idempotency_key, None).map(|answer| answer.body)
+    }
+
+    /// [`request`](Self::request) with what the head of the answer says: `known` is the `ETag` of the answer held
+    /// (`If-None-Match`), and a `304` then comes back as [`Answer::unchanged`].
+    pub fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        query: &[(&str, &str)],
+        idempotency_key: Option<&str>,
+        known: Option<&str>,
+    ) -> Result<Answer, ApiError> {
         self.refuse_in_test()?;
         self.guard_request(method, path, body)?;
         let changes = guard::change_count(method, path, body);
@@ -768,11 +904,20 @@ impl Connection {
             if let Some(key) = idempotency_key {
                 headers.push(("Idempotency-Key", key.to_string()));
             }
+            if let Some(tag) = known {
+                headers.push(("If-None-Match", tag.to_string()));
+            }
             let reply = self.send_counting(method, &url, headers, raw_body.clone(), changes)?;
             self.learn(&url, &reply.headers);
             let answer = parse_answer(&reply.body);
-            if (200..300).contains(&reply.status) {
-                return Ok(answer);
+            let unchanged = reply.status == 304 && known.is_some();
+            if (200..300).contains(&reply.status) || unchanged {
+                return Ok(Answer {
+                    body: answer,
+                    unchanged,
+                    etag: header(&reply.headers, "ETag").map(str::to_string),
+                    retry_after: parse_retry_after(header(&reply.headers, "Retry-After")),
+                });
             }
             let code = get_str(&answer, "code")
                 .filter(|c| !c.is_empty())
@@ -850,6 +995,19 @@ impl Connection {
 
     pub fn service_document(&self) -> Result<Map, ApiError> {
         self.request("GET", "", None, &[], None)
+    }
+
+    /// Keeps what the service document says about the daily limit of the catalog.
+    pub fn note_limits(&self, doc: &Map) {
+        let limit = py_int(get(doc, "limits").and_then(|limits| limits.get("catalogTransfersPerDay")), 0);
+        self.inner().catalog_transfers = (limit > 0).then_some(limit);
+    }
+
+    /// The seconds after which something `catalog/resolve` did not know is asked again: up to three caches ask in
+    /// one domain, so a small daily limit stretches the wait to leave half of it free.
+    pub fn resolve_again(&self) -> f64 {
+        let limit = self.inner().catalog_transfers;
+        limit.map_or(RESOLVE_AGAIN, |limit| (6.0 * 86_400.0 / limit as f64).clamp(RESOLVE_AGAIN, 7.0 * 86_400.0))
     }
 
     pub fn label_installation(&self, label: &str) -> Result<Map, ApiError> {

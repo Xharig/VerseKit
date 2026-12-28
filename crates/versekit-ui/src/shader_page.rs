@@ -32,6 +32,7 @@
 //! and asks the core again right before deleting: the installed version is never touched, and neither is a
 //! folder whose version cannot be told.
 
+use crate::game_look::{GAME_LOOK_SECONDS, GameLook, GameState};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
@@ -112,23 +113,22 @@ pub struct ShaderState {
     size_job: Option<Receiver<u64>>,
     /// When the size was last measured (the time of the frame); `None`: due.
     measured_at: Option<f64>,
-    /// Why nothing may be emptied now (the game runs, or nobody can say), as last looked, and when.
+    /// Why nothing may be emptied now (the game runs, or nobody can say), as last looked.
     quiet: Option<String>,
-    quiet_at: Option<f64>,
+    /// The look at the running game, asked beside the window.
+    pub(crate) look: GameLook,
     /// The bytes the last emptying freed, said in the card until the next start.
     freed: Option<u64>,
     /// A run began: scroll to its line in the card once.
     reveal: bool,
 }
 
-/// How often the page looks whether the game runs, in seconds (not in every frame: it reads the process list).
-const QUIET_LOOK: f64 = 2.0;
-
-/// Why the two ways to start are grey now: the game runs (say to quit it), or nobody can say.
-fn start_blocked(paths: &Paths) -> Option<String> {
-    match game_start::run_state(paths) {
+/// Why the two ways to start are grey now: the game runs (say to quit it), or nobody can say. Only for the look of
+/// the buttons; the click asks afresh ([`blocked`]).
+fn start_blocked(seen: GameState) -> Option<String> {
+    match seen.state {
         RunState::Idle => None,
-        RunState::Running => Some(versekit_core::game_files::running_reason(paths)),
+        RunState::Running => Some(versekit_core::game_files::running_reason_of(seen.ended)),
         RunState::Unknown => Some(t("s_sc_unklar")),
     }
 }
@@ -440,11 +440,16 @@ fn question(ui: &mut Ui, scheme: &Scheme, asked: &mut Asked) -> (bool, bool) {
     let scope = asked.scope;
     // With many places the list scrolls, the two buttons stay in the window.
     let room = (ui.ctx().content_rect().height() - QUESTION_REST).max(LIST_LEAST);
-    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
-        for (place, on) in asked.places.iter().zip(asked.chosen.iter_mut()) {
-            place_row(ui, scheme, place, scope, on);
-        }
-    });
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room),
+        |ui| {
+            for (place, on) in asked.places.iter().zip(asked.chosen.iter_mut()) {
+                place_row(ui, scheme, place, scope, on);
+            }
+        },
+    );
     let picked = asked.picked();
     let chosen = tf("s_sc_gewaehlt", &[("0", Arg::from(size_text(asked.picked_bytes()).as_str()))]);
     ui.label(RichText::new(chosen).small().color(color(scheme.sub)));
@@ -523,12 +528,9 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
     let (mut cancelled, mut confirmed) = (false, false);
     // Whether the game runs, looked at every few seconds: while it runs the two ways to start are grey.
     let now = ui.input(|i| i.time);
-    if state.quiet_at.is_none_or(|at| !(0.0..QUIET_LOOK).contains(&(now - at))) {
-        state.quiet = start_blocked(paths);
-        state.quiet_at = Some(now);
-    }
+    state.quiet = state.look.get(now, paths, Some(ui.ctx())).and_then(start_blocked);
     if state.quiet.is_some() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET_LOOK));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(GAME_LOOK_SECONDS));
     }
     let busy_reason = state.busy().then(|| t("s_sc_laeuft_schon")).or_else(|| state.quiet.clone());
     {

@@ -19,14 +19,18 @@
 //! missing and where to get it. Search, state toggles with counts, filters,
 //! groups per kind, a fixed legend, and per row the origin when opened.
 
+use crate::game_look::GameLook;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use egui::{Align, Layout, RichText, Sense, Ui, UiBuilder, Vec2};
 use versekit_core::account_stock::{self, AccountStock};
+use versekit_core::blueprint_count::{self, BlueprintCount};
 use versekit_core::blueprints::{self as bp, Group};
 use versekit_core::catalog_cache::{self, Blueprint, CatalogCache, Mission, Place, Way};
 use versekit_core::collection::{Collection, NoCatalog};
+use versekit_core::contract_rewards::marked;
 use versekit_core::export::{self, FileExports};
+use versekit_core::injection::terms;
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::logscan::Identity;
@@ -84,6 +88,8 @@ pub struct ListData {
     pub catalog: CatalogCache,
     /// Keys of the blueprints one has.
     pub have: HashSet<String>,
+    /// The collection file was read last time.
+    stock_known: bool,
     /// The names of the blueprints of the collection, sorted: what the list shows while there is no catalog to
     /// put them in ([`owned_without_catalog`]).
     pub owned: Vec<String>,
@@ -115,6 +121,10 @@ pub struct ListData {
     /// Blueprints without a known way are left out of every catalog the list
     /// takes (`alle_bauplaene` off).
     hide_no_way: bool,
+    /// The blueprints of the catalog the list leaves out now, each with its place in the full catalog.
+    left_out: Vec<(usize, Blueprint)>,
+    /// The names of the blueprints of the collection, by key.
+    held_names: HashMap<String, String>,
     /// The build of the catalog from the game data, while it runs: the list
     /// shows what it has until the result is taken over by [`ListData::poll`].
     building: Option<Pending>,
@@ -152,6 +162,8 @@ pub struct ListData {
     pub own_handle: Option<String>,
     /// Time and size of `bestand-konten.json` as last read.
     accounts_seen: Option<(std::time::SystemTime, u64)>,
+    /// The look at the running game, asked beside the window.
+    pub(crate) game_look: GameLook,
 }
 
 /// How often the list looks whether the catalog file or the archive changed, in seconds.
@@ -224,15 +236,78 @@ fn file_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
 }
 
 impl ListData {
-    /// The keys of the blueprints of the catalog the player holds: what the list counts as "mine" (a key of the
-    /// collection the catalog does not know is not counted).
-    pub fn held_keys(&self) -> HashSet<String> {
-        self.catalog.blueprints.iter().filter(|b| self.have.contains(&b.key)).map(|b| b.key.clone()).collect()
+    /// The name keys of the blueprints the player holds; `None` while the collection cannot be read.
+    pub fn stock(&self) -> Option<&HashSet<String>> {
+        (self.stock_known || !self.have.is_empty()).then_some(&self.have)
     }
 
-    /// How many blueprints of the catalog the player holds: the "mine" of the list and of the Stream Deck.
+    /// How many blueprints the player holds: every entry of the collection shown, the "mine" of the list, the
+    /// crafting page, the overlay and the Stream Deck.
     pub fn held_count(&self) -> usize {
-        self.catalog.blueprints.iter().filter(|b| self.have.contains(&b.key)).count()
+        self.count().total
+    }
+
+    /// The count of the blueprints held against the catalog of the list, with their names.
+    pub fn count(&self) -> BlueprintCount {
+        let ways: HashMap<&str, bool> = self.catalog.blueprints.iter().map(|b| (b.key.as_str(), b.no_way)).collect();
+        let held = self.have.iter().map(|key| (key.as_str(), self.held_names.get(key).unwrap_or(key).as_str()));
+        blueprint_count::count(held, Some(&|key| ways.get(key).copied()), None)
+    }
+
+    /// The held blueprints the catalog has no entry for, as (key, name), by name: the list shows them as rows of
+    /// their own.
+    fn unlisted(&self) -> Vec<(String, String)> {
+        let known: HashSet<&str> = self.catalog.blueprints.iter().map(|b| b.key.as_str()).collect();
+        let mut found: Vec<(String, String)> = self
+            .have
+            .iter()
+            .filter(|key| !known.contains(key.as_str()))
+            .map(|key| (key.clone(), self.held_names.get(key).unwrap_or(key).clone()))
+            .collect();
+        found.sort_by_cached_key(|(key, name)| (name.to_lowercase(), key.clone()));
+        found
+    }
+
+    /// The names of the blueprints of the collection shown, by key.
+    pub fn held_names(&self) -> &HashMap<String, String> {
+        &self.held_names
+    }
+
+    /// Whether the list shows this blueprint: without `alle_bauplaene`, one with no known way only while it is held.
+    fn shows(&self, blueprint: &Blueprint) -> bool {
+        !self.hide_no_way || !blueprint.no_way || self.have.contains(&blueprint.key)
+    }
+
+    /// The blueprints of a full catalog, parted into the shown ones and those left out.
+    fn part(&self, all: Vec<Blueprint>) -> (Vec<Blueprint>, Vec<(usize, Blueprint)>) {
+        let mut shown = Vec::with_capacity(all.len());
+        let mut left_out = Vec::new();
+        for (at, blueprint) in all.into_iter().enumerate() {
+            if self.shows(&blueprint) {
+                shown.push(blueprint);
+            } else {
+                left_out.push((at, blueprint));
+            }
+        }
+        (shown, left_out)
+    }
+
+    /// Brings the shown blueprints in line with what is held now and with the switch: one gained comes into its
+    /// place, one with no known way that is no longer held leaves.
+    fn show_held(&mut self) {
+        if self.catalog.blueprints.iter().all(|b| self.shows(b)) && !self.left_out.iter().any(|(_, b)| self.shows(b)) {
+            return;
+        }
+        let shown = std::mem::take(&mut self.catalog.blueprints);
+        let mut all = Vec::with_capacity(shown.len() + self.left_out.len());
+        let mut shown = shown.into_iter();
+        for (at, blueprint) in std::mem::take(&mut self.left_out) {
+            all.extend(shown.by_ref().take(at.saturating_sub(all.len())));
+            all.push(blueprint);
+        }
+        all.extend(shown);
+        (self.catalog.blueprints, self.left_out) = self.part(all);
+        self.derive();
     }
 
     /// Who in the orgs has which blueprint, from now on shown in the list.
@@ -276,9 +351,13 @@ impl ListData {
             grade_kinds: HashSet::new(),
             categories: Vec::new(),
             hide_no_way: false,
+            left_out: Vec::new(),
+            held_names: HashMap::new(),
             building: None,
             progress: crate::catalog_progress::BuildWatch::default(),
             ended: None,
+            stock_known: false,
+            game_look: GameLook::default(),
             collection_seen: None,
             collection_looked: None,
             scan_question: Vec::new(),
@@ -509,6 +588,7 @@ impl ListData {
             Some(catalog) => self.follow_all(catalog, all, state),
             None => {
                 self.hide_no_way = !all;
+                self.show_held();
                 false
             }
         }
@@ -519,11 +599,14 @@ impl ListData {
         self.collection_seen = collection_stamp(paths);
         self.read_accounts(paths);
         if let Some(handle) = self.account.clone() {
-            let data = AccountStock::load(paths).by_handle(&handle).map(|a| a.data.clone()).unwrap_or_default();
-            self.take_collection(&data);
+            let data = AccountStock::load(paths).by_handle(&handle).map(|a| a.data.clone());
+            self.stock_known = data.is_some();
+            self.take_collection(&data.unwrap_or_default());
             return;
         }
-        match jsonio::read_json(&paths.app_file(collection::FILE_NAME)).ok() {
+        let read = jsonio::read_json(&paths.app_file(collection::FILE_NAME)).ok();
+        self.stock_known = matches!(read, Some(Value::Object(_)));
+        match read {
             Some(Value::Object(map)) => self.take_collection(&map),
             _ => self.take_collection(&jsonio::Map::new()),
         }
@@ -660,6 +743,14 @@ impl ListData {
         self.have = collection::keys(data).into_iter().collect();
         self.owned = collection::names(data);
         self.received = received_by_key(collection::blueprints(data));
+        self.held_names = collection::blueprints(data)
+            .iter()
+            .map(|(key, entry)| {
+                let name = entry.get("name").and_then(Value::as_str).filter(|name| !name.is_empty());
+                (key.clone(), name.unwrap_or(key).to_string())
+            })
+            .collect();
+        self.show_held();
     }
 
     /// [`ListData::follow_all_setting`] with the catalog and the switch given.
@@ -670,9 +761,7 @@ impl ListData {
 
     /// Shows `catalog` instead of the one shown; false when they are equal.
     fn replace_catalog(&mut self, mut catalog: CatalogCache, state: &mut ListState) -> bool {
-        if self.hide_no_way {
-            catalog.blueprints.retain(|b| !b.no_way);
-        }
+        (catalog.blueprints, self.left_out) = self.part(std::mem::take(&mut catalog.blueprints));
         if catalog == self.catalog {
             return false;
         }
@@ -706,21 +795,13 @@ impl ListData {
     }
 
     /// Like [`ListData::load`], with the catalog given.
-    pub fn load_with(paths: &Paths, mut catalog: CatalogCache) -> Self {
-        let hide_no_way = !paths.setting_bool("alle_bauplaene", false);
-        if hide_no_way {
-            catalog.blueprints.retain(|b| !b.no_way);
-        }
+    pub fn load_with(paths: &Paths, catalog: CatalogCache) -> Self {
         let read = |file: &str| jsonio::read_json(&paths.app_file(file)).ok();
         // Taken before the reading: a write in between is seen at the next look.
         let seen = collection_stamp(paths);
-        let (have, received, owned) = match read(collection::FILE_NAME) {
-            Some(Value::Object(map)) => (
-                collection::keys(&map).into_iter().collect(),
-                received_by_key(collection::blueprints(&map)),
-                collection::names(&map),
-            ),
-            _ => (HashSet::new(), HashMap::new(), Vec::new()),
+        let held = match read(collection::FILE_NAME) {
+            Some(Value::Object(map)) => map,
+            _ => jsonio::Map::new(),
         };
         let watch = read(WATCH_FILE);
         let watched = match watch.as_ref().and_then(|w| w.get("namen")) {
@@ -748,11 +829,10 @@ impl ListData {
             }
             _ => HashSet::new(),
         };
-        let mut data = ListData::new(catalog, have, watched, noted);
+        let mut data = ListData::new(catalog, HashSet::new(), watched, noted);
         data.collection_seen = seen;
-        data.received = received;
-        data.owned = owned;
-        data.hide_no_way = hide_no_way;
+        data.hide_no_way = !paths.setting_bool("alle_bauplaene", false);
+        data.take_collection(&held);
         data.observations = observations;
         data.watch_file = Some(paths.app_file(WATCH_FILE));
         if let Some(watch @ Value::Object(_)) = watch {
@@ -779,15 +859,21 @@ impl ListData {
     /// (`bestand.json`, source `hand`, with its previous version), followed
     /// by the output files in the export folder.
     fn toggle_have(&mut self, i: usize) {
+        let blueprint = &self.catalog.blueprints[i];
+        self.toggle_held(blueprint.key.clone(), blueprint.name.clone());
+    }
+
+    /// [`ListData::toggle_have`] by key and name, so for a blueprint without a catalog entry too.
+    fn toggle_held(&mut self, key: String, name: String) {
         self.save_failed = false;
         let Some(paths) = &self.paths else {
-            let key = self.catalog.blueprints[i].key.clone();
             if self.have.remove(&key) {
                 self.received.remove(&key);
             } else {
                 self.received.insert(key.clone(), (export::now_unix(), "hand".to_string()));
                 self.have.insert(key);
             }
+            self.show_held();
             return;
         };
         let exports = FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
@@ -798,7 +884,6 @@ impl ListData {
             exports: &exports,
             clock: collection::now_text,
         };
-        let name = self.catalog.blueprints[i].name.clone();
         // Read, change and write as one step.
         let _lock = versekit_core::jsonio::lock_saves();
         // Another account: its own list, never the collection.
@@ -1067,6 +1152,8 @@ pub struct ListState {
     pub contract_keys: Option<BTreeSet<String>>,
     /// The blueprint whose row is open (index into the catalog).
     pub open: Option<usize>,
+    /// The open row and its blueprint as last drawn: what keeps it open when rows come or go.
+    open_was: Option<(usize, String)>,
     /// The further ways of the open row are unfolded.
     pub more_ways: bool,
     /// Height of the open row's detail, measured on the frame before.
@@ -1111,6 +1198,19 @@ impl ListState {
             || self.picks.iter().any(|p| !p.is_empty())
     }
 
+    /// Keeps the open row on its blueprint after rows came or went; closed when that one is gone.
+    fn keep_open(&mut self, data: &ListData) {
+        let Some((at, key)) = &self.open_was else { return };
+        if self.open != Some(*at) || data.catalog.blueprints.get(*at).is_some_and(|b| b.key == *key) {
+            return;
+        }
+        self.open = data.catalog.blueprints.iter().position(|b| b.key == *key);
+        self.open_was = self.open.map(|i| (i, key.clone()));
+        if self.open.is_none() {
+            self.more_ways = false;
+        }
+    }
+
     /// Back to all blueprints; the open row stays open.
     pub fn reset(&mut self) {
         *self = ListState { open: self.open, to_top: true, ..ListState::default() };
@@ -1153,7 +1253,7 @@ impl ListState {
 /// Sub-line of a row: class, size and grade where they mean something for
 /// that kind, then the manufacturer.
 fn sub_line(data: &ListData, blueprint: &Blueprint) -> String {
-    let kind = bp::kind_id(&blueprint.kind);
+    let kind = bp::blueprint_kind(blueprint);
     let mut parts: Vec<String> = Vec::new();
     if let Some(class) = &blueprint.class {
         parts.push(class.clone());
@@ -1220,18 +1320,17 @@ fn newest_first(data: &ListData, a: usize, b: usize) -> std::cmp::Ordering {
 
 /// When and from where blueprint `i` came, for its row: "29.10.2026 02:50 · Game"; `None` without a time.
 fn received_text(data: &ListData, i: usize) -> Option<String> {
-    let (at, source) = data.received.get(&data.catalog.blueprints[i].key)?;
+    received_text_of(data, &data.catalog.blueprints[i].key)
+}
+
+/// [`received_text`] by key.
+fn received_text_of(data: &ListData, key: &str) -> Option<String> {
+    let (at, source) = data.received.get(key)?;
     let when = formats::date_time(language::current(), *at as f64);
     Some(match source_key(source) {
         Some(key) => format!("{when} · {}", t(key)),
         None => when,
     })
-}
-
-/// How many blueprints received since `since` are not in the catalog the list shows (the tile counts them).
-fn outside_catalog(data: &ListData, since: i64) -> usize {
-    let known: HashSet<&str> = data.catalog.blueprints.iter().map(|b| b.key.as_str()).collect();
-    data.received.iter().filter(|(key, (at, _))| *at >= since && !known.contains(key.as_str())).count()
 }
 
 /// Did blueprint `blueprint` come to the player at or after `since`?
@@ -1241,10 +1340,37 @@ fn received_since(data: &ListData, blueprint: &Blueprint, since: i64) -> bool {
 
 /// How many blueprints of the catalog the player received in each period of [`Period::EVERY`] at `now`.
 fn period_counts(data: &ListData, now: i64) -> [usize; 5] {
+    let unlisted = data.unlisted();
     Period::EVERY.map(|period| match period.since(now) {
-        None => data.catalog.blueprints.len(),
-        Some(since) => data.catalog.blueprints.iter().filter(|b| received_since(data, b, since)).count(),
+        None => data.catalog.blueprints.len() + unlisted.len(),
+        Some(since) => {
+            data.catalog.blueprints.iter().filter(|b| received_since(data, b, since)).count()
+                + unlisted.iter().filter(|(key, _)| came_since(data, key, since)).count()
+        }
     })
+}
+
+/// Did the blueprint of `key` come at or after `since`?
+fn came_since(data: &ListData, key: &str, since: i64) -> bool {
+    data.received.get(key).is_some_and(|(at, _)| *at >= since)
+}
+
+/// Does a held blueprint without a catalog entry pass every filter except the state toggle? It has a name and a
+/// time and nothing else, so any filter of the catalog leaves it out.
+fn passes_unlisted(
+    data: &ListData,
+    state: &ListState,
+    key: &str,
+    name: &str,
+    search: &str,
+    since: Option<i64>,
+) -> bool {
+    state.picks.iter().all(String::is_empty)
+        && state.kind.is_none()
+        && state.contract.is_none()
+        && state.contract_keys.is_none()
+        && (search.is_empty() || name.to_lowercase().contains(search))
+        && since.is_none_or(|since| came_since(data, key, since))
 }
 
 /// Does blueprint `i` pass every filter except the state toggle? `since` is where the period begins (`None`
@@ -1252,9 +1378,9 @@ fn period_counts(data: &ListData, now: i64) -> [usize; 5] {
 fn passes(data: &ListData, state: &ListState, i: usize, search: &str, since: Option<i64>) -> bool {
     let blueprint = &data.catalog.blueprints[i];
     let (category, subcategory) = &data.categories[i];
-    let kind = bp::kind_id(&blueprint.kind);
+    let kind = bp::blueprint_kind(blueprint);
     let [pick_kind, pick_sub, pick_class, pick_size, pick_source, pick_grade, pick_patch] = &state.picks;
-    if !search.is_empty() && !bp::hits_kind(&blueprint.kind, search) && !bp::matches(blueprint, search) {
+    if !search.is_empty() && !bp::hits_kind(kind, search) && !bp::matches(blueprint, search) {
         return false;
     }
     if since.is_some_and(|since| !received_since(data, blueprint, since)) {
@@ -1270,7 +1396,7 @@ fn passes(data: &ListData, state: &ListState, i: usize, search: &str, since: Opt
         return false;
     }
     if let Some(wanted) = &state.kind
-        && bp::kind_readable(&blueprint.kind) != *wanted
+        && bp::kind_readable(kind) != *wanted
     {
         return false;
     }
@@ -1372,7 +1498,7 @@ fn filter_choices(data: &ListData, picked_kind: &str) -> [Vec<(String, String)>;
         let counts = count(
             &mut blueprints
                 .iter()
-                .filter(|b| kinds.contains(bp::kind_id(&b.kind)))
+                .filter(|b| kinds.contains(bp::blueprint_kind(b)))
                 .filter_map(field)
                 .map(|n| n.to_string()),
         );
@@ -1443,6 +1569,10 @@ fn choice(ui: &mut Ui, scheme: &Scheme, salt: usize, choices: &[(String, String)
 enum Line<'a> {
     Head(&'a Group, usize),
     Row(usize, usize),
+    /// The head over the blueprints without a catalog entry, with their number.
+    UnlistedHead(usize),
+    /// One of them: its place in the list of them and in the striping.
+    Unlisted(usize, usize),
 }
 
 /// Draws the list. Clicks on check, star and diamond change `data` (the
@@ -1467,7 +1597,7 @@ pub fn empty_notice(ui: &mut Ui, scheme: &Scheme, data: &ListData) -> bool {
             crate::catalog_progress::block(ui, scheme, seen);
         }
         let waits = data.progress.seen().is_some_and(|seen| seen.waiting);
-        let (hint, reason) = wait_hint(data);
+        let (hint, reason) = wait_hint(data, ui.ctx());
         if waits || reason {
             // What the build waits for stands out: the catalogue is read once the game is closed.
             crate::catalog_progress::waiting_line(ui, scheme, &t("kat_wartet_spiel"));
@@ -1503,14 +1633,18 @@ fn build_ended_line(ui: &mut Ui, scheme: &Scheme, data: &ListData) {
 
 /// What the build of the catalog waits for, as the hint under "is being built": the game that has to be closed, the
 /// launcher that has to finish; else the plain "takes a moment".
-fn wait_hint(data: &ListData) -> (String, bool) {
+fn wait_hint(data: &ListData, ctx: &egui::Context) -> (String, bool) {
     let reason = data.paths().and_then(|paths| {
         let archive: Option<std::path::PathBuf> = data
             .follow
             .as_ref()
             .and_then(|follow| follow.archive.clone())
             .or_else(|| paths.archive_file().map(Into::into));
-        versekit_core::archive_lock::wait_reason(paths, archive.as_deref())
+        // Nothing is said about the game before the first answer of the look beside the window.
+        let seen = data.game_look.get(ctx.input(|i| i.time), paths, Some(ctx));
+        let game = seen.is_some_and(|s| !versekit_core::archive_lock::may_read_seen(paths, s.process, s.state));
+        let patching = archive.is_some_and(|archive| versekit_core::launcher_log::patching(paths, &archive));
+        versekit_core::archive_lock::reason_of(game, patching)
     });
     let game = matches!(reason, Some(versekit_core::archive_lock::WaitReason::GameRunning));
     (t(wait_hint_key(reason)), game)
@@ -1523,6 +1657,25 @@ fn wait_hint_key(reason: Option<versekit_core::archive_lock::WaitReason>) -> &'s
         Some(WaitReason::GameRunning) => "s_vk_wartet_spiel",
         Some(WaitReason::LauncherPatching) => "s_vk_wartet_launcher",
         None => "kat_baut_hilfe",
+    }
+}
+
+/// Behind a count of the blueprints held: how many of them the catalog has no entry for, their names on hover.
+/// Nothing without any.
+pub(crate) fn outside_note(ui: &mut Ui, scheme: &Scheme, data: &ListData) {
+    account_note(ui, scheme, data.account.as_deref());
+    let names = data.count().without_entry;
+    if !names.is_empty() {
+        let key = if names.len() == 1 { "s_bp_davon_ohne_katalog_1" } else { "s_bp_davon_ohne_katalog" };
+        ui.label(RichText::new(tf(key, &[("0", Arg::from(names.len()))])).color(color(scheme.sub)))
+            .on_hover_text(names.join("\n"));
+    }
+}
+
+/// Behind a count of the blueprints held: whose they are, where it is another account than the own one.
+pub(crate) fn account_note(ui: &mut Ui, scheme: &Scheme, account: Option<&str>) {
+    if let Some(handle) = account {
+        ui.label(RichText::new(tf("s_bp_konto_an_zahl", &[("0", Arg::from(handle))])).color(color(scheme.gold)));
     }
 }
 
@@ -1542,15 +1695,20 @@ fn owned_without_catalog(ui: &mut Ui, scheme: &Scheme, data: &ListData) {
             .color(color(scheme.accent)),
     );
     let mark = t("s_be_nicht_kat");
-    egui::ScrollArea::vertical().id_salt("owned-without-catalog").auto_shrink([false, false]).show(ui, |list| {
-        for name in data.owned.iter().take(OWNED_SHOWN) {
-            list.label(RichText::new(format!("{name} · {mark}")).color(color(scheme.sub)));
-        }
-        if data.owned.len() > OWNED_SHOWN {
-            let more = tf("s_vk_eigene_mehr", &[("0", Arg::from(data.owned.len() - OWNED_SHOWN))]);
-            list.label(RichText::new(more).small().color(color(scheme.sub)));
-        }
-    });
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::vertical().id_salt("owned-without-catalog").auto_shrink([false, false]),
+        |list| {
+            for name in data.owned.iter().take(OWNED_SHOWN) {
+                list.label(RichText::new(format!("{name} · {mark}")).color(color(scheme.sub)));
+            }
+            if data.owned.len() > OWNED_SHOWN {
+                let more = tf("s_vk_eigene_mehr", &[("0", Arg::from(data.owned.len() - OWNED_SHOWN))]);
+                list.label(RichText::new(more).small().color(color(scheme.sub)));
+            }
+        },
+    );
 }
 
 /// `13:53` for a Unix time, empty where it is not known.
@@ -1577,9 +1735,69 @@ fn scan_outcome(what: &str) -> String {
     })
 }
 
-/// A heading of a column of the tables of the scans view.
-fn column_head(ui: &mut Ui, scheme: &Scheme, key: &str) {
-    ui.label(RichText::new(t(key)).strong().color(color(scheme.sub)));
+/// The space between two columns of the tables of the scans.
+pub(crate) const GRID_GAP: f32 = 14.0;
+
+/// The columns of a grid whose heads stand apart from it, so that they can stay while the rows scroll: each column is
+/// as wide as its head or its widest cell of the frame before, whichever is more.
+pub(crate) struct GridColumns {
+    id: egui::Id,
+    /// The widths as measured last.
+    kept: Vec<f32>,
+    /// The widths this frame finds.
+    seen: Vec<f32>,
+}
+
+impl GridColumns {
+    /// The columns of the table `salt` with the words of its heads.
+    pub(crate) fn new(ui: &Ui, salt: &str, heads: &[String]) -> GridColumns {
+        let id = ui.make_persistent_id(("grid-columns", salt));
+        let seen: Vec<f32> = heads
+            .iter()
+            .map(|head| {
+                widgets::one_line_width(ui, RichText::new(head).strong(), egui::TextStyle::Body)
+                    .max(ui.spacing().interact_size.x)
+            })
+            .collect();
+        let kept = ui.data(|d| d.get_temp::<Vec<f32>>(id)).filter(|kept| kept.len() == seen.len());
+        GridColumns { id, kept: kept.unwrap_or_else(|| seen.clone()), seen }
+    }
+
+    /// The row of the heads, each over its column.
+    pub(crate) fn heads(&self, ui: &mut Ui, scheme: &Scheme, heads: &[String]) {
+        ui.horizontal(|row| {
+            row.spacing_mut().item_spacing.x = GRID_GAP;
+            let height = row.spacing().interact_size.y;
+            for (head, &width) in heads.iter().zip(&self.kept) {
+                row.allocate_ui_with_layout(egui::vec2(width, height), Layout::left_to_right(Align::Center), |cell| {
+                    cell.set_min_width(width);
+                    let words = RichText::new(head).strong().color(color(scheme.sub));
+                    cell.add(egui::Label::new(words).wrap_mode(egui::TextWrapMode::Extend));
+                });
+            }
+        });
+    }
+
+    /// The cell of the grid in the column `at`; `add` gives the response of what it drew.
+    pub(crate) fn cell(&mut self, grid: &mut Ui, at: usize, add: impl FnOnce(&mut Ui) -> egui::Response) {
+        let kept = self.kept[at];
+        // The least width is set before the content: after it, it would come on top of the content.
+        let drawn = grid
+            .scope(|cell| {
+                cell.set_min_width(kept);
+                add(cell).rect.width()
+            })
+            .inner;
+        self.seen[at] = self.seen[at].max(drawn);
+    }
+
+    /// Keeps the widths found for the next frame.
+    pub(crate) fn keep(self, ui: &Ui) {
+        if self.seen.iter().zip(&self.kept).any(|(seen, kept)| (seen - kept).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(self.id, self.seen));
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 /// The scans view of the blueprint list: the open questions of the blueprint scan as a table (time, the part of
@@ -1588,79 +1806,117 @@ fn column_head(ui: &mut Ui, scheme: &Scheme, key: &str) {
 pub fn show_scans(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut ListState) {
     let mut chosen: Option<(usize, Option<String>)> = None;
     let mut discard = false;
-    egui::ScrollArea::vertical().id_salt("bauplan-scans").auto_shrink([false, false]).show(ui, |ui| {
-        widgets::card_title(ui, scheme, &t("s_bpscan_fragen_kopf"));
-        if data.scan_all.is_empty() {
-            ui.label(RichText::new(t("s_bpscan_keine_fragen")).color(color(scheme.sub)));
-        } else {
-            ui.label(RichText::new(t("s_bpscan_frage")).color(color(scheme.sub)));
-            ui.add_space(4.0);
-            egui::Grid::new("bauplan-fragen").num_columns(4).striped(true).spacing([14.0, 8.0]).show(ui, |grid| {
-                for key in ["s_bpscan_sp_zeit", "s_bpscan_sp_bild", "s_bpscan_sp_gelesen", "s_bpscan_sp_wahl"] {
-                    column_head(grid, scheme, key);
-                }
-                grid.end_row();
-                for (i, asked) in data.scan_all.iter().enumerate() {
-                    grid.label(clock(asked.at));
-                    match &asked.picture {
-                        Some(picture) => {
-                            let uri = format!("bytes://bauplan-frage/{}-{i}-{}.png", asked.at, picture.len());
-                            let image = egui::Image::from_bytes(uri, picture.clone());
-                            grid.add(image.clone().fit_to_exact_size(QUESTION_PICTURE)).on_hover_ui(|tip| {
-                                tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
-                            });
-                        }
-                        None => {
-                            grid.label("–");
-                        }
-                    }
-                    grid.vertical(|cell| {
-                        cell.set_max_width(READ_COLUMN);
-                        cell.add(egui::Label::new(RichText::new(&asked.read).color(color(scheme.sub))).wrap());
-                    });
-                    grid.vertical(|cell| {
-                        for name in &asked.candidates {
-                            if cell.add(widgets::Button::new(name, ButtonKind::Normal, scheme)).clicked() {
-                                chosen = Some((i, Some(name.clone())));
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::vertical().id_salt("bauplan-scans").auto_shrink([false, false]),
+        |ui| {
+            widgets::card_title(ui, scheme, &t("s_bpscan_fragen_kopf"));
+            if data.scan_all.is_empty() {
+                ui.label(RichText::new(t("s_bpscan_keine_fragen")).color(color(scheme.sub)));
+            } else {
+                ui.label(RichText::new(t("s_bpscan_frage")).color(color(scheme.sub)));
+                ui.add_space(4.0);
+                let heads = ["s_bpscan_sp_zeit", "s_bpscan_sp_bild", "s_bpscan_sp_gelesen", "s_bpscan_sp_wahl"].map(t);
+                let mut columns = GridColumns::new(ui, "bauplan-fragen", &heads);
+                crate::scrolling::pinned_head(
+                    ui,
+                    scheme,
+                    "bauplan-fragen",
+                    scheme.bg,
+                    &mut columns,
+                    |head, columns| columns.heads(head, scheme, &heads),
+                    |body, columns, ()| {
+                        let grid = egui::Grid::new("bauplan-fragen").num_columns(4).striped(true).start_row(1);
+                        grid.spacing([GRID_GAP, 8.0]).show(body, |grid| {
+                            for (i, asked) in data.scan_all.iter().enumerate() {
+                                columns.cell(grid, 0, |cell| cell.label(clock(asked.at)));
+                                columns.cell(grid, 1, |cell| match &asked.picture {
+                                    Some(picture) => {
+                                        let uri =
+                                            format!("bytes://bauplan-frage/{}-{i}-{}.png", asked.at, picture.len());
+                                        let image = egui::Image::from_bytes(uri, picture.clone());
+                                        cell.add(image.clone().fit_to_exact_size(QUESTION_PICTURE)).on_hover_ui(|tip| {
+                                            tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
+                                        })
+                                    }
+                                    None => cell.label("–"),
+                                });
+                                columns.cell(grid, 2, |cell| {
+                                    cell.vertical(|cell| {
+                                        cell.set_max_width(READ_COLUMN);
+                                        let read = RichText::new(&asked.read).color(color(scheme.sub));
+                                        cell.add(egui::Label::new(read).wrap());
+                                    })
+                                    .response
+                                });
+                                columns.cell(grid, 3, |cell| {
+                                    cell.vertical(|cell| {
+                                        for name in &asked.candidates {
+                                            let button = widgets::Button::new(name, ButtonKind::Normal, scheme);
+                                            if cell.add(button).clicked() {
+                                                chosen = Some((i, Some(name.clone())));
+                                            }
+                                        }
+                                        let word = t("s_bpscan_keiner_davon");
+                                        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme);
+                                        if cell.add(button).clicked() {
+                                            chosen = Some((i, None));
+                                        }
+                                    })
+                                    .response
+                                });
+                                grid.end_row();
                             }
-                        }
-                        let word = t("s_bpscan_keiner_davon");
-                        if cell.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
-                            chosen = Some((i, None));
+                        });
+                    },
+                );
+                columns.keep(ui);
+                ui.add_space(6.0);
+                let word = t("s_bpscan_alle_verwerfen");
+                discard = ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x")).clicked();
+            }
+            ui.add_space(18.0);
+            widgets::card_title(ui, scheme, &t("s_bpscan_zuletzt"));
+            if data.scans.is_empty() {
+                ui.label(RichText::new(t("s_bpscan_keine_scans")).color(color(scheme.sub)));
+                return;
+            }
+            let heads = ["s_bpscan_sp_zeit", "s_bpscan_sp_bauplan", "s_bpscan_sp_ergebnis"].map(t);
+            let mut columns = GridColumns::new(ui, "bauplan-scans", &heads);
+            crate::scrolling::pinned_head(
+                ui,
+                scheme,
+                "bauplan-scans",
+                scheme.bg,
+                &mut columns,
+                |head, columns| columns.heads(head, scheme, &heads),
+                |body, columns, ()| {
+                    let grid = egui::Grid::new("bauplan-scans").num_columns(3).striped(true).start_row(1);
+                    grid.spacing([GRID_GAP, 4.0]).show(body, |grid| {
+                        for scan in &data.scans {
+                            columns.cell(grid, 0, |cell| cell.label(clock(scan.at)));
+                            columns.cell(grid, 1, |cell| {
+                                if scan.name.is_empty() {
+                                    return cell.label("–");
+                                }
+                                let button = cell.add(widgets::Button::new(&scan.name, ButtonKind::Normal, scheme));
+                                if button.clicked() {
+                                    state.reset();
+                                    state.search = scan.name.clone();
+                                    state.jump_from_scans = true;
+                                }
+                                button
+                            });
+                            columns.cell(grid, 2, |cell| cell.label(scan_outcome(&scan.what)));
+                            grid.end_row();
                         }
                     });
-                    grid.end_row();
-                }
-            });
-            ui.add_space(6.0);
-            let word = t("s_bpscan_alle_verwerfen");
-            discard = ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x")).clicked();
-        }
-        ui.add_space(18.0);
-        widgets::card_title(ui, scheme, &t("s_bpscan_zuletzt"));
-        if data.scans.is_empty() {
-            ui.label(RichText::new(t("s_bpscan_keine_scans")).color(color(scheme.sub)));
-            return;
-        }
-        egui::Grid::new("bauplan-scans").num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |grid| {
-            for key in ["s_bpscan_sp_zeit", "s_bpscan_sp_bauplan", "s_bpscan_sp_ergebnis"] {
-                column_head(grid, scheme, key);
-            }
-            grid.end_row();
-            for scan in &data.scans {
-                grid.label(clock(scan.at));
-                if scan.name.is_empty() {
-                    grid.label("–");
-                } else if grid.add(widgets::Button::new(&scan.name, ButtonKind::Normal, scheme)).clicked() {
-                    state.reset();
-                    state.search = scan.name.clone();
-                    state.jump_from_scans = true;
-                }
-                grid.label(scan_outcome(&scan.what));
-                grid.end_row();
-            }
-        });
-    });
+                },
+            );
+            columns.keep(ui);
+        },
+    );
     if discard {
         data.discard_scan_questions();
     } else if let Some((index, chosen)) = chosen {
@@ -1733,13 +1989,48 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     }
     account_switch(ui, scheme, data);
     build_state_line(ui, scheme, data);
-    let total = data.catalog.blueprints.len();
-    let mine = data.held_count();
-    let share = (100.0 * mine as f64 / total as f64).round_ties_even() as i64;
-    ui.label(
-        RichText::new(tf("von_gesamt", &[("0", Arg::from(mine)), ("1", Arg::from(total)), ("2", Arg::from(share))]))
-            .color(color(scheme.sub)),
+    state.keep_open(data);
+    let entries = data.catalog.blueprints.len();
+    let count = data.count();
+    let (mine, total) = (count.total, count.of(entries));
+    let share = (100.0 * mine as f64 / total.max(1) as f64).round_ties_even().min(100.0) as i64;
+    ui.horizontal_wrapped(|row| {
+        let line = tf("von_gesamt", &[("0", Arg::from(mine)), ("1", Arg::from(total)), ("2", Arg::from(share))]);
+        row.label(RichText::new(line).color(color(scheme.sub)));
+        outside_note(row, scheme, data);
+    });
+
+    // Search and filters stay while the list scrolls below them.
+    let mut both = (data, state);
+    crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "bauplan-liste",
+        scheme.bg,
+        &mut both,
+        |head, both| list_head(head, scheme, both.0, both.1, total, now),
+        |body, both, passing| list_rows(body, scheme, both.0, both.1, passing),
     );
+}
+
+/// What the head of the list hands to its rows: the blueprints that pass, the held ones without a catalog entry and
+/// which of those pass.
+struct Passing {
+    shown: Vec<usize>,
+    unlisted: Vec<(String, String)>,
+    shown_unlisted: Vec<usize>,
+}
+
+/// What stays above the list: the search, the toggles and the filters with the count of the hits.
+fn list_head(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    data: &mut ListData,
+    state: &mut ListState,
+    total: usize,
+    now: i64,
+) -> Passing {
+    let entries = data.catalog.blueprints.len();
 
     // Search: blueprint, contract, manufacturer, class, grade, size.
     let width = ui.available_width();
@@ -1772,7 +2063,13 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
 
     // State toggles with counts over the other filters.
     let since = state.period.since(now);
-    let passing: Vec<usize> = (0..total).filter(|&i| passes(data, state, i, &search, since)).collect();
+    let passing: Vec<usize> = (0..entries).filter(|&i| passes(data, state, i, &search, since)).collect();
+    let unlisted = data.unlisted();
+    let passing_unlisted: Vec<usize> = (0..unlisted.len())
+        .filter(|&k| passes_unlisted(data, state, &unlisted[k].0, &unlisted[k].1, &search, since))
+        .collect();
+    // They are held: they stand under "all" and "mine".
+    let unlisted_in = |s: usize| if s <= 1 { passing_unlisted.len() } else { 0 };
     let mut words: Vec<String> = STATES.iter().map(|k| t(k)).collect();
     // The state „new in the game“ names its patch.
     if let Some(patch) = &data.new_patch {
@@ -1788,7 +2085,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     let counts: Vec<(&str, usize)> = words
         .iter()
         .enumerate()
-        .map(|(s, w)| (w.as_str(), passing.iter().filter(|&&i| fits_state(data, i, s)).count()))
+        .map(|(s, w)| (w.as_str(), passing.iter().filter(|&&i| fits_state(data, i, s)).count() + unlisted_in(s)))
         .collect();
     // The reset button stands in the page head ([`ListState::reset`]).
     let narrowed = state.is_narrowed();
@@ -1822,6 +2119,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         shown.sort_by(|&a, &b| newest_first(data, a, b));
     }
     state.shown_first = shown.first().copied();
+    let shown_unlisted = if unlisted_in(state.state) == 0 { Vec::new() } else { passing_unlisted };
     ui.horizontal_wrapped(|row| {
         for (f, options) in choices.iter().enumerate() {
             if options.len() <= 1 || (f == 1 && state.picks[0].is_empty()) {
@@ -1856,21 +2154,20 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
             }
         }
         let count = if narrowed {
-            tf("ff_treffer", &[("0", Arg::from(shown.len())), ("1", Arg::from(total))])
+            let hits = shown.len() + shown_unlisted.len();
+            tf("ff_treffer", &[("0", Arg::from(hits)), ("1", Arg::from(total))])
         } else {
             tf("ff_alle_treffer", &[("0", Arg::from(total))])
         };
         row.label(RichText::new(count).small().color(color(scheme.sub)));
     });
-    ui.label(RichText::new(t("bp_grenze")).small().color(color(scheme.sub)));
-    // What the tile counts but the catalog does not hold cannot be listed; the list says how many.
-    if let Some(since) = since
-        && let outside @ 1.. = outside_catalog(data, since)
-    {
-        let note = tf("erhalten_ausserhalb", &[("0", Arg::from(outside))]);
-        ui.label(RichText::new(note).small().color(color(scheme.sub)));
-    }
+    Passing { shown, unlisted, shown_unlisted }
+}
 
+/// The list below its head: the legend, the observations and the rows.
+fn list_rows(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut ListState, passing: Passing) {
+    let Passing { shown, unlisted, shown_unlisted } = passing;
+    ui.label(RichText::new(t("bp_grenze")).small().color(color(scheme.sub)));
     legend(ui, scheme);
 
     if state.state == 3
@@ -1880,7 +2177,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         data.drop_observation(k);
     }
 
-    if shown.is_empty() {
+    if shown.is_empty() && shown_unlisted.is_empty() {
         let empty = match state.state {
             _ if state.period != Period::All => "erhalten_leer",
             3 => "merkliste_leer",
@@ -1911,18 +2208,30 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         lines.push(Line::Head(group, have));
         lines.extend(group.rows.iter().enumerate().map(|(k, &i)| Line::Row(i, k)));
     }
-    // Within a period the rows stand flat in the order of `shown`, with no group heads.
+    // Within a period the rows stand flat, the newest first, with no group heads.
     if state.period != Period::All {
-        lines.extend(shown.iter().enumerate().map(|(k, &i)| Line::Row(i, k)));
+        let came = |key: &str| data.received.get(key).map_or(i64::MIN, |(at, _)| *at);
+        let mut rows: Vec<(i64, Line)> =
+            shown.iter().map(|&i| (came(&data.catalog.blueprints[i].key), Line::Row(i, 0))).collect();
+        rows.extend(shown_unlisted.iter().map(|&k| (came(&unlisted[k].0), Line::Unlisted(k, 0))));
+        rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        lines.extend(rows.into_iter().enumerate().map(|(n, (_, line))| match line {
+            Line::Row(i, _) => Line::Row(i, n),
+            Line::Unlisted(k, _) => Line::Unlisted(k, n),
+            other => other,
+        }));
+    } else if !shown_unlisted.is_empty() {
+        lines.push(Line::UnlistedHead(shown_unlisted.len()));
+        lines.extend(shown_unlisted.iter().enumerate().map(|(n, &k)| Line::Unlisted(k, n)));
     }
     let text_height = ui.text_style_height(&egui::TextStyle::Body);
     let small_height = ui.text_style_height(&egui::TextStyle::Small);
     let head_height = small_height + 14.0;
     let row_height = text_height + small_height + 10.0;
     let height_of = |line: &Line| match line {
-        Line::Head(..) => head_height,
+        Line::Head(..) | Line::UnlistedHead(..) => head_height,
         Line::Row(i, _) if state.open == Some(*i) => row_height + state.detail_height,
-        Line::Row(..) => row_height,
+        Line::Row(..) | Line::Unlisted(..) => row_height,
     };
     let tops: Vec<f32> = lines
         .iter()
@@ -1937,6 +2246,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     let period = state.period;
     let mut clicked: Option<(usize, usize)> = None;
     let mut measured = None;
+    let mut unticked: Option<usize> = None;
     widgets::list_frame_marked(ui, scheme, |list| {
         list.set_width(list.available_width());
         let mut area = egui::ScrollArea::vertical()
@@ -1947,7 +2257,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         if std::mem::take(&mut state.to_top) {
             area = area.vertical_scroll_offset(0.0);
         }
-        area.show_viewport(list, |rows, viewport| {
+        crate::widgets::scroll_viewport(list, scheme, area, |rows, viewport| {
             rows.set_min_height(total_height);
             let origin = rows.min_rect().min;
             let width = rows.available_width();
@@ -1971,6 +2281,24 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
                                 RichText::new(format!("{have}/{}", group.rows.len())).small().color(color(scheme.sub)),
                             );
                         });
+                    }
+                    Line::UnlistedHead(count) => {
+                        child.add_space(8.0);
+                        child.horizontal(|head| {
+                            let title = t("s_bp_ohne_katalog_kopf").to_uppercase();
+                            head.label(RichText::new(title).small().strong().color(color(scheme.accent)));
+                            head.label(RichText::new(format!("{count}/{count}")).small().color(color(scheme.sub)));
+                        });
+                    }
+                    Line::Unlisted(k, n) => {
+                        if n % 2 == 1 {
+                            rows.painter().rect_filled(rect, 0.0, color(scheme.bar));
+                        }
+                        let (key, name) = &unlisted[*k];
+                        let came = (period != Period::All).then(|| received_text_of(data, key)).flatten();
+                        if unlisted_row(&mut child, scheme, name, came.as_deref()) {
+                            unticked = Some(*k);
+                        }
                     }
                     Line::Row(i, k) => {
                         // Every second row striped, counted anew after each head.
@@ -2008,17 +2336,45 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         state.detail_height = height;
         ui.ctx().request_repaint();
     }
-    if let Some((i, action)) = clicked {
-        match action {
-            ROW_CHECK => data.toggle_have(i),
-            ROW_STAR => data.toggle_watch(i),
-            ROW_DIAMOND => data.toggle_noted(i),
-            _ => {
-                state.open = if state.open == Some(i) { None } else { Some(i) };
-                state.more_ways = false;
-            }
-        }
+    if let Some((i, action)) = clicked
+        && !matches!(action, ROW_CHECK | ROW_STAR | ROW_DIAMOND)
+    {
+        state.open = if state.open == Some(i) { None } else { Some(i) };
+        state.more_ways = false;
     }
+    state.open_was = state.open.and_then(|i| data.catalog.blueprints.get(i).map(|b| (i, b.key.clone())));
+    match clicked {
+        Some((i, ROW_CHECK)) => {
+            data.toggle_have(i);
+            state.keep_open(data);
+        }
+        Some((i, ROW_STAR)) => data.toggle_watch(i),
+        Some((i, ROW_DIAMOND)) => data.toggle_noted(i),
+        _ => {}
+    }
+    if let Some((key, name)) = unticked.and_then(|k| unlisted.get(k).cloned()) {
+        data.toggle_held(key, name);
+        state.keep_open(data);
+    }
+}
+
+/// The row of a held blueprint without a catalog entry: the check, its name and what is missing. Whether the check
+/// was clicked. Unticked, the blueprint leaves the list, as nothing else knows it.
+fn unlisted_row(ui: &mut Ui, scheme: &Scheme, name: &str, came: Option<&str>) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|line| {
+        line.add_space(4.0);
+        clicked = symbol_button(line, scheme, "check", scheme.accent, true, &t("s_bp_ohne_katalog_weg"));
+        line.vertical(|words| {
+            words.spacing_mut().item_spacing.y = 0.0;
+            // The crafting page may know it from the game data even without a catalog entry.
+            crate::links::name_link_cut(words, &[crate::links::Kind::Item], name, RichText::new(name));
+            let mark = t("s_be_nicht_kat");
+            let under = came.map_or_else(|| mark.clone(), |came| format!("{came} · {mark}"));
+            words.add(egui::Label::new(RichText::new(under).small().color(color(scheme.sub))).truncate());
+        });
+    });
+    clicked
 }
 
 /// Where an entry of the legend landed: middle height of symbol and text,
@@ -2235,7 +2591,7 @@ fn origin_detail(
         ui.add_space(2.0);
     }
     ui.horizontal_wrapped(|line| {
-        let mut parts = vec![bp::kind_readable(&blueprint.kind)];
+        let mut parts = vec![bp::kind_readable(bp::blueprint_kind(blueprint))];
         parts.extend(blueprint.class.clone());
         parts.push(t(if have { "hk_hast_du" } else { "hk_fehlt_dir" }));
         if blueprint.ways.len() > 1 {
@@ -2290,7 +2646,9 @@ fn origin_detail(
             if let Some(image) = icons::image("triangle-alert", scheme.gold, 14.0) {
                 line.add(image);
             }
-            let text = tf("hk_rang_weg", &[("0", Arg::from(rank.as_str()))]);
+            // A rank without a name of its own is not told by its record name.
+            let text = versekit_core::injection::terms::rank_name(rank)
+                .map_or_else(|| t("s_af_rang_weg_ohne"), |rank| tf("hk_rang_weg", &[("0", Arg::from(rank))]));
             line.add(egui::Label::new(RichText::new(text).small().color(color(scheme.gold))).wrap());
         });
     }
@@ -2308,8 +2666,8 @@ fn origin_detail(
     egui::Grid::new(("bauplan-weg", i)).num_columns(2).spacing([14.0, 2.0]).show(ui, |grid| {
         let dash = || "—".to_string();
         let rank = match (&best.rank, best.rank_reputation.filter(|r| *r > 0)) {
-            (Some(rank), Some(rep)) => format!("{rank} {}", reputation(lang, rep)),
-            (Some(rank), None) => rank.clone(),
+            (Some(rank), Some(rep)) if terms::rank_name(rank).is_some() => format!("{rank} {}", reputation(lang, rep)),
+            (Some(rank), _) => terms::rank_label(rank, best.rank_reputation).unwrap_or_else(dash),
             _ => dash(),
         };
         for (label, value) in [
@@ -2337,16 +2695,20 @@ fn origin_detail(
             // The room takes the limit also where the open row was lower on the frame before (its height is
             // measured), and shrinks to the ways where they need less.
             let limit = further_ways_height(ui.ctx());
-            egui::ScrollArea::vertical()
-                .id_salt(("bauplan-weitere-wege", i))
-                .max_height(limit)
-                .min_scrolled_height(limit)
-                .auto_shrink([false, true])
-                .show(ui, |ways| {
+            crate::widgets::scroll_area(
+                ui,
+                scheme,
+                egui::ScrollArea::vertical()
+                    .id_salt(("bauplan-weitere-wege", i))
+                    .max_height(limit)
+                    .min_scrolled_height(limit)
+                    .auto_shrink([false, true]),
+                |ways| {
                     for way in &blueprint.ways[1..] {
                         further_way(ways, scheme, lang, way);
                     }
-                });
+                },
+            );
         }
     }
 }
@@ -2367,9 +2729,8 @@ fn further_ways_limit(window: f32) -> f32 {
 }
 
 /// The reward of a way as text: the amount, or the kept base value as "ca."; `None` where neither is known.
-fn reward_text(lang: language::Lang, way: &Way) -> Option<String> {
-    let money = |uec: i64| formats::money(lang, uec as f64);
-    way.reward.map(money).or_else(|| way.reward_base.map(|uec| tf("hk_belohnung_ca", &[("0", Arg::from(money(uec)))])))
+pub(crate) fn reward_text(lang: language::Lang, way: &Way) -> Option<String> {
+    way.payout().map(|(uec, base)| marked(formats::money(lang, uec as f64), base))
 }
 
 /// The reputation points as text, e.g. `(2.200 Ruf)`.
@@ -2378,7 +2739,7 @@ fn reputation(lang: language::Lang, points: i64) -> String {
 }
 
 /// One further way, in three short lines.
-fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, way: &Way) {
+pub(crate) fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, way: &Way) {
     ui.add_space(4.0);
     let head: Vec<&str> = [way.faction.as_str(), way.kind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     ui.label(RichText::new(head.join(" · ")).small().color(color(scheme.gold)));
@@ -2388,11 +2749,15 @@ fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, way: &Way) {
     }
     let mut below = Vec::new();
     if let Some(rank) = &way.rank {
-        let mut text = tf("ab_rang", &[("0", Arg::from(rank.as_str()))]);
-        if let Some(rep) = way.rank_reputation.filter(|r| *r > 0) {
-            text = format!("{text} {}", reputation(lang, rep));
+        if terms::rank_name(rank).is_some() {
+            let mut text = tf("ab_rang", &[("0", Arg::from(rank.as_str()))]);
+            if let Some(rep) = way.rank_reputation.filter(|r| *r > 0) {
+                text = format!("{text} {}", reputation(lang, rep));
+            }
+            below.push(text);
+        } else {
+            below.extend(terms::rank_label(rank, way.rank_reputation));
         }
-        below.push(text);
     }
     below.extend(reward_text(lang, way));
     if let Some(gain) = way.reputation_gain.filter(|g| *g > 0) {
@@ -3613,6 +3978,10 @@ mod tests {
             ],
         );
         let (mut waiting, _go) = building_list(&running);
+        // The first frame asks beside the window and claims nothing; the next one has the answer.
+        let texts = frame(&ctx, &mut waiting, &mut state);
+        assert!(!texts.iter().any(|t| *t == t_de("s_vk_wartet_spiel")), "{texts:?}");
+        waiting.game_look.look.settle();
         let texts = frame(&ctx, &mut waiting, &mut state);
         assert!(texts.iter().any(|t| *t == t_de("kat_baut")), "{texts:?}");
         assert!(texts.iter().any(|t| *t == t_de("s_vk_wartet_spiel")), "{texts:?}");
@@ -3623,6 +3992,8 @@ mod tests {
             &[(versekit_core::game_start::ENV_NO_PROCESS, "1"), (versekit_core::paths::ENV_TEST_MACHINE, "x")],
         );
         let (mut going, _go) = building_list(&free);
+        let _ = frame(&ctx, &mut going, &mut state);
+        going.game_look.look.settle();
         let texts = frame(&ctx, &mut going, &mut state);
         assert!(texts.iter().any(|t| *t == t_de("kat_baut_hilfe")), "{texts:?}");
         assert!(!texts.iter().any(|t| *t == t_de("s_vk_wartet_spiel")), "{texts:?}");
@@ -3640,6 +4011,43 @@ mod tests {
 
     /// Without a catalog (it is being built, or none can be had) the list shows the blueprints of the collection by
     /// name, marked as not in the catalog, instead of an empty page.
+    /// A held blueprint with no known way stands in the list; unticked it leaves, gained it comes back, and the open
+    /// row stays on its blueprint while the rows move.
+    #[test]
+    fn a_held_blueprint_without_a_known_way_comes_and_goes_with_its_tick() {
+        let blueprint = |name: &str, no_way: bool| Blueprint {
+            key: name_key(name),
+            name: name.into(),
+            no_way,
+            ..Blueprint::default()
+        };
+        let catalog = CatalogCache {
+            blueprints: vec![blueprint("Arrow", false), blueprint("Glacier", true), blueprint("Tarantula", false)],
+            ..CatalogCache::default()
+        };
+        let mut data = ListData::new(CatalogCache::default(), HashSet::new(), HashSet::new(), HashSet::new());
+        data.hide_no_way = true;
+        let mut state = ListState::default();
+        assert!(data.replace_catalog(catalog, &mut state));
+        let names = |data: &ListData| data.catalog.blueprints.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&data), ["Arrow", "Tarantula"]);
+        let entry = |name: &str| (name_key(name), Value::Object(vec![("name".into(), Value::str(name))]));
+        let holding = |names: &[&str]| {
+            let entries = names.iter().map(|n| entry(n)).collect();
+            vec![("bauplaene".to_string(), Value::Object(entries))]
+        };
+        state.open = Some(1);
+        state.open_was = Some((1, name_key("Tarantula")));
+        data.take_collection(&holding(&["Glacier"]));
+        state.keep_open(&data);
+        assert_eq!(names(&data), ["Arrow", "Glacier", "Tarantula"], "gained: in its place");
+        assert_eq!((state.open, data.held_count()), (Some(2), 1));
+        data.toggle_have(1);
+        state.keep_open(&data);
+        assert_eq!(names(&data), ["Arrow", "Tarantula"], "unticked: gone");
+        assert_eq!((state.open, data.held_count()), (Some(1), 0));
+    }
+
     #[test]
     fn owned_blueprints_show_when_the_catalog_is_missing() {
         use versekit_core::language::{Choice, set_thread_language};
@@ -4389,7 +4797,7 @@ mod tests {
             entry(names[2], now - 6 * 86_400, "hand"),
             entry(names[3], now - 8 * 86_400, "import"),
             entry(names[4], now - 20 * 86_400, "start"),
-            // Not in the catalog: the tile counts it, the list cannot show it.
+            // Not in the catalog: a row of its own.
             entry("Unbekannter Entwurf", now - 7_200, "log"),
         ];
         std::fs::write(paths.app_file(collection::FILE_NAME), format!(r#"{{"bauplaene": {{{}}}}}"#, entries.join(",")))
@@ -4399,14 +4807,13 @@ mod tests {
             Value::Object(map) => collection::blueprints(&map).to_vec(),
             _ => panic!("a collection"),
         };
-        let keys: HashSet<&str> = catalog.blueprints.iter().map(|b| b.key.as_str()).collect();
-        let week = overview::blueprint_numbers(&own, &|key| keys.contains(key), catalog.blueprints.len(), now).week;
+        let week = overview::blueprint_numbers(&own, catalog.blueprints.len(), now).week;
         assert_eq!(week, 4);
         let state = ListState { period: Period::Days7, ..ListState::default() };
         let listed = shown_keys_at(&data, &state, now).len();
-        let outside = outside_catalog(&data, Period::Days7.since(now).unwrap());
-        assert_eq!((listed, outside), (3, 1));
-        assert_eq!(listed + outside, week, "the tile's +N is the rows plus the note");
+        let outside = period_counts(&data, now)[Period::EVERY.iter().position(|&p| p == Period::Days7).unwrap()];
+        assert_eq!((listed, outside), (3, 4), "the rows of the catalog and the one without an entry");
+        assert_eq!(outside, week, "the tile's +N is the rows");
         // A blueprint ticked by hand comes into "today" with its time, and out again when unticked.
         let state = ListState { period: Period::Today, ..ListState::default() };
         let before = shown_keys_at(&data, &state, now).len();

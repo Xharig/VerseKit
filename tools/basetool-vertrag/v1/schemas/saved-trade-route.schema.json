@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/saved-trade-route.schema.json",
+  "title": "Saved trade route",
+  "description": "One saved trade route of the member: the request it was computed for and its last snapshot.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Its id."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "The member's name for it."
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500,
+      "description": "The member's note; null for none."
+    },
+    "labelVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The counter of name and note; echo it to change them."
+    },
+    "contentVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The counter of the content; echo it to replace the content or to delete the route."
+    },
+    "lastOpenedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the member opened it last, or saved it."
+    },
+    "dataVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "The data version it was computed with last."
+    },
+    "dataAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the prices of that data were last synced; absent once other data is in force, or when nobody knows."
+    },
+    "request": {
+      "$ref": "trade-route-request.schema.json",
+      "description": "The request it was computed for, every reference by `bt`. It can be sent again unless `frozenShipValues` is true."
+    },
+    "ships": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "trade-route-job.schema.json#/$defs/jobShip"
+      },
+      "description": "The ships it counts with, one entry per ship."
+    },
+    "frozenShipValues": {
+      "type": "boolean",
+      "description": "Whether some ship counts with the hold, drive and box sizes it was shared with. `request` cannot carry them: sent again it would be computed with the ship type's own values. An edit step that names the job of the opened route as its base and sends no request keeps them."
+    },
+    "route": {
+      "$ref": "trade-route-job.schema.json#/$defs/route",
+      "description": "The route as it was computed last; its index is 0."
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "note",
+    "labelVersion",
+    "contentVersion",
+    "lastOpenedAt",
+    "dataVersion",
+    "request",
+    "ships",
+    "frozenShipValues",
+    "route"
+  ]
+}

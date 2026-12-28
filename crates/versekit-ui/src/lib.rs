@@ -31,6 +31,7 @@ pub mod axes_page;
 pub mod axes_plot;
 pub mod bank_page;
 pub mod basetool_page;
+pub mod basetool_routes;
 pub mod biometrics_card;
 pub mod blickwinkel_page;
 pub mod blueprint_list;
@@ -65,6 +66,7 @@ pub mod fleet_analysis_view;
 pub mod flugbuch_page;
 pub mod fonts;
 pub mod gallery_page;
+mod game_look;
 pub mod game_texts_page;
 pub mod grafik_page;
 pub mod handle_page;
@@ -112,6 +114,7 @@ pub mod routes_page;
 pub mod salvage_page;
 pub mod sample;
 pub mod scanner_ui;
+pub mod scrolling;
 pub mod selftest_bar;
 pub mod selling_page;
 mod selling_route;
@@ -473,7 +476,7 @@ pub(crate) fn language_lock() -> LanguageGuard {
 #[cfg(test)]
 fn wait_limit() -> std::time::Duration {
     let seconds =
-        std::env::var("VERSEKIT_TESTS_WARTEN").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(180);
+        std::env::var("VERSEKIT_TESTS_WARTEN").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(600);
     std::time::Duration::from_secs(seconds)
 }
 

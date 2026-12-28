@@ -18,9 +18,11 @@
 //! How the ring of a value of the telemetry looks: a supply (health, oxygen, fuel …) fills it in a colour that
 //! turns from the accent to yellow, orange and red as it runs low; a value with a good middle (temperature,
 //! pressure, gravity, radiation) lays a colour scale over the ring and marks where the value stands on it.
+//! A warning lamp of the ship shows its state: green when well, yellow for a small and red for a large warning,
+//! grey when it is off or nothing is sent ([`lamp_tone`], for a tile of one lamp and for the board of all of them).
 //! Only the tones are chosen here; each surface gives them its colours.
 
-use super::catalog::{Entry, Reading, Unit};
+use super::catalog::{self, Entry, Reading, Unit};
 use super::warnings::Limits;
 
 /// A colour of a ring, by its meaning.
@@ -33,12 +35,15 @@ pub enum Tone {
     Red,
     Blue,
     Green,
+    /// Grey: a warning lamp that is off or says nothing.
+    Muted,
 }
 
 impl Tone {
     /// The name the Stream Deck plugin uses for the tone.
     pub fn saved(self) -> &'static str {
         match self {
+            Tone::Muted => "grau",
             Tone::Accent => "akzent",
             Tone::Yellow => "gelb",
             Tone::Orange => "orange",
@@ -49,7 +54,7 @@ impl Tone {
     }
 
     pub fn of(saved: &str) -> Option<Tone> {
-        [Tone::Accent, Tone::Yellow, Tone::Orange, Tone::Red, Tone::Blue, Tone::Green]
+        [Tone::Accent, Tone::Yellow, Tone::Orange, Tone::Red, Tone::Blue, Tone::Green, Tone::Muted]
             .into_iter()
             .find(|t| t.saved() == saved)
     }
@@ -161,13 +166,26 @@ pub enum Gauge {
     Fill { share: f32, tone: Tone },
     /// The scale over the whole ring, the value marked at `at` (0 to 1).
     Range { at: f32, scale: Scale },
+    /// A warning lamp: the whole ring and the symbol in `tone`, the plain track for [`Tone::Muted`].
+    Lamp { tone: Tone },
+}
+
+/// The colour of a warning lamp in `state` (its place in [`catalog::ANNUNCIATOR`]): green when well, yellow for a
+/// small warning, red for a large one, grey when off or without a state.
+pub fn lamp_tone(state: u8) -> Tone {
+    match state {
+        1 => Tone::Green,
+        3 | 4 => Tone::Yellow,
+        5 | 6 => Tone::Red,
+        _ => Tone::Muted,
+    }
 }
 
 impl Gauge {
     /// The tone where the value stands: the fill, or the colour of the scale under the mark (the nearer stop).
     pub fn tone(&self) -> Tone {
         match self {
-            Gauge::Fill { tone, .. } => *tone,
+            Gauge::Fill { tone, .. } | Gauge::Lamp { tone } => *tone,
             Gauge::Range { at, scale } => {
                 let (a, b, share) = scale.between(*at);
                 if share < 0.5 { a } else { b }
@@ -176,8 +194,20 @@ impl Gauge {
     }
 }
 
+/// The ring of `entry` with `reading`, `None` while the game sends nothing; `None` for a value without one. A
+/// warning lamp always has one.
+pub fn gauge_or_none(entry: &Entry, reading: Option<&Reading>, limits: &Limits) -> Option<Gauge> {
+    if entry.is_lamp() {
+        return Some(Gauge::Lamp { tone: lamp_tone(catalog::lamp_state(reading)) });
+    }
+    reading.and_then(|r| gauge(entry, r, limits))
+}
+
 /// The ring of `entry` with `reading`; `None` for a value without one.
 pub fn gauge(entry: &Entry, reading: &Reading, limits: &Limits) -> Option<Gauge> {
+    if entry.is_lamp() {
+        return Some(Gauge::Lamp { tone: lamp_tone(catalog::lamp_state(Some(reading))) });
+    }
     let value = match reading {
         Reading::Number(v) if v.is_finite() => *v,
         _ => return None,
@@ -263,6 +293,73 @@ mod tests {
         let (a, b, share) = PRESSURE.between(0.375);
         assert_eq!((a, b), (Tone::Yellow, Tone::Green));
         assert!((share - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_warning_lamp_is_green_yellow_red_or_grey_by_its_state() {
+        let limits = Limits::default();
+        for key in catalog::LAMPS {
+            let entry = catalog::entry(key).unwrap();
+            let tone = |word: Option<&'static str>| {
+                let reading = word.map(Reading::Choice);
+                gauge_or_none(entry, reading.as_ref(), &limits).map(|g| g.tone())
+            };
+            assert_eq!(tone(Some("tm_c_normal")), Some(Tone::Green), "{key}");
+            assert_eq!(tone(Some("tm_c_klein_blinkt")), Some(Tone::Yellow), "{key}");
+            assert_eq!(tone(Some("tm_c_klein_an")), Some(Tone::Yellow), "{key}");
+            assert_eq!(tone(Some("tm_c_gross_blinkt")), Some(Tone::Red), "{key}");
+            assert_eq!(tone(Some("tm_c_gross_an")), Some(Tone::Red), "{key}");
+            assert_eq!(tone(Some("tm_c_aus")), Some(Tone::Muted), "{key}");
+            assert_eq!(tone(None), Some(Tone::Muted), "{key}: no reading is grey, never green");
+        }
+        // Any other value without a reading keeps having no ring.
+        assert_eq!(gauge_or_none(catalog::entry("tempo").unwrap(), None, &limits), None);
+    }
+
+    /// Amber is a warning and red is critical, on every size of tile, lit or flashing; only what is said on hover
+    /// tells that a lamp flashes.
+    #[test]
+    fn a_lit_lamp_says_warning_or_critical_and_on_hover_that_it_flashes() {
+        use crate::language::Lang;
+        use crate::telemetry::catalog::{said_in, short_in, shown_in};
+        let entry = catalog::entry("warn_wpn").unwrap();
+        for (lang, amber, red, flashes) in
+            [(Lang::De, "Warnung", "Kritisch", "blinkt"), (Lang::En, "Warning", "Critical", "flashing")]
+        {
+            for (word, shown, flashing) in [
+                ("tm_c_klein_an", amber, false),
+                ("tm_c_klein_blinkt", amber, true),
+                ("tm_c_gross_an", red, false),
+                ("tm_c_gross_blinkt", red, true),
+            ] {
+                let reading = Reading::Choice(word);
+                assert_eq!(shown_in(lang, entry, &reading), shown, "{word}");
+                assert_eq!(short_in(lang, entry, &reading), shown, "{word}");
+                let said = if flashing { format!("{shown}, {flashes}") } else { shown.to_string() };
+                assert_eq!(said_in(lang, entry, &reading), said, "{word}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_warning_lamp_has_a_symbol_and_a_title_of_its_own() {
+        use crate::language::Lang;
+        let mut symbols: Vec<&str> = Vec::new();
+        for key in catalog::LAMPS {
+            let entry = catalog::entry(key).unwrap();
+            let symbol = catalog::icon(entry);
+            assert!(!symbols.contains(&symbol), "{key}: {symbol} stands for two lamps");
+            assert_ne!(symbol, "triangle-alert", "{key}");
+            // The tile of the shields in per cent stays apart from the warning of the shields.
+            assert_ne!(symbol, catalog::icon(catalog::entry("schilde").unwrap()), "{key}");
+            symbols.push(symbol);
+            for lang in [Lang::De, Lang::En] {
+                let (title, name) = (entry.title_in(lang), entry.name_in(lang));
+                assert!(!title.starts_with("tm_t_"), "{key}: no short title");
+                assert!(!title.starts_with("Warn"), "{key}: {title}");
+                assert!(title.chars().count() < name.chars().count(), "{key}: {title} against {name}");
+            }
+        }
     }
 
     #[test]

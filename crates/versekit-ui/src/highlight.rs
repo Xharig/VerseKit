@@ -123,7 +123,10 @@ pub fn frame(ui: &Ui, scheme: &Scheme, rect: Rect) -> bool {
     let stroke = Stroke::new(2.0, color(scheme.accent));
     ui.painter().rect_stroke(rect.expand(REACH), control_radius(scheme), stroke, StrokeKind::Outside);
     if scroll {
-        ui.scroll_to_rect(rect.expand(SCROLL_ROOM), None);
+        // A head that stays covers the top of the view: the room above the element grows by it.
+        let mut room = rect.expand(SCROLL_ROOM);
+        room.min.y -= crate::scrolling::covered();
+        ui.scroll_to_rect(room, None);
     }
     ctx.request_repaint();
     true

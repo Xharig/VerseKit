@@ -23,6 +23,7 @@
 //! The interface itself runs in the overlay; this page reads its report over the interface (`/v1/verbindung`) in a
 //! thread of its own, every few seconds while it is shown.
 
+use crate::game_look::Look;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -45,8 +46,8 @@ mod touchportal;
 pub use touchportal::show_touch_portal_page;
 
 const ASK_EVERY: Duration = Duration::from_secs(2);
-/// How often the profiles of the Stream Deck program are read for rivals of the newest one.
-const RIVALS_EVERY: Duration = Duration::from_secs(10);
+/// How often the profiles of the Stream Deck program are read.
+const PROFILES_EVERY: Duration = Duration::from_secs(10);
 
 /// What the overlay reports of the interface.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,23 +84,14 @@ fn shipped_version() -> Option<String> {
     streamdeck::plugin_file_version(&std::fs::read(file).ok()?)
 }
 
-/// What the page says after setting up about older or doubled VerseKit profiles in the Stream Deck program;
-/// `None` without any.
-fn spare_profiles_text(spare: &[String]) -> Option<String> {
-    let quoted: Vec<String> =
-        spare.iter().map(|name| tf("sd_s_profil_name", &[("0", Arg::from(name.as_str()))])).collect();
-    match quoted.len() {
-        0 => None,
-        1 => Some(tf("sd_s_alte_profile_1", &[("0", Arg::from(quoted[0].as_str()))])),
-        n => Some(tf("sd_s_alte_profile", &[("0", Arg::from(n)), ("1", Arg::from(quoted.join(", ").as_str()))])),
-    }
-}
-
 /// Names worked out for actions: the actions and their names.
 type Named = (Vec<String>, Vec<String>);
 
 /// The plan worked out in a thread: the items and the names of the actions.
 type Planned = Option<Result<(Vec<Item>, Vec<String>), String>>;
+
+/// How long an answer whether the Stream Deck program is there stands (seconds).
+const APP_LOOK_SECONDS: f64 = 5.0;
 
 #[derive(Default)]
 pub struct StreamDeckState {
@@ -107,10 +99,10 @@ pub struct StreamDeckState {
     /// On a copy of the data the interface does not run.
     copy: bool,
     on: bool,
-    /// The dials without their name (`streamdeck_regler_kompakt`).
-    compact: bool,
     /// Every game action key shows its key of the game (`streamdeck_tasten_anzeigen`).
     keys_shown: bool,
+    /// The start of the game switches the deck to the profile of the plugin (`streamdeck_auto_profil`).
+    auto_profile: bool,
     /// The page of the device follows the game (`streamdeck_seite_auto`).
     auto_page: bool,
     /// The page also follows the working mode of the ship (`streamdeck_seite_modus`).
@@ -135,18 +127,19 @@ pub struct StreamDeckState {
     /// The actions the names of the record were last asked for.
     record_naming: Option<Vec<String>>,
     message: Option<(String, bool)>,
-    /// The note about older profiles beside the new one (the names it is about, the text); it stands until the player
-    /// has understood it.
-    profile_note: Option<(String, String)>,
-    /// VerseKit profiles bound to the game beside the newest one of their device, and when they were looked for.
-    rivals: Vec<String>,
-    rivals_at: Option<Instant>,
+    /// The old VerseKit profiles per device, the names of them the player has understood (joined by `|`), and when
+    /// both were read.
+    old: Vec<streamdeck::OldProfiles>,
+    old_understood: String,
+    profiles_at: Option<Instant>,
     /// The kinds of device whose installed profiles are all of an older edition.
     outdated: Vec<&'static str>,
     /// „Später“ in the bar about the new profile: hidden until the next start.
     profile_later: bool,
     /// A message came after a click far down the page (put in, taken back): the page goes up to it once.
     message_in_sight: bool,
+    /// What the last press held back because it was asked already; the same press again opens it after all.
+    held_back: Option<String>,
     /// When the plugin file was handed to the Stream Deck program.
     opened: Option<Instant>,
     /// The plan worked out by itself for the numbers beside the button, and whether the game is quiet.
@@ -165,6 +158,8 @@ pub struct StreamDeckState {
     consent: Option<(Instant, Consent)>,
     /// The player said no (or "later") to the consent: not asked again until the next start.
     consent_declined: bool,
+    /// Whether the Stream Deck program is there, looked up beside the window for the setup assistant.
+    app_there: Look<bool>,
 }
 
 /// The plan of the game actions the plugin reported, worked out without a click, for the numbers beside the button.
@@ -448,6 +443,9 @@ fn work_out_plan(paths: &Paths, in_use: &[String], keep_deleted: bool) -> Result
     Ok((items, names))
 }
 
+/// [`StreamDeckState::held_back`] for the plugin file.
+const HELD_PLUGIN: &str = "plugin";
+
 impl StreamDeckState {
     /// Opens the profile files of these kinds of device with the Stream Deck program; the plugin file instead while
     /// the installed plugin does not bring them yet. Never both: the program asks by itself after a new plugin.
@@ -456,9 +454,101 @@ impl StreamDeckState {
             return;
         }
         match self.shipped_files(bases) {
-            Some(files) => self.open_files(&files),
-            None => self.set_up(),
+            Some(_) => self.ask_profiles(bases),
+            None => self.set_up(bases),
         }
+    }
+
+    /// Opens the profile files the plan lets through ([`streamdeck::profile_plan`]) and says which devices the
+    /// questions are for.
+    fn ask_profiles(&mut self, bases: &[&str]) {
+        let Some(paths) = &self.paths else { return };
+        let bases: Vec<&'static str> =
+            streamdeck::PROFILE_DEVICES.iter().map(|(_, base, _)| *base).filter(|base| bases.contains(base)).collect();
+        let now = versekit_core::contested::now() as u64;
+        let asked: Vec<&str> =
+            streamdeck::open_profile_asks(paths, streamdeck::app_run(), now).iter().map(|a| a.base).collect();
+        let installed = self.installed_bases();
+        let plan = streamdeck::profile_plan(&bases, &asked, &installed, self.held_back.as_deref());
+        self.held_back = plan.held_key();
+        if plan.open.is_empty() {
+            let (key, held) = if plan.asked.is_empty() {
+                ("sd_s_profil_vorhanden", &plan.installed)
+            } else {
+                ("sd_s_profil_offen", &plan.asked)
+            };
+            self.message = Some((tf(key, &[("0", Arg::from(self.device_names(held)))]), true));
+            self.message_in_sight = true;
+            return;
+        }
+        let Some(files) = self.shipped_files(&plan.open) else { return };
+        for base in &plan.open {
+            streamdeck::note_profile_ask(paths, base, streamdeck::BY_VERSEKIT, now);
+        }
+        self.open_files(&files);
+        if self.message.as_ref().is_some_and(|(_, ok)| *ok) {
+            let names = self.device_names(&plan.open);
+            self.message = Some((tf("sd_s_profil_geoeffnet", &[("0", Arg::from(names))]), true));
+        }
+    }
+
+    /// The connected devices of these kinds by their names; the kind itself where none of it is connected.
+    fn device_names(&self, bases: &[&str]) -> String {
+        let devices = lock(&self.report).devices.clone();
+        let mut names = Vec::new();
+        for &base in bases {
+            let before = names.len();
+            names.extend(
+                devices.iter().filter(|d| d.2.and_then(streamdeck::profile_base) == Some(base)).map(|d| d.1.clone()),
+            );
+            if names.len() == before {
+                names.push(tf("sd_s_geraet_art", &[("0", Arg::from(streamdeck::device_label(base)))]));
+            }
+        }
+        names.join(", ")
+    }
+
+    /// The names of all old profiles, sorted and joined by `|`: what „Verstanden“ keeps.
+    fn old_names(&self) -> String {
+        let mut names: Vec<&str> = self.old.iter().flat_map(|d| d.old.iter().map(String::as_str)).collect();
+        names.sort_unstable();
+        names.join("|")
+    }
+
+    /// The note about old profiles: a block per device with what to keep and what can go, and whether one of the
+    /// old ones is bound to the game. `None` without old profiles, and once each of them has been understood.
+    fn old_profiles_note(&self) -> Option<(String, bool)> {
+        let understood: Vec<&str> = self.old_understood.split('|').collect();
+        if self.old.iter().flat_map(|d| &d.old).all(|name| understood.contains(&name.as_str())) {
+            return None;
+        }
+        let quoted = |name: &String| tf("sd_s_profil_name", &[("0", Arg::from(name.as_str()))]);
+        let mut blocks: Vec<String> = self
+            .old
+            .iter()
+            .map(|d| {
+                let old: Vec<String> = d.old.iter().map(quoted).collect();
+                format!(
+                    "{}\n{}\n{}",
+                    self.device_names(&[d.base]),
+                    tf("sd_s_alt_behalten", &[("0", Arg::from(quoted(&d.keep).as_str()))]),
+                    tf("sd_s_alt_weg", &[("0", Arg::from(old.join(", ").as_str()))]),
+                )
+            })
+            .collect();
+        blocks.push(t("sd_s_alt_warum"));
+        Some((blocks.join("\n\n"), self.old.iter().any(|d| d.bound)))
+    }
+
+    /// The kinds of the connected devices.
+    fn connected_kinds(&self) -> Vec<u64> {
+        lock(&self.report).devices.iter().filter_map(|d| d.2).collect()
+    }
+
+    fn installed_bases(&self) -> Vec<&'static str> {
+        let Some(paths) = &self.paths else { return Vec::new() };
+        let profiles = streamdeck::elgato_profiles(&streamdeck::elgato_profile_folders(&paths.host));
+        streamdeck::installed_bases(&self.connected_kinds(), &profiles)
     }
 
     /// The profile files of the installed plugin for these kinds of device; `None` while it does not bring them.
@@ -468,23 +558,25 @@ impl StreamDeckState {
         streamdeck::profile_files(&folder, bases, versekit_core::language::current(), streamdeck::PROFILE_EDITION)
     }
 
-    /// The profile files the connected decks still need, where the installed plugin brings them already; `None`
-    /// while that plugin is older than the shipped one, which then has to be opened first.
-    fn wanted_files(&self) -> Option<Vec<std::path::PathBuf>> {
-        let paths = self.paths.as_ref()?;
-        if lock(&self.report).plugin_old() {
-            return None;
-        }
-        let installed = streamdeck::elgato_profiles(&streamdeck::elgato_profile_folders(&paths.host));
-        let kinds = lock(&self.report).devices.iter().filter_map(|d| d.2).collect::<Vec<u64>>();
-        let mut bases: Vec<&str> = kinds
+    /// The kinds of the connected decks that have no profile of this edition yet.
+    fn missing_bases(&self) -> Vec<&'static str> {
+        let installed = self.installed_bases();
+        let mut bases: Vec<&'static str> = self
+            .connected_kinds()
             .into_iter()
             .filter_map(streamdeck::profile_base)
-            .filter(|base| !installed.iter().any(|p| p.base == Some(*base) && p.edition >= streamdeck::PROFILE_EDITION))
+            .filter(|base| !installed.contains(base))
             .collect();
         bases.sort_unstable();
         bases.dedup();
-        self.shipped_files(&bases)
+        bases
+    }
+
+    /// Whether the installed plugin brings the profile files of `wanted` and of the connected decks without one.
+    fn profiles_complete(&self, wanted: &[&str]) -> bool {
+        let mut bases = self.missing_bases();
+        bases.extend(streamdeck::PROFILE_DEVICES.iter().map(|d| d.1).filter(|base| wanted.contains(base)));
+        bases.is_empty() || self.shipped_files(&bases).is_some()
     }
 
     fn open_files(&mut self, files: &[std::path::PathBuf]) {
@@ -500,25 +592,26 @@ impl StreamDeckState {
         self.message_in_sight = true;
     }
 
-    /// Looks for rivals of the newest profile, not more often than every [`RIVALS_EVERY`]; a copy of the data reads
-    /// none.
-    fn follow_rivals(&mut self) {
-        if self.copy || self.rivals_at.is_some_and(|at| at.elapsed() < RIVALS_EVERY) {
+    /// Reads the profiles of the Stream Deck program, not more often than every [`PROFILES_EVERY`]; a copy of the
+    /// data reads none.
+    fn follow_profiles(&mut self) {
+        if self.copy || self.profiles_at.is_some_and(|at| at.elapsed() < PROFILES_EVERY) {
             return;
         }
         let Some(paths) = &self.paths else { return };
-        self.rivals_at = Some(Instant::now());
+        self.profiles_at = Some(Instant::now());
         let folders = streamdeck::elgato_profile_folders(&paths.host);
         let profiles = streamdeck::elgato_profiles(&folders);
-        self.rivals = streamdeck::rival_profiles(&profiles);
+        self.old = streamdeck::old_profiles(&profiles);
+        self.old_understood = paths.setting(SETTING_PROFILE_NOTE).unwrap_or_default();
         self.outdated = streamdeck::outdated_profiles(&profiles, streamdeck::PROFILE_EDITION);
     }
 
     /// The page on these data; `copy` for a copy of the data, where the interface does not run.
     pub fn with_paths(paths: &Paths, copy: bool) -> StreamDeckState {
         let on = paths.setting_bool(SETTING_ON, false);
-        let compact = paths.setting_bool(streamdeck::SETTING_DIAL_COMPACT, false);
         let keys_shown = paths.setting_bool(streamdeck::SETTING_KEYS_SHOWN, false);
+        let auto_profile = paths.setting_bool(streamdeck::SETTING_AUTO_PROFILE, true);
         let auto_page = paths.setting_bool(streamdeck::SETTING_AUTO_PAGE, true);
         let auto_mode = paths.setting_bool(streamdeck::SETTING_AUTO_PAGE_MODE, true);
         let record = streamdeck_fill::load_record(paths);
@@ -526,8 +619,8 @@ impl StreamDeckState {
             paths: Some(Paths::new(paths.host.clone())),
             copy,
             on,
-            compact,
             keys_shown,
+            auto_profile,
             auto_page,
             auto_mode,
             record,
@@ -584,10 +677,10 @@ impl StreamDeckState {
         state
     }
 
-    fn set_compact(&mut self, on: bool) {
-        self.compact = on;
+    fn set_auto_profile(&mut self, on: bool) {
+        self.auto_profile = on;
         if let Some(paths) = &self.paths {
-            paths.set_setting(streamdeck::SETTING_DIAL_COMPACT, Value::Bool(on));
+            paths.set_setting(streamdeck::SETTING_AUTO_PROFILE, Value::Bool(on));
         }
     }
 
@@ -651,7 +744,11 @@ impl StreamDeckState {
 
     /// The part of the setup assistant: the question for the consent, only where the Stream Deck program is there.
     pub(crate) fn consent_part(&mut self, ui: &mut Ui, scheme: &Scheme) {
-        if !self.paths.as_ref().is_some_and(|paths| streamdeck::app_installed(&paths.host)) {
+        let Some(paths) = &self.paths else { return };
+        let host = paths.host.clone();
+        let now = ui.input(|i| i.time);
+        let there = self.app_there.get(now, APP_LOOK_SECONDS, Some(ui.ctx()), move || streamdeck::app_installed(&host));
+        if there != Some(true) {
             return;
         }
         let consent = self.consent_read();
@@ -904,7 +1001,9 @@ impl StreamDeckState {
         text
     }
 
-    fn set_up(&mut self) {
+    /// Installs the plugin and, where it is installed already, the profiles the connected decks lack. `wanted` are
+    /// kinds of device whose profile file the installed plugin has to bring as well.
+    fn set_up(&mut self, wanted: &[&str]) {
         let host_ok = self.paths.as_ref().is_some_and(|p| streamdeck::app_installed(&p.host));
         if !host_ok {
             self.message = Some((t("sd_s_keine_app"), false));
@@ -920,27 +1019,46 @@ impl StreamDeckState {
         // Setting up asks for the consent again, also after a no.
         self.consent_declined = false;
         self.consent = None;
-        // With the plugin installed already, the program does not ask again: the profiles are opened themselves.
-        if !self.copy
-            && let Some(files) = self.wanted_files()
-        {
-            self.open_files(&files);
-            return;
+        let Some(paths) = &self.paths else { return };
+        let shipped = std::fs::read(&file).ok().and_then(|bytes| streamdeck::plugin_file_version(&bytes));
+        let now = versekit_core::contested::now() as u64;
+        let again = self.held_back.as_deref() == Some(HELD_PLUGIN);
+        // A copy of the data keeps no record and reads no installed plugin.
+        let step = if self.copy {
+            streamdeck::PluginStep::Open
+        } else {
+            let installed = streamdeck::installed_plugin_version(&paths.host);
+            let complete = self.profiles_complete(wanted);
+            let app = streamdeck::app_run();
+            streamdeck::plugin_step_now(paths, installed.as_deref(), shipped.as_deref(), complete, again, app, now)
+        };
+        match step {
+            // With the plugin installed already, the program does not ask for it again: only profiles are left.
+            streamdeck::PluginStep::Installed => {
+                let missing = self.missing_bases();
+                if missing.is_empty() {
+                    self.message = Some((t("sd_s_schon_eingerichtet"), true));
+                } else {
+                    self.ask_profiles(&missing);
+                }
+                return;
+            }
+            streamdeck::PluginStep::Waiting => {
+                self.held_back = Some(HELD_PLUGIN.to_string());
+                self.message = Some((t("sd_s_plugin_offen"), true));
+                return;
+            }
+            streamdeck::PluginStep::Open => self.held_back = None,
         }
         if versekit_core::browser::open_stream_deck_plugin(&file) {
+            if !self.copy
+                && let Some(shipped) = &shipped
+            {
+                streamdeck::note_plugin_ask(paths, shipped, now);
+            }
             self.opened = Some(Instant::now());
             let text = t("sd_s_bestaetigen");
-            if let Some(paths) = &self.paths {
-                let folders = streamdeck::elgato_profile_folders(&paths.host);
-                let spare = streamdeck::spare_profiles(&streamdeck::elgato_profiles(&folders));
-                // Once understood for these very profiles, the note does not come again.
-                let key = spare.join("|");
-                if let Some(note) = spare_profiles_text(&spare)
-                    && paths.setting(SETTING_PROFILE_NOTE).as_deref() != Some(key.as_str())
-                {
-                    self.profile_note = Some((key, note));
-                }
-            }
+            self.profiles_at = None;
             self.message = Some((text, true));
         } else {
             self.message = Some((tf("sd_s_oeffnen_fehler", &[("0", Arg::from(file.as_str()))]), false));
@@ -1097,7 +1215,7 @@ pub fn profile_bar(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     if state.paths.is_none() || state.profile_later {
         return;
     }
-    state.follow_rivals();
+    state.follow_profiles();
     if state.outdated.is_empty() {
         return;
     }
@@ -1306,6 +1424,82 @@ fn plan_line(item: &Item, name: &str) -> String {
     format!("{name}: {what}")
 }
 
+/// One field of „Profil installieren“: a kind of device, the word on the field and, with a connected device, its
+/// name.
+struct DeviceTile {
+    base: &'static str,
+    word: String,
+    device: Option<String>,
+}
+
+/// The connected devices in the order the plugin told them, then every kind without one. The word is the short name
+/// of the kind; of several connected devices of one kind each carries its own name.
+fn device_tiles(devices: &[(String, String, Option<u64>)]) -> Vec<DeviceTile> {
+    let connected: Vec<(&'static str, &str)> =
+        devices.iter().filter_map(|d| Some((d.2.and_then(streamdeck::profile_base)?, d.1.as_str()))).collect();
+    let mut tiles: Vec<DeviceTile> = connected
+        .iter()
+        .map(|&(base, name)| {
+            let alone = connected.iter().filter(|other| other.0 == base).count() == 1;
+            let word = if alone { streamdeck::device_label(base) } else { name };
+            DeviceTile { base, word: word.to_string(), device: Some(name.to_string()) }
+        })
+        .collect();
+    tiles.extend(
+        streamdeck::PROFILE_DEVICES
+            .iter()
+            .filter(|(_, base, _)| connected.iter().all(|c| c.0 != *base))
+            .map(|&(_, base, _)| DeviceTile { base, word: streamdeck::device_label(base).to_string(), device: None }),
+    );
+    tiles
+}
+
+/// The area „Profil installieren“: a small field for every device, the ones without a connected device dashed and
+/// locked. Returns the kind whose field was clicked.
+fn profile_fields(ui: &mut Ui, scheme: &Scheme, tiles: &[DeviceTile], copy: bool) -> Option<&'static str> {
+    let heading = t("sd_s_profil_installieren");
+    let note = t("sd_s_gestrichelt");
+    let line = ui.horizontal_wrapped(|line| {
+        line.label(heading.as_str());
+        line.label(egui::RichText::new(note.as_str()).small().color(crate::color(scheme.sub)));
+    });
+    crate::highlight::mark(ui, scheme, line.response.rect, &[&heading]);
+    let mut clicked = None;
+    ui.horizontal_wrapped(|fields| {
+        for tile in tiles {
+            let reason = match (&tile.device, copy) {
+                (_, true) => Some(t("sd_s_kopie")),
+                (None, false) => Some(t("sd_s_geraet_fehlt_h")),
+                (Some(_), false) => None,
+            };
+            let spoken = match &tile.device {
+                Some(device) => tf("sd_s_profil_installieren_auf", &[("0", Arg::from(device.as_str()))]),
+                None => {
+                    let kind = streamdeck::device_label(tile.base);
+                    let name = tf("sd_s_geraet_art", &[("0", Arg::from(kind))]);
+                    tf("sd_s_geraet_fehlt", &[("0", Arg::from(name.as_str()))])
+                }
+            };
+            let mut button = widgets::Button::new(&tile.word, ButtonKind::Normal, scheme)
+                .icon("plug-zap")
+                .spoken(&spoken)
+                .wrapping()
+                .blocked(reason.as_deref());
+            if tile.device.is_none() {
+                button = button.dashed();
+            }
+            let response = fields.add(button);
+            if response.clicked() && reason.is_none() {
+                clicked = Some(tile.base);
+            }
+            if tile.device.is_some() && reason.is_none() {
+                response.on_hover_text(spoken.as_str());
+            }
+        }
+    });
+    clicked
+}
+
 /// Draws the page.
 pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     state.keep_asking(ui);
@@ -1345,22 +1539,17 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
             ui.add_space(6.0);
         }
     }
-    state.follow_rivals();
-    if !state.rivals.is_empty() {
-        let names = state.rivals.join(", ");
-        let note = tf("sd_s_profil_rivalen", &[("0", Arg::from(names.as_str()))]);
-        widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &t("hf_streamdeck"), &note);
-        ui.add_space(6.0);
-    }
-    if let Some((key, note)) = state.profile_note.clone() {
-        widgets::status_box(ui, scheme, scheme.accent, "circle-check", &t("hf_streamdeck"), &note);
+    state.follow_profiles();
+    if let Some((note, bound)) = state.old_profiles_note() {
+        let (tone, icon) = if bound { (scheme.yellow, "triangle-alert") } else { (scheme.sub, "info") };
+        widgets::status_box(ui, scheme, tone, icon, &t("sd_s_alt_titel"), &note);
         let word = t("sd_s_profil_verstanden");
         let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("circle-check");
         if ui.add(button).on_hover_text(t("sd_s_profil_verstanden_h")).clicked() {
+            state.old_understood = state.old_names();
             if let Some(paths) = &state.paths {
-                paths.set_setting(SETTING_PROFILE_NOTE, Value::str(key.as_str()));
+                paths.set_setting(SETTING_PROFILE_NOTE, Value::str(state.old_understood.as_str()));
             }
-            state.profile_note = None;
         }
         ui.add_space(6.0);
     }
@@ -1408,8 +1597,8 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     let mut whole = false;
     let hint = lock(&state.report).device_hint.clone();
     let copy = state.copy;
-    let mut compact_switched = None;
     let mut keys_switched = None;
+    let mut auto_profile_switched = None;
     settings::settings_page_capped(
         ui,
         scheme,
@@ -1457,35 +1646,12 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                             .blocked(copy.then_some(reason.as_str()));
                         set_up = row.add(button).clicked() && !copy;
                     });
-                    // One row for each connected deck, to give a single one its profile, also one plugged in later.
                     let devices = lock(&state.report).devices.clone();
-                    for (_, name, kind) in devices {
-                        let Some(base) = kind.and_then(streamdeck::profile_base) else { continue };
-                        settings::setting_row(ui, scheme, &name, "", false, |row| {
-                            let word = t("sd_s_profil_installieren");
-                            let reason = t("sd_s_kopie");
-                            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
-                                .icon("plug-zap")
-                                .blocked(copy.then_some(reason.as_str()));
-                            if row.add(button).clicked() && !copy {
-                                state.open_profiles(&[base]);
-                            }
-                        });
+                    if let Some(base) = profile_fields(ui, scheme, &device_tiles(&devices), copy) {
+                        state.open_profiles(&[base]);
                     }
                 }
                 (0, 4) => {
-                    let name = t("sd_s_regler_kompakt");
-                    settings::setting_row(ui, scheme, &name, &t("sd_s_regler_kompakt_h"), false, |row| {
-                        let mut on = state.compact;
-                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
-                        let enabled = switch.enabled();
-                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                        if switch.changed() {
-                            compact_switched = Some(on);
-                        }
-                    });
-                }
-                (0, 5) => {
                     let name = t("sd_s_tasten_anzeigen");
                     settings::setting_row(ui, scheme, &name, &t("sd_s_tasten_anzeigen_h"), false, |row| {
                         let mut on = state.keys_shown;
@@ -1497,7 +1663,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                         }
                     });
                 }
-                (0, 6) => {
+                (0, 5) => {
                     let name = t("sd_s_seite_modus");
                     settings::setting_row(ui, scheme, &name, &t("sd_s_seite_modus_h"), false, |row| {
                         let mut on = state.auto_mode;
@@ -1506,6 +1672,18 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                         switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
                         if switch.changed() {
                             mode_switched = Some(on);
+                        }
+                    });
+                }
+                (0, 6) => {
+                    let name = t("sd_s_auto_profil");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_auto_profil_h"), false, |row| {
+                        let mut on = state.auto_profile;
+                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            auto_profile_switched = Some(on);
                         }
                     });
                 }
@@ -1694,11 +1872,11 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     if let Some(on) = switched {
         state.set_on(on);
     }
-    if let Some(on) = compact_switched {
-        state.set_compact(on);
-    }
     if let Some(on) = keys_switched {
         state.set_keys_shown(on);
+    }
+    if let Some(on) = auto_profile_switched {
+        state.set_auto_profile(on);
     }
     if fold_switched {
         state.show_done = !state.show_done;
@@ -1719,7 +1897,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
         state.set_auto_mode(on);
     }
     if set_up {
-        state.set_up();
+        state.set_up(&[]);
     }
     if elgato {
         versekit_core::browser::open_in_browser(streamdeck::ELGATO_URL);
@@ -1839,6 +2017,26 @@ mod tests {
         assert_eq!(t_in_de("sd_f_haben_taste_1"), "1 Aktion hat schon eine Taste.");
     }
 
+    #[test]
+    fn an_installed_plugin_without_a_profile_file_is_not_complete() {
+        let root = versekit_core::testdir::fresh("deck-plugin-damaged");
+        let text = root.to_string_lossy().into_owned();
+        let env: [(&str, &str); 3] = [("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &text)];
+        let host =
+            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &env, &text).with_drives(&[]);
+        let folder = streamdeck::installed_profiles_folder(&host).expect("folder");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let base = streamdeck::PROFILE_DEVICES[0].1;
+        let state = StreamDeckState { paths: Some(Paths::new(host)), ..StreamDeckState::default() };
+        assert!(state.profiles_complete(&[]), "no deck, nothing needed");
+        assert!(!state.profiles_complete(&[base]), "the profile file is missing");
+        let lang = versekit_core::language::current();
+        let name = streamdeck::shipped_profile(base, lang, streamdeck::PROFILE_EDITION);
+        std::fs::write(folder.join(format!("{name}.streamDeckProfile")), b"x").expect("file");
+        assert!(state.profiles_complete(&[base]), "the file is there in {lang:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     fn t_in_de(key: &str) -> String {
         versekit_core::language::t_in(versekit_core::language::Lang::De, key)
     }
@@ -1887,50 +2085,6 @@ mod tests {
         assert!(harness.query_by_label_contains("Aktion 59").is_some(), "shown after „Anzeigen“");
         let rect = harness.get_by_label(&word).rect();
         assert!(rect.max.y <= height, "„Eintragen“ stays in sight with the whole list open: {rect:?}");
-    }
-
-    #[test]
-    fn the_note_about_the_copy_of_the_profile_stands_until_it_is_understood_and_then_stays_away() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable as _;
-        let _language = crate::language_lock();
-        let home =
-            std::env::temp_dir().join(format!("versekit-sd-profilhinweis-{}", versekit_core::testdir::run_tag()));
-        std::fs::create_dir_all(&home).expect("folder");
-        let text = home.to_string_lossy().into_owned();
-        let host = versekit_core::paths::Host::new(
-            versekit_core::pypath::Flavor::native(),
-            &[(versekit_core::envvars::ENV_HOME, text.as_str())],
-            &text,
-        );
-        let paths = Paths::new(host);
-        for language in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
-            versekit_core::language::set_thread_language(language);
-            let note = spare_profiles_text(&["VerseKit Neo".into()]).expect("note");
-            assert!(note.contains(if language == versekit_core::language::Choice::De { "Kopie" } else { "copy" }));
-            let mut state = StreamDeckState::with_paths(&paths, false);
-            state.profile_note = Some(("VerseKit Neo".into(), note));
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(1000.0, 700.0))
-                .with_context_setup(crate::install)
-                .with_accessibility_check(false)
-                .allow_missing_glyphs()
-                .build_ui_state(
-                    |ui, state: &mut StreamDeckState| {
-                        egui::ScrollArea::vertical()
-                            .show(ui, |ui| show_page(ui, versekit_core::theme::current(), state));
-                    },
-                    state,
-                );
-            harness.run_steps(3);
-            assert!(harness.query_by_label_contains("VerseKit Neo").is_some(), "the note stands");
-            harness.get_by_label(&t("sd_s_profil_verstanden")).click();
-            harness.run_steps(3);
-            assert!(harness.query_by_label_contains("VerseKit Neo").is_none(), "gone once understood");
-            assert_eq!(paths.setting(SETTING_PROFILE_NOTE).as_deref(), Some("VerseKit Neo"), "kept for these profiles");
-        }
-        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
-        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -1992,6 +2146,25 @@ mod tests {
             let _ = std::fs::remove_dir_all(home);
         }
         versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
+    fn the_switch_at_the_game_start_is_on_at_first_and_kept_in_the_settings() {
+        let home = std::env::temp_dir().join(format!("versekit-sd-auto-profil-{}", versekit_core::testdir::run_tag()));
+        std::fs::create_dir_all(&home).expect("folder");
+        let text = home.to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, text.as_str())],
+            &text,
+        );
+        let paths = Paths::new(host);
+        let mut state = StreamDeckState::with_paths(&paths, false);
+        assert!(state.auto_profile, "on unless the player switches it off");
+        state.set_auto_profile(false);
+        assert!(!paths.setting_bool(streamdeck::SETTING_AUTO_PROFILE, true), "kept");
+        assert!(!StreamDeckState::with_paths(&paths, false).auto_profile, "read again on the next opening");
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -2179,6 +2352,8 @@ mod tests {
 
     #[test]
     fn a_plan_line_names_the_action_and_what_happens() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let add = Item { action: "v_eject".into(), group: "g".into(), outcome: Outcome::Add("ralt+b".into()) };
         assert!(plan_line(&add, "Aussteigen").starts_with("Aussteigen: "));
         let kept = Item { action: "v_x".into(), group: "g".into(), outcome: Outcome::Deleted };
@@ -2446,30 +2621,214 @@ mod tests {
     }
 
     #[test]
-    fn setting_up_names_the_older_profiles_and_says_that_verse_kit_does_not_delete_them() {
-        assert_eq!(spare_profiles_text(&[]), None, "none: nothing said");
-        let one = spare_profiles_text(&["VerseKit Plus XL alt".into()]).expect("one");
-        assert_eq!(
-            one,
-            tf(
-                "sd_s_alte_profile_1",
-                &[("0", Arg::from(tf("sd_s_profil_name", &[("0", Arg::from("VerseKit Plus XL alt"))])))]
-            )
-        );
-        let two = spare_profiles_text(&["VerseKit A".into(), "VerseKit B".into()]).expect("two");
-        assert!(two.contains("VerseKit A") && two.contains("VerseKit B") && two.contains('2'), "{two}");
-        assert!(t_in_de("sd_s_alte_profile").contains("löscht sie nicht selbst"), "never deleted by VerseKit");
-        assert!(
-            versekit_core::language::t_in(versekit_core::language::Lang::En, "sd_s_alte_profile")
-                .contains("does not delete")
-        );
-    }
-
-    #[test]
     fn without_data_the_page_says_the_interface_is_off() {
         let state = StreamDeckState::default();
         assert_eq!(state.status_text(), t("sd_s_aus"));
         let copy = StreamDeckState { copy: true, ..StreamDeckState::default() };
         assert_eq!(copy.status_text(), t("sd_s_kopie"));
+    }
+
+    /// An empty data folder of a test of the note about old profiles; `APPDATA` of the Stream Deck program too.
+    fn profile_paths(tag: &str) -> Paths {
+        let home = std::env::temp_dir().join(format!("versekit-sd-old-{tag}-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("folder");
+        let text = home.to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, text.as_str()), ("APPDATA", text.as_str())],
+            &text,
+        );
+        Paths::new(host)
+    }
+
+    fn write_profile(home: &std::path::Path, name: &str, device: &str, edition: u32, bound: bool) {
+        let folder = home.join("Elgato").join("StreamDeck").join("ProfilesV3").join(format!("{name}.sdProfile"));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let app = if bound { r#""AppIdentifier":"C:/StarCitizen.exe","# } else { "" };
+        let kind = if device == "p" { "Mobile" } else { "PlusXL" };
+        let manifest = format!(
+            r#"{{{app}"Device":{{"UUID":"{device}"}},"Name":"{name}","PreconfiguredName":"profiles/VerseKit-StreamDeck-{kind}-DE-{edition}"}}"#
+        );
+        std::fs::write(folder.join("manifest.json"), manifest).expect("manifest");
+    }
+
+    fn page_on(paths: &Paths, size: egui::Vec2) -> egui_kittest::Harness<'static, StreamDeckState> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                |ui, state: &mut StreamDeckState| {
+                    egui::ScrollArea::vertical().show(ui, |ui| show_page(ui, versekit_core::theme::current(), state));
+                },
+                StreamDeckState::with_paths(paths, false),
+            );
+        harness.run_steps(3);
+        harness
+    }
+
+    /// One note says for every device what to keep and what can go; „Verstanden“ takes it away, also while an old
+    /// profile is bound to the game, and only further old profiles bring it back.
+    #[test]
+    fn one_note_says_per_device_what_to_keep_and_what_can_go() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        for bound in [true, false] {
+            let paths = profile_paths(if bound { "bound" } else { "free" });
+            for (name, device, edition, of_game) in [
+                ("VerseKit XL alt", "x", 9, bound),
+                ("VerseKit XL Kopie", "x", 11, true),
+                ("VerseKit Mobil alt", "p", 8, bound),
+                ("VerseKit Mobil Kopie", "p", 11, true),
+            ] {
+                write_profile(
+                    std::path::Path::new(&paths.host.var_set("APPDATA").unwrap()),
+                    name,
+                    device,
+                    edition,
+                    of_game,
+                );
+            }
+            let mut harness = page_on(&paths, egui::vec2(1000.0, 900.0));
+            assert!(harness.query_by_label("Alte VerseKit-Profile löschen").is_some(), "bound {bound}");
+            for line in [
+                "Stream Deck + XL\nBehalten: „VerseKit XL Kopie“\nKann weg: „VerseKit XL alt“",
+                "Stream Deck Mobile\nBehalten: „VerseKit Mobil Kopie“\nKann weg: „VerseKit Mobil alt“",
+            ] {
+                assert!(harness.query_by_label_contains(line).is_some(), "bound {bound}: {line}");
+            }
+            harness.get_by_label(&t("sd_s_profil_verstanden")).click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("VerseKit XL alt").is_none(), "gone, bound {bound}");
+            let mut again = page_on(&paths, egui::vec2(1000.0, 900.0));
+            assert!(again.query_by_label_contains("VerseKit XL alt").is_none(), "stays gone, bound {bound}");
+            write_profile(
+                std::path::Path::new(&paths.host.var_set("APPDATA").unwrap()),
+                "VerseKit XL uralt",
+                "x",
+                7,
+                false,
+            );
+            again = page_on(&paths, egui::vec2(1000.0, 900.0));
+            assert!(again.query_by_label_contains("VerseKit XL uralt").is_some(), "another one brings it back");
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    /// The page with these devices connected, as the plugin tells them.
+    fn page_with(tag: &str, devices: &[(&str, u64)], width: f32) -> egui_kittest::Harness<'static, StreamDeckState> {
+        let mut harness = page_on(&profile_paths(tag), egui::vec2(width, 900.0));
+        lock(&harness.state().report).devices = devices
+            .iter()
+            .enumerate()
+            .map(|(n, (name, kind))| (n.to_string(), (*name).to_string(), Some(*kind)))
+            .collect();
+        harness.run_steps(3);
+        harness
+    }
+
+    fn absent(base: &str) -> String {
+        let name = tf("sd_s_geraet_art", &[("0", Arg::from(streamdeck::device_label(base)))]);
+        tf("sd_s_geraet_fehlt", &[("0", Arg::from(name.as_str()))])
+    }
+
+    fn install_on(device: &str) -> String {
+        tf("sd_s_profil_installieren_auf", &[("0", Arg::from(device))])
+    }
+
+    const THREE: [(&str, u64); 3] = [("Deck am Tisch", 13), ("Mini links", 1), ("Mini rechts", 1)];
+
+    #[test]
+    fn without_a_device_every_kind_stands_locked_and_a_click_opens_nothing() {
+        use egui_kittest::kittest::NodeT as _;
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let mut harness = page_with("tiles-none", &[], 1000.0);
+        for (_, base, _) in streamdeck::PROFILE_DEVICES {
+            assert!(harness.get_by_label(&absent(base)).accesskit_node().is_disabled(), "{base}");
+            harness.get_by_label(&absent(base)).click();
+            harness.run_steps(2);
+        }
+        assert!(harness.state().message.is_none(), "{:?}", harness.state().message);
+        assert!(harness.query_by_label_contains(&t("sd_s_gestrichelt")).is_some());
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
+    fn connected_devices_come_first_and_no_kind_stands_twice() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let mut harness = page_with("tiles-three", &THREE, 1000.0);
+        let place = |label: String| {
+            let rect = harness.get_by_label(&label).rect();
+            (rect.min.y.round(), rect.min.x.round())
+        };
+        let free: Vec<(f32, f32)> = THREE.iter().map(|(name, _)| place(install_on(name))).collect();
+        let locked: Vec<(f32, f32)> = streamdeck::PROFILE_DEVICES
+            .iter()
+            .filter(|(kind, _, _)| ![13, 1].contains(kind))
+            .map(|(_, base, _)| place(absent(base)))
+            .collect();
+        assert_eq!(locked.len(), 5);
+        assert!(free.iter().all(|f| locked.iter().all(|l| f.partial_cmp(l) == Some(std::cmp::Ordering::Less))));
+        for base in ["VerseKit-StreamDeck-PlusXL", "VerseKit-StreamDeck-Mini"] {
+            assert!(harness.query_by_label(&absent(base)).is_none(), "{base} is connected");
+        }
+        // A click on a free field does what the row did: here the program says why it cannot open the profile.
+        harness.get_by_label(&install_on("Mini links")).click();
+        harness.run_steps(2);
+        assert!(harness.state().message.is_some());
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
+    fn the_word_on_a_field_is_the_short_name_or_the_own_name_of_two_alike() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let devices: Vec<(String, String, Option<u64>)> =
+            THREE.iter().map(|(name, kind)| (name.to_string(), name.to_string(), Some(*kind))).collect();
+        let words: Vec<String> = device_tiles(&devices).into_iter().map(|tile| tile.word).collect();
+        assert_eq!(words, ["+ XL", "Mini links", "Mini rechts", "MK.2", "XL", "Mobile", "+", "Neo"]);
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
+    fn the_fields_wrap_uncut_in_the_narrowest_window_and_take_no_more_room_than_two_rows() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        let narrow = crate::base_size().x;
+        for language in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(language);
+            for width in [narrow, 1000.0] {
+                let harness = page_with("tiles-room", &THREE[..2], width);
+                let tiles: Vec<egui::Rect> = [install_on("Deck am Tisch"), install_on("Mini links")]
+                    .into_iter()
+                    .chain(
+                        streamdeck::PROFILE_DEVICES
+                            .iter()
+                            .filter(|(kind, _, _)| ![13, 1].contains(kind))
+                            .map(|(_, base, _)| absent(base)),
+                    )
+                    .map(|label| harness.get_by_label(&label).rect())
+                    .collect();
+                for (n, a) in tiles.iter().enumerate() {
+                    assert!(a.min.x >= 0.0 && a.max.x <= width, "{width}: {a:?}");
+                    assert!(tiles[n + 1..].iter().all(|b| !a.shrink(1.0).intersects(*b)), "{width}: {a:?}");
+                }
+                // The area below „Einrichten“ is at most as high as the two rows of two devices were.
+                let top = |key: &str| {
+                    harness.get_all_by_label(&t(key)).map(|node| node.rect().min.y).fold(f32::MAX, f32::min)
+                };
+                let pitch = top("sd_s_status") - top("sd_s_seite_auto");
+                let area = top("sd_s_tasten_anzeigen") - top("sd_s_einrichten");
+                assert!(area <= 3.0 * pitch + 1.0, "{width}: area {area}, row {pitch}");
+            }
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
     }
 }

@@ -496,7 +496,8 @@ fn the_look_offers_the_other_channel_keeps_its_bindings_and_offers_the_copy_afte
     let (paths, live, ptu) = two_channels("tueren-suche");
     let own = ptu_profile();
     let archive = std::cell::Cell::new(1u8);
-    let mark = |_: &str| format!("archive-{}", archive.get());
+    // Only the archive of LIVE changes with its patch.
+    let mark = |folder: &str| format!("archive-{}", if folder.ends_with("LIVE") { archive.get() } else { 1 });
     let factory = Factory { own: &own, mark: &mark };
     let found = find(&paths, &factory);
     assert_eq!(found.len(), 1, "{found:?}");

@@ -382,6 +382,8 @@ pub(crate) fn missions_of(merged: &Json, pools: &BTreeMap<String, Pool>) -> Map 
 pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint: &str) -> Table {
     let version = non_empty(merged.get("version")).unwrap_or_else(|| build.to_string());
     Table {
+        // scmdb names no places of taking apart from the regions.
+        accept: Map::new(),
         version,
         contracts: parties(merged, &Fixes::new(issues, build)),
         regions: regions(merged),
@@ -392,6 +394,8 @@ pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint
         tiers: Map::new(),
         // scmdb's file has no ship spawns: the enemies come from the game data only.
         enemies: Map::new(),
+        ladders: Map::new(),
+        ladder_names: Map::new(),
     }
 }
 
@@ -427,6 +431,9 @@ pub fn terms(merged: &Json) -> Vec<(String, Terms)> {
                 reward_base: whole(contract.get("rewardUEC")).filter(|amount| *amount > 0),
                 giver: None,
                 rank_gone: None,
+                // scmdb's file states neither.
+                personal: None,
+                ladder: None,
             };
             Some((title, terms))
         })

@@ -23,6 +23,7 @@
 
 use super::*;
 use crate::draft::{self, Ctx};
+use crate::render::Tone;
 
 /// How well a value is: the colour of its number and of its mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +139,8 @@ pub struct LampLook {
     pub name: String,
     /// `None` where the game gives no state: a dash stands there.
     pub state: Option<LampState>,
+    /// The Lucide symbol of a warning lamp of the ship, drawn above the word; empty for a light of anything else.
+    pub symbol: String,
     pub moment: f64,
 }
 
@@ -190,8 +193,6 @@ pub struct SideLook {
     /// How many subpages there are (the dots), and which one is shown.
     pub dots: u8,
     pub dot: u8,
-    /// How far a key that goes back when held is held, 0 to 1.
-    pub hold: f32,
 }
 
 /// What a key of an action shows: its name, its symbol, and for a dangerous action how far it is held.
@@ -321,6 +322,15 @@ pub fn value_png(look: &ValueLook, colours: &KeyColours) -> Vec<u8> {
 pub fn lamp_svg(look: &LampLook, ctx: &Ctx) -> String {
     // The page writes the word of a lamp in capitals before it looks up its name.
     let name = look.name.to_uppercase();
+    if !look.symbol.is_empty() {
+        let step = look.state.map(|state| match state {
+            LampState::Good => 0,
+            LampState::Attention => 1,
+            LampState::Warning => 2,
+            LampState::Off => 3,
+        });
+        return draft::warning_key(ctx, &name, step, crate::render::icon_body(&look.symbol));
+    }
     match look.state {
         None => draft::unknown_lamp(&name),
         Some(LampState::Off | LampState::Good) => draft::lamp_key(ctx, &name, 0),
@@ -354,10 +364,69 @@ pub fn switch_png(look: &SwitchLook, colours: &KeyColours) -> Vec<u8> {
     picture(&switch_svg(look, &context(colours, look.moment)), colours)
 }
 
+/// The width a note below a face may take, its size, and the size below which it takes two lines.
+const NOTE_WIDTH: f64 = 132.0;
+const NOTE_SIZE: f64 = 18.0;
+const NOTE_SMALL: f64 = 14.0;
+/// The part of the path of the corner brackets that draws the lower one (see the corners of a key).
+const CORNER_BOTTOM: &str = "M136 114V124A12 12 0 0 1 124 136H114";
+
+/// A drawing with a note under it: the face drawn smaller, the note in the strip that frees below. A long key of
+/// several parts takes two lines, so that it stays readable.
+fn noted(svg: &str, note: &str, colour: &str) -> String {
+    let parts: Vec<&str> = note.split(" + ").collect();
+    let halves = |at: usize| [format!("{} +", parts[..at].join(" + ")), parts[at..].join(" + ")];
+    // Broken where the longer line is shortest.
+    let broken = (1..parts.len()).map(halves).min_by_key(|lines| lines.iter().map(|l| l.chars().count()).max());
+    let lines = match broken {
+        Some(lines) if draft::fit_raw(note, NOTE_WIDTH, NOTE_SIZE) < NOTE_SMALL => lines.to_vec(),
+        _ => vec![note.to_string()],
+    };
+    let (scale, first): (f64, f64) = if lines.len() == 1 { (0.86, 137.0) } else { (0.74, 122.0) };
+    // The ground of the key stays whole; everything on it moves up. The corner bracket at the top stays at its
+    // place, the one at the bottom gives way to the note.
+    let svg = svg.replacen(CORNER_BOTTOM, "", 1);
+    let Some(mut ground) = svg.find("/>").map(|at| at + 2) else { return svg };
+    if svg[ground..].starts_with("<path d=\"M8 30") {
+        ground += svg[ground..].find("/>").map_or(0, |at| at + 2);
+    }
+    let Some(end) = svg.rfind("</svg>") else { return svg };
+    // Both lines in the size of the longer one.
+    let size = lines.iter().map(|line| draft::fit_raw(line, NOTE_WIDTH, NOTE_SIZE)).fold(NOTE_SIZE, f64::min);
+    let words: String = lines
+        .iter()
+        .zip([first, first + 17.0])
+        .map(|(line, y)| draft::text(72.0, y, size, colour, line, "middle"))
+        .collect();
+    format!(
+        r#"{}<g transform="translate({:.2} 0) scale({scale})">{}</g>{words}</svg>"#,
+        &svg[..ground],
+        72.0 * (1.0 - scale),
+        &svg[ground..end]
+    )
+}
+
+/// The picture of a face with a note under it as PNG, in the colour of its tone.
+pub fn noted_png(
+    colours: &KeyColours,
+    moment: f64,
+    note: &str,
+    tone: Tone,
+    on_colour: bool,
+    face: impl FnOnce(&Ctx) -> String,
+) -> Vec<u8> {
+    let colour = match tone {
+        _ if on_colour => draft::DARK,
+        Tone::Warning => draft::O,
+        Tone::Error => draft::R,
+        _ => draft::M,
+    };
+    picture(&noted(&face(&context(colours, moment)), note, colour), colours)
+}
+
 /// The drawing of a key of the column of pages.
 pub fn side_svg(look: &SideLook, ctx: &Ctx) -> String {
-    let key = draft::side_key(ctx, &look.name, &look.sub, look.here, look.dots, look.dot);
-    draft::with_hold_bar(key, ctx, look.here, f64::from(look.hold))
+    draft::side_key(ctx, &look.name, &look.sub, look.here, look.dots, look.dot)
 }
 
 /// The picture of a key of the column of pages as PNG.
@@ -441,11 +510,44 @@ mod tests {
     #[test]
     fn a_lamp_without_a_reading_is_not_a_warning() {
         let ctx = Ctx::default();
-        let unknown = LampLook { name: "Treffer".into(), state: None, moment: 0.0 };
-        let warning = LampLook { name: "Treffer".into(), state: Some(LampState::Warning), moment: 0.0 };
+        let unknown = LampLook { name: "Treffer".into(), state: None, symbol: String::new(), moment: 0.0 };
+        let warning =
+            LampLook { name: "Treffer".into(), state: Some(LampState::Warning), symbol: String::new(), moment: 0.0 };
         assert!(lamp_svg(&unknown, &ctx).contains('–'));
         assert!(!lamp_svg(&unknown, &ctx).contains(draft::R));
         assert!(lamp_svg(&warning, &ctx).contains(draft::R));
+    }
+
+    /// A warning lamp of the ship: green when well whatever the main colour of the deck is, amber, red, grey when off,
+    /// and a dash without a state; the symbol in every one.
+    #[test]
+    fn a_warning_lamp_is_green_amber_red_or_grey_and_carries_its_symbol() {
+        let ctx = Ctx { g: "#ff8800".to_string(), t: 7.0 };
+        let svg = |state| {
+            lamp_svg(&LampLook { name: "Schilde".into(), state, symbol: "shield-alert".into(), moment: 0.0 }, &ctx)
+        };
+        let symbol = crate::render::icon_body("shield-alert");
+        let cases = [
+            (Some(LampState::Good), Some(draft::GAIN)),
+            (Some(LampState::Attention), Some(draft::O)),
+            (Some(LampState::Warning), Some(draft::R)),
+            (Some(LampState::Off), None),
+            (None, None),
+        ];
+        for (state, colour) in cases {
+            let drawn = svg(state);
+            if let Some(out) = std::env::var_os("VERSEKIT_DECK_BILDER") {
+                let name = state.map_or_else(|| "ohne".to_string(), |s| format!("{s:?}"));
+                let png = draft::png(&drawn, &ctx.g, 144, 144);
+                std::fs::write(std::path::Path::new(&out).join(format!("taste-{name}.png")), png).expect("picture");
+            }
+            assert!(drawn.contains(symbol) && drawn.contains("SCHILDE"), "{state:?}");
+            assert!(!drawn.contains(&ctx.g), "{state:?}: the main colour says nothing about a warning");
+            for tone in [draft::GAIN, draft::O, draft::R] {
+                assert_eq!(drawn.contains(tone), colour == Some(tone), "{state:?} {tone}");
+            }
+            assert_eq!(drawn.contains('–'), state.is_none(), "{state:?}");
+        }
     }
 
     #[test]
@@ -458,6 +560,18 @@ mod tests {
         assert!(action_svg(&key(1.0), &ctx).contains("ausgelöst"));
     }
 
+    /// A long key of several parts takes two lines below its face; a short one stays on one.
+    #[test]
+    fn a_long_key_takes_two_lines_below_its_face() {
+        let face = r##"<svg viewBox="0 0 144 144"><rect width="144" height="144"/></svg>"##;
+        let lines = |note: &str| noted(face, note, draft::M).matches("<text ").count();
+        assert_eq!(lines("F9"), 1);
+        assert_eq!(lines("Strg rechts + ß"), 1);
+        assert_eq!(lines("Strg rechts + Umschalt rechts + ß"), 2);
+        let long = noted(face, "Strg rechts + Umschalt rechts + ß", draft::M);
+        assert!(long.contains(">Strg rechts +<") && long.contains(">Umschalt rechts + ß<"), "{long}");
+    }
+
     #[test]
     fn every_face_draws_a_picture() {
         let colours = colours();
@@ -465,7 +579,7 @@ mod tests {
         look.value = Some("78 %".into());
         look.share = Some(0.78);
         assert!(!value_png(&look, &colours).is_empty());
-        let side = SideLook { name: "Flug".into(), sub: "Flug".into(), here: true, dots: 4, dot: 0, hold: 0.0 };
+        let side = SideLook { name: "Flug".into(), sub: "Flug".into(), here: true, dots: 4, dot: 0 };
         assert!(!side_png(&side, &colours).is_empty());
     }
 }

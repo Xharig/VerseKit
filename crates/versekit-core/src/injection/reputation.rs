@@ -32,9 +32,11 @@ use crate::paths::Paths;
 pub const CACHE_FILE: &str = "auftragsruf.json";
 /// From 2 with regions, from 3 with the terms of every contract (`angaben`), from 4 written by a build that keeps the
 /// tiers of every title (`stufen`), from 5 with the ranks nobody can reach any more (`rang_weg`), from 6 with the
-/// enemies of every title (`gegner`); a table of format 1 counts as empty, one of format 2 to 5 counts until the catalog
-/// is built anew ([`behind_file`]).
-pub const FORMAT: i64 = 6;
+/// enemies of every title (`gegner`), from 7 with the reputation scales (`leitern`) and the contracts without a personal
+/// cooldown (`ohne_warte`), from 8 with the names of the scales (`leiternamen`), from 9 with the places the contracts
+/// are taken at (`annahme`); a table of format 1 counts as empty, one of format 2 to 8 counts until the catalog is
+/// built anew ([`behind_file`]).
+pub const FORMAT: i64 = 9;
 /// The oldest format that is still read.
 const OLDEST_FORMAT: i64 = 2;
 
@@ -59,6 +61,9 @@ pub struct Table {
     pub version: String,
     pub contracts: Map,
     pub regions: Map,
+    /// Where the contracts of each title are taken, by title key, written like a region. Empty where the table comes
+    /// from scmdb's file or was stored before the places were kept. Only the contract finder reads it.
+    pub accept: Map,
     pub fingerprint: String,
     /// The terms of every contract by title key (see [`super::terms`]).
     pub terms: Map,
@@ -70,6 +75,10 @@ pub struct Table {
     /// The enemies each title expects, by title key: see [`crate::contract_enemies`]. Only the contract finder reads
     /// it. Empty where the table comes from scmdb's file or was stored before the enemies were kept.
     pub enemies: Map,
+    /// The reputation scales the ranks are on, by their id: `[name, reputation]` in the order of the game.
+    pub ladders: Map,
+    /// The English names of these scales, by their id; a scale the game does not name is missing.
+    pub ladder_names: Map,
 }
 
 /// The terms come from the player's game data.
@@ -92,11 +101,14 @@ pub fn load(paths: &Paths) -> Table {
         version: data.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
         contracts: contracts.clone(),
         regions: data.get("regionen").and_then(Value::as_object).cloned().unwrap_or_default(),
+        accept: data.get("annahme").and_then(Value::as_object).cloned().unwrap_or_default(),
         fingerprint: data.get("datenfehler").and_then(Value::as_str).unwrap_or("").to_string(),
         terms: data.get("angaben").and_then(Value::as_object).cloned().unwrap_or_default(),
         terms_source: data.get("angaben_quelle").and_then(Value::as_str).unwrap_or("").to_string(),
         tiers: data.get("stufen").and_then(Value::as_object).cloned().unwrap_or_default(),
         enemies: data.get(crate::contract_enemies::TABLE_FIELD).and_then(Value::as_object).cloned().unwrap_or_default(),
+        ladders: data.get("leitern").and_then(Value::as_object).cloned().unwrap_or_default(),
+        ladder_names: data.get("leiternamen").and_then(Value::as_object).cloned().unwrap_or_default(),
     }
 }
 
@@ -112,11 +124,20 @@ pub fn save(paths: &Paths, table: &Table) -> bool {
         ("angaben_quelle".into(), Value::str(&table.terms_source)),
     ];
     // Written only where there are some: a table without them is the file 4.12 and the parity checks know.
+    if !table.accept.is_empty() {
+        data.push(("annahme".into(), Value::Object(table.accept.clone())));
+    }
     if !table.tiers.is_empty() {
         data.push(("stufen".into(), Value::Object(table.tiers.clone())));
     }
     if !table.enemies.is_empty() {
         data.push((crate::contract_enemies::TABLE_FIELD.into(), Value::Object(table.enemies.clone())));
+    }
+    if !table.ladders.is_empty() {
+        data.push(("leitern".into(), Value::Object(table.ladders.clone())));
+    }
+    if !table.ladder_names.is_empty() {
+        data.push(("leiternamen".into(), Value::Object(table.ladder_names.clone())));
     }
     let text = jsonio::dumps(&Value::Object(data), None, false);
     match jsonio::write_text_atomic(&paths.app_file(CACHE_FILE), &text, jsonio::Newline::Keep) {
@@ -598,13 +619,42 @@ mod tests {
             std::fs::write(&file, format!(r#"{{"format": {format}, "version": "x", "auftraege": {{}}}}"#)).unwrap();
             behind_file(&file_text)
         };
-        assert!(with("2") && with("3") && with("4") && with("5"));
+        assert!(with("2") && with("3") && with("4") && with("5") && with("6") && with("7") && with("8"));
         assert!(!with(&FORMAT.to_string()));
         assert!(!with("1"), "counted as empty");
         std::fs::write(&file, "{kaputt").unwrap();
         assert!(!behind_file(&file_text));
         std::fs::remove_file(&file).unwrap();
         assert!(!behind_file(&file_text));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Where the contracts are taken is stored and read back; a table of the format before is read without it, so the
+    /// finder has its contracts until the catalog is built anew.
+    #[test]
+    fn the_places_of_taking_are_stored_and_a_table_without_them_is_still_read() {
+        let dir = std::env::temp_dir().join(format!("versekit-ruf-annahme-{}", crate::testdir::run_tag()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.to_string_lossy().into_owned();
+        let host = crate::paths::Host::new(
+            crate::pypath::Flavor::native(),
+            &[(crate::envvars::ENV_HOME, text.as_str())],
+            &text,
+        );
+        let paths = Paths::new(host);
+        let file = paths.app_file(CACHE_FILE);
+        std::fs::create_dir_all(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        let table = Table {
+            version: "x".into(),
+            accept: jsonio::loads(r#"{"a": "Pyro (Bloom)"}"#).unwrap().as_object().unwrap().clone(),
+            ..Table::default()
+        };
+        assert!(save(&paths, &table));
+        assert_eq!(load(&paths).accept, table.accept);
+        let old = r#"{"format": 8, "version": "x", "auftraege": {"a": []}, "regionen": {"a": "Pyro"}}"#;
+        std::fs::write(&file, old).unwrap();
+        let read = load(&paths);
+        assert!(read.accept.is_empty() && !read.regions.is_empty() && behind_file(&file));
         let _ = std::fs::remove_dir_all(dir);
     }
 

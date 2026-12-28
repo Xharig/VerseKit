@@ -756,12 +756,17 @@ impl SamplePage {
             let changes = look_changes(&look);
             if !changes.is_empty() {
                 egui::CollapsingHeader::new(t("sich_vorschau_liste")).id_salt("sicherung-vorschau").show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt("sicherung-vorschau-liste").max_height(180.0).show(ui, |ui| {
-                        for (change, name) in &changes {
-                            let line = format!("{}: {name}", change_word(*change));
-                            ui.add(egui::Label::new(RichText::new(line).small()).wrap());
-                        }
-                    });
+                    crate::widgets::scroll_area(
+                        ui,
+                        scheme,
+                        egui::ScrollArea::vertical().id_salt("sicherung-vorschau-liste").max_height(180.0),
+                        |ui| {
+                            for (change, name) in &changes {
+                                let line = format!("{}: {name}", change_word(*change));
+                                ui.add(egui::Label::new(RichText::new(line).small()).wrap());
+                            }
+                        },
+                    );
                 });
             }
             ui.add_space(8.0);

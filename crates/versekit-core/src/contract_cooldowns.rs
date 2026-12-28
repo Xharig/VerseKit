@@ -162,7 +162,7 @@ pub struct Cooldowns {
     by_key: HashMap<String, Option<Terms>>,
     /// Does the source of the terms state how far a wait varies?
     spread_known: bool,
-    index: ContractIndex,
+    index: std::sync::Arc<ContractIndex>,
 }
 
 /// A whole number of at least 1 minute.
@@ -227,7 +227,7 @@ impl Cooldowns {
         Cooldowns {
             by_key,
             spread_known: table.get(SOURCE).and_then(Value::as_str) == Some(TERMS_FROM_GAME),
-            index: ContractIndex::build_strict(ini_files),
+            index: ContractIndex::shared_strict(ini_files),
         }
     }
 

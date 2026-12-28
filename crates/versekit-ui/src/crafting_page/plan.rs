@@ -255,8 +255,10 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState) -> Option<Actio
     let mut strike: Option<Note> = None;
     // The groups scroll within a height of their own, like the jobs of the fabricator: the lists below keep their room
     // however much is planned. The way to the farm list stands below, always in reach.
-    egui::ScrollArea::vertical().id_salt("vorgemerkt-liste").max_height(BODY_HEIGHT).auto_shrink([false, true]).show(
+    crate::widgets::scroll_area(
         ui,
+        scheme,
+        egui::ScrollArea::vertical().id_salt("vorgemerkt-liste").max_height(BODY_HEIGHT).auto_shrink([false, true]),
         |ui| {
             for group in groups(state, &lines) {
                 ui.add_space(6.0);

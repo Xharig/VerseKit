@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-open.schema.json",
+  "title": "Opening a trade route",
+  "description": "The bodies that open a saved or a shared trade route: its stops are planned anew on today's data.",
+  "$defs": {
+    "saved": {
+      "type": "object",
+      "description": "Opens a saved route.",
+      "properties": {
+        "savedRouteId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The member's saved route."
+        },
+        "ships": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "$ref": "trade-route-request.schema.json#/$defs/ship"
+          },
+          "description": "The ships to compute with; left out, the route's own. They change no stop, and nothing of the saved route."
+        }
+      },
+      "required": [
+        "savedRouteId"
+      ],
+      "additionalProperties": false
+    },
+    "shared": {
+      "type": "object",
+      "description": "Opens a shared route.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The share code as the member typed it; case, hyphens and spaces do not count."
+        },
+        "ships": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "$ref": "trade-route-request.schema.json#/$defs/ship"
+          },
+          "description": "The ships to compute with; left out, the shared ones. They change no stop."
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

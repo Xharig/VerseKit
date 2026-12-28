@@ -232,3 +232,27 @@ CREATE TABLE IF NOT EXISTS fenster (
   n     INTEGER NOT NULL,
   PRIMARY KEY (tag, stufe)
 );
+
+-- ------------------------------------------------------------ GitHub-Besucher
+-- Zahlen von GitHub zum Repo (Traffic). GitHub löscht sie nach 14 Tagen; der
+-- Worker holt sie einmal am Tag. Keine Personen, nur Summen von GitHub.
+
+-- Aufrufe und Personen je Tag (UTC). Derselbe Tag wird überschrieben, nie
+-- addiert: GitHub korrigiert den jüngsten Tag nach.
+CREATE TABLE IF NOT EXISTS github_tage (
+  tag      TEXT    PRIMARY KEY,
+  aufrufe  INTEGER NOT NULL,
+  personen INTEGER NOT NULL
+);
+
+-- Quellen (`art` = quelle) und meistbesuchte Seiten (`art` = seite), wie GitHub
+-- sie am Abruftag `tag` nennt: jeweils die Summe der 14 Tage davor. Zeilen
+-- verschiedener Abruftage überlappen und dürfen nie addiert werden.
+CREATE TABLE IF NOT EXISTS github_herkunft (
+  tag      TEXT    NOT NULL,
+  art      TEXT    NOT NULL,
+  name     TEXT    NOT NULL,
+  aufrufe  INTEGER NOT NULL,
+  personen INTEGER NOT NULL,
+  PRIMARY KEY (tag, art, name)
+);

@@ -36,8 +36,8 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | `tr` | gewählte Übersetzung von LIVE als Kennung der Quelle (`dymerz_de`, `original`, `eigene`, `ungewaehlt` = nie gewählt, `nicht_anfassen`; vor 5.6 `keine` für beides), nie eine Adresse | `merkmale` |
 | `rc`, `autostart`, `update` | Testversionen, Autostart, Auto-Update (ja/nein) | `merkmale` |
 | `mods`, `overlay` | eingeschaltete Bereiche, Overlay-Betrieb | `merkmale` |
-| `sd_verbunden`, `tp_verbunden` | war das Stream-Deck- bzw. Touch-Portal-Plugin seit dem Start des Programms verbunden (ja/nein); fehlt, solange es nach dem Start noch nicht gefragt hat und drei Minuten nicht um sind; ältere Meldungen ohne das Feld zählen als „unbekannt“, nie als „nein“ (ab VerseKit 5.12) | `merkmale` |
-| `sd_version` | Fassung des Stream-Deck-Plugins (drei oder vier Zahlen), nur bei verbundenem Plugin | `merkmale` |
+| `sd_verbunden`, `tp_verbunden` | war das Stream-Deck- bzw. Touch-Portal-Plugin seit dem Start des Programms verbunden (ja/nein); fragt es nach dem Start noch nicht und sind drei Minuten nicht um, steht der Stand des letzten Laufs darin, beim ersten Lauf fehlt das Feld; ältere Meldungen ohne das Feld zählen als „unbekannt“, nie als „nein“ (ab VerseKit 5.12) | `merkmale` |
+| `sd_version` | Fassung des Stream-Deck-Plugins (drei oder vier Zahlen), nur bei verbundenem Plugin; die Seite zählt nach den ersten drei Zahlen zusammen | `merkmale` |
 | `view` | Ansicht des Hauptfensters (`karten`, `reiter`) | `merkmale` (als `ansicht`) |
 | `tiles_off` | ausgeblendete Kacheln der Startseite, nur Kennungen aus `TILES` | `merkmale` (als `kachel_aus`) |
 | `pages` | Aufrufe je Seite, `{"liste": 12}` | `seiten` |
@@ -224,6 +224,17 @@ Alle Befehle in diesem Ordner (`tools/nutzung-worker`) in einem Terminal.
 9. **Prüfen:** `https://statistik-versekit.xharig.com` öffnen → GitHub-Anmeldung →
    Übersicht. In einem privaten Fenster ohne Anmeldung muss die
    Access-Anmeldeseite kommen, nie die Zahlen.
+
+## GitHub-Besucher
+
+Die Seite „Wachstum › GitHub-Besucher“ zeigt, was GitHub zum Repo zählt (Traffic): Aufrufe und Personen je Tag, die zehn häufigsten Quellen und Seiten. GitHub hält nur 14 Tage vor.
+
+- Der stündliche Lauf holt die Zahlen **einmal am Tag** (UTC). Scheitert ein Abruf, wird nichts geschrieben und der nächste Lauf versucht es wieder.
+- `github_tage`: eine Zeile je Tag, derselbe Tag wird **überschrieben** (GitHub berichtigt den jüngsten Tag).
+- `github_herkunft`: Quellen und Seiten je Abruftag, jede Zeile ist die Summe der 14 Tage davor. Nie über Abrufe addieren.
+- **Schlüssel:** GitHub → *Settings* → *Developer settings* → *Fine-grained tokens* → *Generate new token*; *Repository access* → *Only select repositories* → nur dieses Repo; *Repository permissions* → *Administration* → **Read-only**, sonst nichts. Dann `npx wrangler secret put GITHUB_TRAFFIC_TOKEN`. Er ist getrennt von `GITHUB_TOKEN` (dem Schlüssel für die Downloads), damit dieser keine Rechte bekommt. Er läuft ab; dann steht auf der Seite „Antwort 401“.
+- Ohne das Geheimnis fragt der Worker nichts, und die Seite sagt es.
+- **Reihenfolge beim Einrichten:** 1. `schema.sql` einspielen, 2. Geheimnis setzen, 3. `npx wrangler deploy`.
 
 ## Mitschreiben und Sicherung
 

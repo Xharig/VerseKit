@@ -76,7 +76,12 @@ pub fn check_quiet(paths: &Paths) -> Result<(), WriteError> {
 /// The words for a game that counts as running (`RunState::Running`): "just ended" where the game is gone from the
 /// process list and only its log is fresh, else "is running". The same time as the foot bar, so they never disagree.
 pub fn running_reason(paths: &Paths) -> String {
-    if just_ended(paths) { t("s_gf_beendet") } else { t("s_gf_spiel") }
+    running_reason_of(just_ended(paths))
+}
+
+/// [`running_reason`] where it is known already whether the game [`just_ended`].
+pub fn running_reason_of(ended: bool) -> String {
+    if ended { t("s_gf_beendet") } else { t("s_gf_spiel") }
 }
 
 /// Is the game gone from the process list with its log still fresh ([`WriteError::GameEnded`])?

@@ -612,15 +612,27 @@ fn the_memory_of_the_window_stays_level_after_settling_in() {
     }));
 
     reports.push(series("Kanalwechsel LIVE und PTU", rounds, &mut bench, |bench, round| {
+        let started = std::time::Instant::now();
         bench.page.switch_channel(if round % 2 == 0 { "PTU" } else { "LIVE" });
+        let click = started.elapsed();
         if bench.page.channel_switching().is_some() {
             SWITCHES_STARTED.fetch_add(1, Ordering::Relaxed);
         }
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        // The longest frame is what the player feels: the pages are taken over in one of them.
+        let mut longest = Duration::ZERO;
+        let end = started + Duration::from_secs(120);
         while bench.page.channel_switching().is_some() && std::time::Instant::now() < end {
+            let frame = std::time::Instant::now();
             bench.frame();
+            longest = longest.max(frame.elapsed());
             std::thread::sleep(Duration::from_millis(10));
         }
+        println!(
+            "  switch {round}: click {} ms, longest frame {} ms, pages there after {} ms",
+            click.as_millis(),
+            longest.as_millis(),
+            started.elapsed().as_millis()
+        );
     }));
 
     reports.push(series("Basetool neu verbunden (erfundene Daten)", rounds, &mut bench, |bench, round| {

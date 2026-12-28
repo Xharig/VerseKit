@@ -144,7 +144,15 @@ fn census_of_a_page_on_real_data() {
         bench.settle();
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let started = started_since(&before, &names());
+    let mut started = started_since(&before, &names());
+    // A thread names itself as its first step: on a busy computer it can be seen before that.
+    for _ in 0..5 {
+        if !started.iter().any(String::is_empty) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        started = started_since(&before, &names());
+    }
     println!("census_built={}", summary(&started_since(&before, &built)));
     println!("census_frames={}", summary(&started));
     println!("census_unnamed={}", started.iter().filter(|name| name.is_empty()).count());

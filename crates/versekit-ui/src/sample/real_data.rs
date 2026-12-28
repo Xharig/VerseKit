@@ -27,6 +27,7 @@ use versekit_core::pypath::Flavor;
 use versekit_core::{font_size, language, theme};
 
 use super::SamplePage;
+use super::controls::tests::Bench;
 use super::docking::tests::draw;
 
 /// The host of a throwaway folder: the Basetool cannot go out, the home folder is the throwaway
@@ -77,6 +78,29 @@ pub(super) fn game_on_this_computer() -> bool {
     found
 }
 
+/// The launcher's side of the made-up machine `dir`: the folder its log lies in and the folder the games it names
+/// lie below (on Windows below `APPDATA` = `dir`, elsewhere in the Wine prefix `.wine` of the home folder `dir`).
+pub(super) fn launcher_world(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    if cfg!(windows) {
+        return (dir.join("rsilauncher").join("logs"), dir.to_path_buf());
+    }
+    let drive_c = dir.join(".wine").join("drive_c");
+    let roaming = drive_c.join("users").join("spieler").join("AppData").join("Roaming");
+    (roaming.join("rsilauncher").join("logs"), drive_c)
+}
+
+/// `folder` below `games` ([`launcher_world`]) as the launcher writes it into its log: elsewhere than on Windows with
+/// the drive letter of its prefix.
+pub(super) fn as_the_launcher_logs(games: &std::path::Path, folder: &str) -> String {
+    let text = if cfg!(windows) {
+        folder.to_string()
+    } else {
+        let rest = std::path::Path::new(folder).strip_prefix(games).expect("in the prefix");
+        format!("C:\\{}", rest.to_string_lossy().replace('/', "\\"))
+    };
+    text.replace('\\', "\\\\")
+}
+
 /// A throwaway folder of this test, empty.
 pub(super) fn folder(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("versekit-echt-{name}-{}", versekit_core::testdir::run_tag()));
@@ -116,10 +140,10 @@ fn shows(texts: &[(String, Pos2)], part: &str) -> bool {
     texts.iter().any(|(text, _)| text.contains(part))
 }
 
-/// Draws the page again and again until every text of `needed` stands in it, for at most a minute (the reads of
+/// Draws the page again and again until every text of `needed` stands in it (the reads of
 /// the page run in threads of their own; on a busy processor they take as long as they take). Whether it came.
 fn wait_until_drawn(page: &mut SamplePage, width: f32, height: f32, needed: &[String]) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + crate::wait_limit();
     loop {
         let texts = draw(page, width, height).1;
         if needed.iter().all(|text| shows(&texts, text)) {
@@ -189,7 +213,13 @@ fn the_start_programs_have_an_entry_of_their_own_in_the_settings_group_and_open_
 fn graphics_world(name: &str, long: &str) -> (std::path::PathBuf, String, String) {
     // Not the folder of the page itself: `real_page` makes its folder anew.
     let dir = folder(name);
-    let game = dir.join("LIVE");
+    // Where the settings of the game lie: in the home folder on Windows, elsewhere in the Wine prefix of the game.
+    let (game, local) = if cfg!(windows) {
+        (dir.join("LIVE"), dir.join("AppData").join("Local"))
+    } else {
+        let drive_c = dir.join("prefix").join("drive_c");
+        (drive_c.join("LIVE"), drive_c.join("users").join("spieler").join("AppData").join("Local"))
+    };
     let profile = game.join("USER").join("Client").join("0").join("Profiles").join("default");
     std::fs::create_dir_all(&profile).unwrap();
     std::fs::write(
@@ -205,7 +235,6 @@ fn graphics_world(name: &str, long: &str) -> (std::path::PathBuf, String, String
         ),
     )
     .unwrap();
-    let local = dir.join("AppData").join("Local");
     let json = local.join("Star Citizen").join("starcitizen_(sc-alpha-4.2)_x").join("GraphicsSettings");
     std::fs::create_dir_all(&json).unwrap();
     std::fs::write(json.join("GraphicsSettings.json"), "{\"GraphicsSettings\": {\"GraphicsRenderer\": 1}}").unwrap();
@@ -1322,16 +1351,49 @@ fn real_data_show_the_game_folder_that_is_there_and_say_when_it_is_not() {
     assert_eq!(shows(&texts, &language::t("s_sc_weg")), !installed, "{texts:?}");
     let _ = std::fs::remove_dir_all(home);
 
-    if !installed {
-        // Nothing set and nothing found: the honest "not found", no path of Windows.
-        let (mut page, home) = real_page_here("spiel-weg", "", &[]);
-        let texts = look(&mut page, "hf_ordner");
-        assert!(shows(&texts, &language::t("s_sc_weg")) && !shows(&texts, &language::t("s_sc_da")));
-        assert!(!shows(&texts, "Program Files") && !shows(&texts, "Spielordner gefunden"));
-        let count = |key: &str| texts.iter().filter(|(text, _)| text == &language::t(key)).count();
-        assert_eq!((count("s_pf_kanal_da"), count("s_pf_kanal_weg")), (0, 3));
-        let _ = std::fs::remove_dir_all(home);
+    // Nothing set and nothing found: the honest "not found", no path of Windows. No drive of this computer is
+    // looked at, so this holds with and without a game installed here.
+    let (page, home) = real_page("spiel-weg", "", &[]);
+    let mut bench = Bench::new(page);
+    bench.height = 3000.0;
+    bench.page.go_to("hf_ordner");
+    let texts = bench.settle();
+    assert!(shows(&texts, &language::t("s_sc_weg")) && !shows(&texts, &language::t("s_sc_da")));
+    // No made-up folder: the fields are empty, and `Program Files` stands only in the list of the places looked
+    // in (`drive_c/Program Files` of a Wine prefix on a system without Windows, which shows no drive letter).
+    assert!(bench.page.folders.iter().all(String::is_empty), "{:?}", bench.page.folders);
+    assert!(!bench.page.game_searched.is_empty(), "where it was looked for");
+    for (text, _) in texts.iter().filter(|(text, _)| text.contains("Program Files")) {
+        assert!(bench.page.game_searched.contains(text), "a made-up path: {text}");
+    }
+    if !cfg!(windows) {
+        assert!(!shows(&texts, "C:\\") && !shows(&texts, "C:/"), "{texts:?}");
+    }
+    assert!(!shows(&texts, "Spielordner gefunden"));
+    // The state of a channel stands on hover over its row: a fault for the main installation, not installed for
+    // another one.
+    let mut time = 1000.0;
+    for (channel, key) in [("LIVE", "s_pf_kanal_weg"), ("HOTFIX", "s_ei_ordner_nicht"), ("PTU", "s_ei_ordner_nicht")] {
+        let state = language::t(key);
+        let row = texts.iter().find(|(text, _)| text == channel).unwrap_or_else(|| panic!("{channel}: {texts:?}")).1;
+        assert!(!shows(&texts, &state), "{channel}: not a line of its own");
+        // The pointer comes once and rests; the frames step the clock past the delay of the hint.
+        bench.time = Some(time);
+        let mut seen = bench.frame(vec![egui::Event::PointerMoved(row + egui::vec2(4.0, 6.0))]);
+        for _ in 0..40 {
+            time += 0.1;
+            bench.time = Some(time);
+            seen = bench.frame(Vec::new());
+            if shows(&seen, &state) {
+                break;
+            }
+        }
+        assert!(shows(&seen, &state), "{channel}: {state} on hover: {seen:?}");
+        time += 1.0;
+    }
+    let _ = std::fs::remove_dir_all(home);
 
+    if !installed {
         // A path of Windows in the settings is not found on a system without it.
         let file = "{\n  \"spiel_ordner\": \"C:/Program Files/Roberts Space Industries/StarCitizen/LIVE\"\n}\n";
         let (mut page, home) = real_page_here("spiel-windows", file, &[]);
@@ -1363,6 +1425,33 @@ fn placeholder_pages(page: &mut SamplePage) -> Vec<&'static str> {
         }
     }
     found
+}
+
+/// Drawing a page never walks the process list of the system: on a busy computer that takes seconds, and the window
+/// would stand still for them. Every page is drawn twice on the thread that counts.
+#[test]
+fn drawing_a_page_never_walks_the_process_list() {
+    use versekit_core::game_start;
+
+    let _language = crate::language_lock();
+    language::set_thread_language(language::Choice::De);
+    let (mut page, dir) = real_page("keine-programmliste", "", &[]);
+    let before = game_start::process_lists_asked_here();
+    let mut asking = Vec::new();
+    for key in SamplePage::page_keys() {
+        let at = game_start::process_lists_asked_here();
+        page.go_to(key);
+        draw(&mut page, 1280.0, 820.0);
+        draw(&mut page, 1280.0, 820.0);
+        if game_start::process_lists_asked_here() != at {
+            asking.push(key);
+        }
+    }
+    assert_eq!(asking, Vec::<&str>::new(), "pages that walk the process list while they are drawn");
+    // Counter-check: a question asked on this thread is counted.
+    let _ = game_start::game_process();
+    assert!(game_start::process_lists_asked_here() > before, "the count sees a question");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// On real data every page draws itself: none shows the placeholder of the sample page, so a picture of a page

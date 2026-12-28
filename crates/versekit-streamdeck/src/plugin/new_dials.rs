@@ -348,6 +348,7 @@ impl Plugin {
         ContractIn {
             title: Self::text_of(state, "auftrag"),
             giver: Self::text_of(state, "auftrag_geber"),
+            reward: state.and_then(|s| streamdeck::contract_reward_text(s, self.lang())),
             goals,
             left: Self::text_of(state, "auftrag_restzeit").unwrap_or_else(|| DASH.to_string()),
             urgent: seconds.is_some_and(|s| s < 120.0),
@@ -446,6 +447,9 @@ impl Plugin {
             countermeasures: Self::text_of(state, "taeuschkoerper").unwrap_or_else(|| DASH.to_string()),
             jammers: Self::text_of(state, "stoerer").unwrap_or_else(|| DASH.to_string()),
             group: "Alle".to_string(),
+            // A text key of the game is no name.
+            maker: Self::text_of(state, "hersteller").filter(|m| !m.starts_with('@')),
+            weapons: state.map(streamdeck::ship_weapons_of).unwrap_or_default(),
         }
     }
 
@@ -488,7 +492,7 @@ impl Plugin {
         language::t_in(self.lang(), "sd_z_heute").replace("{0}", &spaced)
     }
 
-    fn verse_in(&self, state: Option<&State>, tab: &str) -> VerseIn {
+    pub(super) fn verse_in(&self, state: Option<&State>, tab: &str) -> VerseIn {
         let dash = || DASH.to_string();
         let lang = self.lang();
         match tab {
@@ -498,14 +502,12 @@ impl Plugin {
                 tone: Tone::White,
             },
             "exec" => match state.and_then(|s| s.get("contested")).filter(|c| c["sekunden"].is_u64()) {
-                Some(cycle) => {
-                    let open = cycle["offen"].as_bool() == Some(true);
-                    VerseIn {
-                        value: streamdeck::clock(cycle["sekunden"].as_u64().unwrap_or_default()),
-                        line: if open { "bis er schließt" } else { "bis er öffnet" }.to_string(),
-                        tone: Tone::Orange,
-                    }
-                }
+                Some(cycle) => VerseIn {
+                    value: streamdeck::clock(cycle["sekunden"].as_u64().unwrap_or_default()),
+                    line: streamdeck::hangar_phase(cycle)
+                        .map_or_else(dash, |phase| language::t_in(lang, streamdeck::phase_until(phase))),
+                    tone: Tone::Orange,
+                },
                 None => VerseIn { value: dash(), line: language::t_in(lang, "sd_rg_kein_exec"), tone: Tone::Orange },
             },
             "raffinerie" => match state
@@ -517,7 +519,11 @@ impl Plugin {
                         (refinery["anzahl"].as_u64().unwrap_or(0), refinery["fertig"].as_u64().unwrap_or(0));
                     VerseIn {
                         value: refinery["naechste"].as_u64().map_or_else(dash, streamdeck::clock),
-                        line: format!("{done}/{count} fertig"),
+                        line: language::tf_in(
+                            lang,
+                            "sd_rg_fertig",
+                            &[("0", done.to_string().into()), ("1", count.to_string().into())],
+                        ),
                         tone: Tone::White,
                     }
                 }
@@ -702,6 +708,22 @@ mod tests {
     }
 
     #[test]
+    fn the_contract_field_names_the_reward_of_the_state() {
+        use versekit_core::contract_rewards::Reward;
+        let plugin = Plugin::new("DECK", Vec::new());
+        for (reward, wanted) in [
+            (Some(Reward { amount: 12_000, approx: false }), Some("12.000 aUEC")),
+            (Some(Reward { amount: 12_000, approx: true }), Some("ca. 12.000 aUEC")),
+            (None, None),
+        ] {
+            let value = json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": "de",
+                               streamdeck::FIELD_CONTRACT_REWARD: streamdeck::contract_reward_value(reward)});
+            let state = State::parse(&value.to_string()).expect("state");
+            assert_eq!(plugin.contract_in("c", Some(&state)).reward.as_deref(), wanted);
+        }
+    }
+
+    #[test]
     fn the_ship_field_shows_the_given_name_else_the_model() {
         let named = state_of(&[
             ("schiff_kennung", Reading::Text("Roter Blitz".into())),
@@ -713,6 +735,23 @@ mod tests {
             ("schiff_klasse", Reading::Text("Gladius".into())),
         ]);
         assert_eq!(Plugin::ship_in(unnamed.as_ref()).name.as_deref(), Some("Gladius"));
+    }
+
+    #[test]
+    fn the_ship_field_names_the_maker_and_the_weapons_fitted() {
+        let mut state = state_of(&[
+            ("schiff_klasse", Reading::Text("Gladius".into())),
+            ("hersteller", Reading::Text("Aegis Dynamics".into())),
+        ])
+        .expect("state");
+        let fitted = ["CF-337 Panther".to_string(), "CF-337 Panther".to_string(), "Tarantula".to_string()];
+        state.fields.insert(streamdeck::FIELD_SHIP_WEAPONS.into(), streamdeck::weapons_value(&fitted));
+        let ship = Plugin::ship_in(Some(&state));
+        assert_eq!(ship.maker.as_deref(), Some("Aegis Dynamics"));
+        assert_eq!(ship.weapons.len(), 3);
+        // A text key of the game is no name of a maker.
+        let raw = state_of(&[("hersteller", Reading::Text("@manufacturer_NameAEGS".into()))]);
+        assert_eq!(Plugin::ship_in(raw.as_ref()).maker, None);
     }
 
     /// A contract with a goal done, a new objective or its end puts a banner over the field; the reward is what the

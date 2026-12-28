@@ -97,7 +97,10 @@ fn the_real_language_files_make_an_index_of_this_size() {
     files.sort();
     let file_bytes: u64 = files.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum();
     let before = in_use();
+    let started = std::time::Instant::now();
     let one = ContractIndex::build_strict(&files);
+    let built_in = started.elapsed();
+    eprintln!("the strict index was built in {built_in:?}");
     let one_bytes = in_use() - before;
     let sizes = one.sizes();
     let plain = ContractIndex::build(&files, &Default::default());
@@ -114,6 +117,29 @@ fn the_real_language_files_make_an_index_of_this_size() {
         plain_bytes as f64 / 1e6,
         third_bytes as f64 / 1e6
     );
+    // The table of every title with a list of its keys, as the index held it before only titles of several keys did:
+    // every exact title gives the same keys, in the same order.
+    let variant = Regex::new(r",[A-Za-z]{1,3}$").unwrap();
+    let mut reference: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for path in &files {
+        let text = versekit_core::text::decode_ignore(&std::fs::read(path).unwrap());
+        for line in versekit_core::text::lines_universal(&text) {
+            let Some(sep) = line.find('=').filter(|&s| s >= 1) else { continue };
+            let folded = line[..sep].trim_start_matches('\u{feff}').to_lowercase();
+            let key = variant.find(&folded).map_or(folded.as_str(), |m| &folded[..m.start()]);
+            let title = versekit_core::mission_log::clean(&line[sep + 1..]);
+            if title.is_empty() || title.contains("~mission(") {
+                continue;
+            }
+            let keys = reference.entry(title.to_lowercase()).or_default();
+            if !keys.iter().any(|k| k == key) {
+                keys.push(key.to_string());
+            }
+        }
+    }
+    let different = reference.iter().filter(|(title, keys)| one.exact_keys(title).as_ref() != Some(*keys)).count();
+    eprintln!("{} titles compared with the old table, {different} different", reference.len());
+    assert_eq!((reference.len(), different), (sizes.0, 0));
     drop((one, plain, third));
 }
 

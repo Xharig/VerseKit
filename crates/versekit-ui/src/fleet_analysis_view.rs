@@ -172,6 +172,7 @@ fn loop_icon(id: &str) -> &'static str {
         "touring" => "bed",
         "racing" => "flag",
         "ground" => "car",
+        "crafting" => "boxes",
         _ => "rocket",
     }
 }
@@ -455,6 +456,20 @@ mod tests {
         assert_eq!(shown_date("2026-10-09", Lang::En), "9 Oct 2026");
         assert_eq!(shown_date("garbled", Lang::De), "garbled");
         assert_eq!(shown_date("2026-13-01", Lang::En), "2026-13-01");
+    }
+
+    #[test]
+    fn every_loop_of_the_data_has_an_icon_of_its_own() {
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for lop in &fleet_analysis::data().loops {
+            let icon = loop_icon(&lop.id);
+            assert!(crate::icons::source(icon).is_some(), "{}: there is no icon {icon}", lop.id);
+            // The snubs carry the rocket on purpose, as their summary card does.
+            assert!(lop.id == "snub" || icon != "rocket", "{} has only the fallback icon", lop.id);
+            if let Some(other) = seen.insert(icon, &lop.id) {
+                panic!("{} and {other} share the icon {icon}", lop.id);
+            }
+        }
     }
 
     /// The bounds of the nodes that read `wanted`.

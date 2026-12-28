@@ -469,12 +469,15 @@ fn list_block(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32,
         let mut chosen = None;
         let mut dragged = None;
         let (hint, hint_out) = (t("s_nz_zeile_h"), t("s_nz_zeile_draussen_h"));
-        egui::ScrollArea::vertical()
-            .id_salt("notizen-liste")
-            .max_height(inner)
-            .min_scrolled_height(inner)
-            .auto_shrink([false, !fills])
-            .show(list, |rows| {
+        crate::widgets::scroll_area(
+            list,
+            scheme,
+            egui::ScrollArea::vertical()
+                .id_salt("notizen-liste")
+                .max_height(inner)
+                .min_scrolled_height(inner)
+                .auto_shrink([false, !fills]),
+            |rows| {
                 for (at, memo) in state.memos.items.iter().enumerate() {
                     let mark = memo.over_game.then_some("pin");
                     let row = widgets::list_row_with(
@@ -493,7 +496,8 @@ fn list_block(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32,
                         dragged = Some(at);
                     }
                 }
-            });
+            },
+        );
         if let Some(at) = chosen {
             state.select(at, now);
         }
@@ -779,14 +783,18 @@ fn list_editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32
     let mut shown = crate::memo_list::ListShown::default();
     let response = frame.show(ui, |inside| {
         inside.set_width(inside.available_width());
-        egui::ScrollArea::vertical()
-            .id_salt(("notizen-punkte", state.epoch))
-            .max_height(inner)
-            .min_scrolled_height(inner)
-            .auto_shrink([false, false])
-            .show(inside, |list| {
+        crate::widgets::scroll_area(
+            inside,
+            scheme,
+            egui::ScrollArea::vertical()
+                .id_salt(("notizen-punkte", state.epoch))
+                .max_height(inner)
+                .min_scrolled_height(inner)
+                .auto_shrink([false, false]),
+            |list| {
                 shown = crate::memo_list::checklist(list, &ink, base, &mut state.memos.items[selected], true);
-            });
+            },
+        );
     });
     if cfg!(test) {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(TICKS_ID), shown.boxes.clone()));

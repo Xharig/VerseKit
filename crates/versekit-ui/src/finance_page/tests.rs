@@ -873,3 +873,168 @@ fn the_balance_of_the_telemetry_is_entered_listed_and_switched_off() {
     assert!(!crate::finance_telemetry::enter(&paths, stands(1_000), now), "switched off");
     assert_eq!(finance::counts(&paths).len(), 2);
 }
+
+#[test]
+fn a_sale_without_an_amount_names_no_scu() {
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        for place in [Some("Levski".to_string()), None] {
+            let entry = Entry {
+                time: 1,
+                kind: Booking::GoodsSold,
+                what: Some("Key".into()),
+                place: place.clone(),
+                quantity: 0,
+                amount: 14_520.0,
+                balance: 14_520.0,
+                requested: true,
+                approx: false,
+                real: false,
+                expected: None,
+            };
+            let text = booking_text(&entry);
+            assert!(text.contains("Key") && !text.contains("SCU") && !text.contains('0'), "{text}");
+            assert_eq!(text.contains("Levski"), place.is_some(), "{text}");
+        }
+    }
+    set_thread_language(Choice::Auto);
+}
+
+/// What stands in the data folder for a comparison of the displays of "today".
+#[derive(Clone, Copy, Debug)]
+struct Stand {
+    /// A sale (1 000 000), a purchase of goods only requested (5 000) and a transfer received (40 000).
+    bookings: bool,
+    transfer_only: bool,
+    /// A balance entered, and a fall of 10 000 the game telemetry saw without a booking of the log.
+    telemetry: bool,
+}
+
+fn stand(paths: &Paths, now: i64, stand: Stand) {
+    use versekit_core::telemetry_book::{Book, Change, Session};
+    let deal = |ago: i64, price: i64, proof: &str| {
+        let time = now - ago;
+        format!(
+            r#"{{"zeit": {time}, "klasse": "", "guid": "g", "menge": 1, "preis": {price}.0, "ort": "", "laden": "SCShop", "nachweis": "{proof}"}}"#
+        )
+    };
+    let (sold, bought) = if stand.bookings {
+        (deal(60, 1_000_000, "kiste_weg"), deal(55, 5_000, "angefragt"))
+    } else {
+        (String::new(), String::new())
+    };
+    let moved = if stand.bookings || stand.transfer_only {
+        format!(r#"{{"zeit": {}, "richtung": "erhalten", "betrag": 40000}}"#, now - 50)
+    } else {
+        String::new()
+    };
+    write(
+        paths,
+        "lagerjournal.json",
+        &format!(
+            r#"{{"format": {format}, "sitzungen": {{"{start}": {{"von": {start}, "bis": {now}, "kaeufe": [{bought}], "verkaeufe": [{sold}], "bewegungen": [], "ueberweisungen": [{moved}]}}}}, "gelesen": {{}}}}"#,
+            format = versekit_core::stock_journal::FORMAT,
+            start = now - 90,
+        ),
+    );
+    if !stand.telemetry {
+        return;
+    }
+    assert!(finance::save_counts(paths, &[finance::count(None, 2_000_000, now - 100, &[])]));
+    let at = now - 10;
+    let fall = finance::telemetry::Step { from: at, to: at, before: 2_000_000, after: 1_990_000 };
+    assert!(finance::telemetry::save_steps(paths, &[fall]));
+    let book = Book {
+        sessions: vec![Session {
+            start: now - 90,
+            end: now,
+            balance_start: Some(2_000_000),
+            balance_end: Some(1_990_000),
+            active: vec![(now - 90, now)],
+        }],
+        changes: vec![Change { at, from: 2_000_000, to: 1_990_000, session: now - 90, gap: false }],
+        ..Book::default()
+    };
+    assert!(versekit_core::telemetry_book::save(paths, &book));
+}
+
+/// The card of the overview, the finance page, the line of the overlay and the key of the Stream Deck say the same
+/// result of today, with the game telemetry and without it, with a booking and without one; the hint of the overlay
+/// names lines that add up to it.
+#[test]
+fn every_display_of_today_says_the_same_result() {
+    set_thread_language(Choice::De);
+    let cases = [
+        ("nichts", Stand { bookings: false, transfer_only: false, telemetry: false }, 0, false),
+        ("nur-ueberweisung", Stand { bookings: false, transfer_only: true, telemetry: false }, 0, false),
+        ("buchung", Stand { bookings: true, transfer_only: false, telemetry: false }, 995_000, true),
+        ("buchung-telemetrie", Stand { bookings: true, transfer_only: false, telemetry: true }, 985_000, true),
+        ("nur-telemetrie", Stand { bookings: false, transfer_only: false, telemetry: true }, -10_000, false),
+    ];
+    for (tag, case, expected, rough) in cases {
+        let (_dir, paths) = world(&format!("heute-{tag}"));
+        let now = now_seconds();
+        stand(&paths, now, case);
+        let shown = result_text(Lang::De, expected as f64, rough);
+        // The finance page with its period "today".
+        paths.set_setting(PERIOD_SETTING, Value::str(Period::Today.word()));
+        let mut state = FinanceState::of(&paths);
+        draw(&mut state, 1000.0);
+        state.wait();
+        let (texts, _) = draw(&mut state, 1000.0);
+        if texts.iter().any(|s| s == &t("s_fi_ergebnis")) {
+            assert_eq!(after(&texts, &t("s_fi_ergebnis")), shown, "{tag}: page");
+        } else {
+            assert_eq!(expected, 0, "{tag}: the page has no tiles only for a day without anything: {texts:?}");
+        }
+        // The card of the overview.
+        if case.telemetry {
+            let _ = contract_rewards::Rewards::load_kept(&paths);
+            let (_, lines) = glance_now(&paths, Lang::De);
+            assert_eq!(
+                lines.first(),
+                Some(&language::tf_in(Lang::De, "s_fi_karte_heute", &[("0", Arg::from(shown.clone()))])),
+                "{tag}: card"
+            );
+        }
+        // The line of the overlay and its hint.
+        let earned = crate::earned_today::load(&paths, now_seconds()).earned.expect("today");
+        assert_eq!(earned.line(), tf("ov_heute_verdient", &[("0", Arg::from(shown.clone()))]), "{tag}: overlay");
+        assert_eq!(earned.posts.iter().map(|(_, amount)| *amount).sum::<i64>(), expected, "{tag}: {earned:?}");
+        let hint = earned.hint();
+        match tag {
+            "nichts" => assert_eq!(hint, t("ov_heute_verdient_nichts"), "{tag}"),
+            "nur-ueberweisung" => assert_eq!(hint, t("ov_heute_verdient_ohne"), "{tag}"),
+            _ => assert!(hint.starts_with(&t("ov_heute_verdient_posten")), "{tag}: {hint}"),
+        }
+        // The key of the Stream Deck.
+        let figures = crate::deck_numbers::Cache::default().figures(&paths, now_seconds());
+        assert_eq!(figures["umsatz_heute"]["zahl"].as_f64(), Some(expected as f64), "{tag}: Stream Deck");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+/// The key of the Stream Deck names the figure as the page does; the account history, whose figures are the changes
+/// of the balance, takes none of the names of the page.
+#[test]
+fn a_name_of_the_page_stands_only_for_the_figure_of_the_page() {
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        for key in ["sd_zahl_umsatz_sitzung", "sd_zahl_umsatz_heute", "sd_zahl_umsatz_woche", "s_fi_karte_heute"] {
+            assert!(t(key).starts_with(&t("s_fi_ergebnis")), "{key}: {}", t(key));
+        }
+        assert_ne!(t("tb_f_ergebnis"), t("s_fi_ergebnis"));
+        assert_ne!(t("tb_k_ergebnis"), t("s_fi_ergebnis"));
+        assert_ne!(t("tb_f_stunde"), t("s_fi_pro_stunde"));
+        for page in ["s_fi_einnahmen", "s_fi_ausgaben"] {
+            assert!(!t("tb_f_ergebnis_h").contains(&t(page)), "{}", t("tb_f_ergebnis_h"));
+        }
+        // The hour of the account history is the play time of the tiles, with the telemetry or without it.
+        let word = if choice == Choice::De { "Telemetrie" } else { "telemetry" };
+        assert!(!t("tb_f_stunde_h").contains(word), "{}", t("tb_f_stunde_h"));
+    }
+    set_thread_language(Choice::Auto);
+    let data = Data::sample();
+    let page = view(&data, Period::Week, None).expect("a week");
+    assert_eq!(data.ledger.play(page.window), page.play);
+}

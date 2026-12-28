@@ -20,7 +20,8 @@ zu Thrustmaster und wird von Thrustmaster weder unterstützt noch empfohlen.
 
 t16000m-l.webp, t16000m-r.webp   Thrustmaster T.16000M für die linke und die rechte Hand (das linke Bild ist das
 gespiegelte rechte), twcs.webp   Thrustmaster TWCS, warthog-stick.webp, warthog-schub.webp   Thrustmaster HOTAS Warthog,
-Stick und Schubhebel, vkb-gladiator.webp   VKB Gladiator NXT EVO für die rechte Hand
+Stick und Schubhebel, vkb-gladiator.webp   VKB Gladiator NXT EVO für die rechte Hand, vkb-gladiator-l.webp   derselbe für die
+linke Hand (das gespiegelte rechte Bild)
 Herkunft: selbst erzeugte Illustrationen, Form des jeweiligen Geräts, keine Logos. Mit einem Bildgenerator erstellt und
 vom Projekt bereitgestellt, verkleinert auf höchstens 1000 Bildpunkte Breite, durchsichtiger Hintergrund, nur in WebP
 umgewandelt. Form der Geräte und Marken gehören Thrustmaster und VKB; VerseKit hat keine Verbindung zu den Herstellern

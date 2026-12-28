@@ -128,7 +128,10 @@ pub struct Scanner {
     lock_open: bool,
     mining: MiningData,
     mining_at: Option<Instant>,
-    mining_file: String,
+    /// The paths the mining data are read through again: their signatures follow the channel.
+    paths: Option<Paths>,
+    /// The test channel the watch was given its files for.
+    channel: Option<&'static str>,
     seen: u64,
     shown: Option<Text>,
     /// The number left the HUD: it stays shown until then (the time left of the layout).
@@ -188,6 +191,7 @@ impl Scanner {
             shipped: signature_scan::SHIPPED_TEMPLATES.to_string(),
             own: signature_scan::OwnFiles::in_folder(|name| p.app_file(name)),
             mining: p.app_file(mining_data::FILE),
+            rocks: p.app_file(mining_data::ROCK_SIGNATURES_FILE),
         });
         let folder = paths.and_then(|p| {
             std::path::Path::new(&p.app_file(signature_scan::OWN_TEMPLATE_FILE))
@@ -196,7 +200,8 @@ impl Scanner {
         });
         Scanner {
             active,
-            mining_file: files.as_ref().map(|f| f.mining.clone()).unwrap_or_default(),
+            paths: paths.map(Paths::working_copy),
+            channel: paths.and_then(Paths::test_channel),
             folder,
             files,
             watch: None,
@@ -305,6 +310,7 @@ impl Scanner {
         wake: impl Fn() + Send + 'static,
         source: impl FnOnce() -> Box<dyn Source>,
     ) {
+        self.follow_channel();
         if !self.active {
             return;
         }
@@ -564,9 +570,26 @@ impl Scanner {
         Duration::from_secs_f64((self.layout.linger as f64 - signature_watch::CLEAR_S).max(0.0))
     }
 
+    /// The signatures lie with their channel: after a switch the watch starts again with those of the new one.
+    fn follow_channel(&mut self) {
+        let Some(paths) = &self.paths else { return };
+        let channel = paths.test_channel();
+        if channel == self.channel {
+            return;
+        }
+        self.channel = channel;
+        self.mining_at = None;
+        if let Some(files) = &mut self.files {
+            files.rocks = paths.app_file(mining_data::ROCK_SIGNATURES_FILE);
+        }
+        if let Some(watch) = self.watch.take() {
+            watch.stop();
+        }
+    }
+
     fn reload_mining(&mut self) {
         if self.mining_at.is_none_or(|at| at.elapsed() > MINING_RELOAD) {
-            self.mining = MiningData::load(&self.mining_file);
+            self.mining = self.paths.as_ref().map(MiningData::load_of).unwrap_or_default();
             self.mining_at = Some(Instant::now());
         }
     }

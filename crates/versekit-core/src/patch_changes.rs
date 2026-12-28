@@ -67,7 +67,7 @@ fn file(paths: &Paths, version: &str) -> String {
 
 /// The start of the name of a patch file of erkul, and of a comparison of the own readers (`stand_diff`).
 const ERKUL_PREFIX: &str = "patch-";
-const OWN_PREFIX: &str = "eigen-";
+pub(crate) const OWN_PREFIX: &str = "eigen-";
 
 /// The file of the own comparison that brought `version`.
 pub(crate) fn own_file(paths: &Paths, version: &str) -> String {
@@ -138,9 +138,9 @@ fn field<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
     map.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-/// Newest first, by the numbers of the version.
+/// Newest first, by the numbers of the version and then of the build.
 fn newest_first<T>(list: &mut [T], version: impl Fn(&T) -> &str) {
-    list.sort_by_key(|item| std::cmp::Reverse(crate::patch_history::rank(version(item))));
+    list.sort_by_key(|item| std::cmp::Reverse(crate::patch_history::build_order(version(item))));
 }
 
 /// What erkul offers now, newest first (`offered`); `None` when its table of contents cannot be had.

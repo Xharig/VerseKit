@@ -28,11 +28,25 @@ use versekit_gamedata::quality_goods::{self, Unit};
 /// The stamp the Python side writes into its file as well.
 const FILE_STAMP: &str = "1:2";
 
+/// The layout number the other implementation writes; without the carried goods the entries are laid out alike.
+const PYTHON_LAYOUT: i64 = 4;
+
+/// The file with the other side's layout number, so that only the entries and their form are compared.
+fn with_python_layout(file: &str) -> Result<String, String> {
+    let ours = format!("\"format\": {},", quality_goods::FORMAT);
+    if !file.contains(&ours) {
+        return Err(format!("the goods file has no line {ours}"));
+    }
+    Ok(file.replacen(&ours, &format!("\"format\": {PYTHON_LAYOUT},"), 1))
+}
+
 pub fn run(dcb: &str, ini: &str, out: &str, counter: bool) -> Result<(), String> {
     let bytes = std::fs::read(dcb).map_err(|e| format!("{dcb}: {e}"))?;
     let raw_ini = std::fs::read(ini).map_err(|e| format!("{ini}: {e}"))?;
     let mut goods = quality_goods::goods_from_dataforge(&bytes, &raw_ini).map_err(|e| e.to_string())?;
-    let mut file = quality_goods::file_text(FILE_STAMP, &goods);
+    // The carried goods have no counterpart in the other implementation.
+    goods.retain(|good| good.unit != Unit::Carried);
+    let mut file = with_python_layout(&quality_goods::file_text(FILE_STAMP, &goods))?;
     if counter {
         file.push(' ');
     }
@@ -59,4 +73,18 @@ pub fn run(dcb: &str, ini: &str, out: &str, counter: bool) -> Result<(), String>
     std::fs::write(&beside, file).map_err(|e| format!("{}: {e}", beside.display()))?;
     println!("{} Waren", goods.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_compared_file_carries_the_other_layout_number_and_nothing_else_changes() {
+        let ours = quality_goods::file_text(FILE_STAMP, &[]);
+        let theirs = with_python_layout(&ours).expect("a layout number");
+        assert!(theirs.contains("\"format\": 4,"), "{theirs}");
+        assert_eq!(theirs.replacen("\"format\": 4,", "\"format\": 5,", 1), ours);
+        assert!(with_python_layout("{}").is_err());
+    }
 }

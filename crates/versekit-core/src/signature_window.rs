@@ -27,6 +27,7 @@ use crate::jsonio::Value;
 use crate::mining_data::MiningData;
 use crate::paths::Paths;
 use crate::screen_grab::Area;
+use crate::stock_data::lower;
 
 /// The settings of the window.
 pub mod keys {
@@ -327,7 +328,7 @@ pub fn with_thousands(value: u64) -> String {
 pub fn display_name(name: &str) -> String {
     match name {
         "roc" => crate::language::t("s_sg_basis_roc"),
-        "fps" => crate::language::t("s_sg_basis_hand"),
+        "fps" => crate::language::t("s_bg_art_fps"),
         "salvage" => crate::language::t("s_sg_basis_salvage"),
         other => match other.strip_suffix(crate::mining_data::SMALL_MARK) {
             Some(material) => format!("{material} ({})", crate::language::t("s_sg_klein")),
@@ -336,32 +337,45 @@ pub fn display_name(name: &str) -> String {
     }
 }
 
-/// The deposits that fit a signature exactly (deviation under [`crate::mining_data::SIGNATURE_TOLERANCE`]), at most three, in the order of the
-/// data.
-fn exact_hits_in_data_order(value: u64, mining: &MiningData) -> Vec<crate::mining_data::SignatureHit> {
-    mining
-        .find_signature(&value.to_string())
-        .into_iter()
-        .filter(|h| h.deviation.abs() < crate::mining_data::SIGNATURE_TOLERANCE * 100.0)
-        .take(3)
-        .collect()
+/// Whether `typed` (in small letters) stands in the name of a deposit, as the data call it or as the player reads it.
+/// Every search for a name asks this.
+pub fn name_matches(name: &str, typed: &str) -> bool {
+    lower(name).contains(typed) || lower(&display_name(name)).contains(typed)
 }
 
-/// The deposits the window names for a signature: those that fit exactly, at most three, ores before the ground
-/// deposits, the hand mining and the salvage.
-fn exact_hits(value: u64, mining: &MiningData) -> Vec<crate::mining_data::SignatureHit> {
-    let mut hits = exact_hits_in_data_order(value, mining);
-    hits.sort_by_key(|h| crate::mining_data::is_base_signature(&h.name));
-    hits
+/// How many deposits the window names; what fits beyond that is counted.
+const WINDOW_HITS: usize = 3;
+
+/// The deposits behind a signature ([`MiningData::seen_signature`]), the nearest first.
+fn seen_hits(value: u64, mining: &MiningData) -> Vec<crate::mining_data::SignatureHit> {
+    mining.seen_signature(&value.to_string())
+}
+
+/// The deposits the window names for a signature, at most three, and how many more there are. Among hits that are
+/// equally near the ores come before the ground deposits, the hand mining and the salvage.
+fn window_hits(value: u64, mining: &MiningData) -> (Vec<crate::mining_data::SignatureHit>, usize) {
+    let mut hits = seen_hits(value, mining);
+    hits.sort_by(|a, b| {
+        let base = |h: &crate::mining_data::SignatureHit| crate::mining_data::is_base_signature(&h.name);
+        a.deviation.abs().total_cmp(&b.deviation.abs()).then_with(|| base(a).cmp(&base(b)))
+    });
+    let more = hits.len().saturating_sub(WINDOW_HITS);
+    hits.truncate(WINDOW_HITS);
+    (hits, more)
 }
 
 /// The names of the deposits behind a signature as the data call them, at most three.
 pub fn materials(value: u64, mining: &MiningData) -> Vec<String> {
-    exact_hits_in_data_order(value, mining).into_iter().map(|h| h.name).collect()
+    seen_hits(value, mining).into_iter().take(WINDOW_HITS).map(|h| h.name).collect()
 }
 
-/// What stands behind a signature, at most three hits with the chunks: `4× Quantainium · 2× Bexalite`; the
-/// salvage after the ores. Where nothing fits: "No ore recognised".
+/// A signature in the notation of the language: `12.680` German, `12,680` English.
+pub fn value_text(value: u64) -> String {
+    crate::formats::count(crate::language::current(), i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// What stands behind a signature, at most three hits with the chunks: `4× Quantainium · 2× Bexalite`, then how
+/// many more fit; the salvage after the ores. Where nothing fits: "No ore recognised".
 pub fn describe(value: u64, mining: &MiningData) -> Text {
     describe_with(value, mining, true)
 }
@@ -370,17 +384,21 @@ pub fn describe(value: u64, mining: &MiningData) -> Text {
 /// material empty.
 pub fn describe_with(value: u64, mining: &MiningData, localized: bool) -> Text {
     if !localized {
-        let hits = exact_hits_in_data_order(value, mining);
+        let hits: Vec<_> = seen_hits(value, mining).into_iter().take(WINDOW_HITS).collect();
         let material = hits.iter().map(|h| format!("{}× {}", h.chunks, h.name)).collect::<Vec<_>>().join(" · ");
         return Text { material, number: with_thousands(value), known: !hits.is_empty() };
     }
-    let hits = exact_hits(value, mining);
+    let (hits, more) = window_hits(value, mining);
     let material = if hits.is_empty() {
         crate::language::t("s_sg_kein_erz")
     } else {
-        hits.iter().map(|h| format!("{}× {}", h.chunks, display_name(&h.name))).collect::<Vec<_>>().join(" · ")
+        let mut parts: Vec<String> = hits.iter().map(|h| format!("{}× {}", h.chunks, display_name(&h.name))).collect();
+        if more > 0 {
+            parts.push(crate::language::tf("s_sg_mehr", &[("n", crate::language::Arg::from(more))]));
+        }
+        parts.join(" · ")
     };
-    Text { material, number: with_thousands(value), known: !hits.is_empty() }
+    Text { material, number: value_text(value), known: !hits.is_empty() }
 }
 
 /// Where the window stands: its top left corner on the screen.

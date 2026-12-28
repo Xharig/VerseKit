@@ -113,6 +113,23 @@ fn the_collection_keeps_what_the_source_dropped() {
 }
 
 #[test]
+fn builds_of_one_version_stand_with_the_newest_first() {
+    let (paths, dir) = paths_in("builds");
+    let offer: Vec<Offered> = ["4.10.3-LIVE.100", "4.10.3-LIVE.300", "4.10.3-LIVE.200", "4.9.0-LIVE.900"]
+        .iter()
+        .map(|version| Offered {
+            version: (*version).to_string(),
+            date: String::new(),
+            summary: Summary { added: 1, removed: 0, modified: 0 },
+            path: String::new(),
+        })
+        .collect();
+    let versions: Vec<String> = overview(&paths, &offer).into_iter().map(|p| p.version).collect();
+    assert_eq!(versions, ["4.10.3-LIVE.300", "4.10.3-LIVE.200", "4.10.3-LIVE.100", "4.9.0-LIVE.900"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_changes_are_flat_with_missing_values_kept_apart() {
     static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let (paths, dir) = paths_in("changes");

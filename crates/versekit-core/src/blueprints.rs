@@ -23,18 +23,48 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog_cache::{Blueprint, CatalogCache, Place};
+use crate::injection::terms;
 use crate::language::{self, Arg};
 
 /// Kinds that mean the same thing and form one group.
 ///
-/// ⚠ Magazines come as `WeaponAttachment` and, for two starter magazines,
-/// as `ammo`; hand weapons as `WeaponPersonal` and, for two of them, as
+/// ⚠ Hand weapons come as `WeaponPersonal` and, for two of them, as
 /// `weapons`. Unmerged, a filter would show only a part of them.
-const KIND_MERGE: [(&str, &str); 2] = [("ammo", "WeaponAttachment"), ("weapons", "WeaponPersonal")];
+const KIND_MERGE: [(&str, &str); 1] = [("weapons", "WeaponPersonal")];
 
-/// The kind a blueprint is sorted and filtered by.
+/// What the game keeps under the one kind `WeaponAttachment`, by its subkind (lower case): the kind of its own
+/// each is shown as, and its subcategory. Two starter magazines come as the kind `ammo` right away.
+const ATTACHMENTS: [(&str, &str, &str); 4] = [
+    ("magazine", "ammo", "magazin"),
+    ("ironsight", "IronSight", "visier"),
+    ("barrel", "Barrel", "laufaufsatz"),
+    ("bottomattachment", "BottomAttachment", "unterlauf"),
+];
+
+fn attachment(sub: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    ATTACHMENTS.iter().find(|(name, ..)| sub.eq_ignore_ascii_case(name))
+}
+
+/// The kind without its subkind; for a blueprint use [`blueprint_kind`], which tells a sight from a magazine.
 pub fn kind_id(raw: &str) -> &str {
     KIND_MERGE.iter().find(|(from, _)| *from == raw).map_or(raw, |(_, to)| to)
+}
+
+/// The kind something is shown, sorted and filtered by, from its kind, its subkind and the kind of its recipe.
+pub fn kind_of<'a>(kind: &'a str, sub: &str, recipe_kind: &str) -> &'a str {
+    if kind != "WeaponAttachment" {
+        return kind_id(kind);
+    }
+    match attachment(sub) {
+        Some((_, own, _)) => own,
+        None if recipe_kind.eq_ignore_ascii_case("ammo") => "ammo",
+        None => kind,
+    }
+}
+
+/// The kind a blueprint is shown, sorted and filtered by.
+pub fn blueprint_kind(blueprint: &Blueprint) -> &str {
+    kind_of(&blueprint.kind, &blueprint.sub, &blueprint.recipe_kind)
 }
 
 /// The kind as the window names it (`Char_Armor_Helmet` → „Helm“).
@@ -46,7 +76,7 @@ pub fn kind_readable(raw: &str) -> String {
 /// hand, what is worn, everything else.
 pub const TOP_GROUPS: [&str; 4] = ["schiff", "fps", "ruestung", "sonstiges"];
 
-const KIND_GROUP: [(&str, &str); 27] = [
+const KIND_GROUP: [(&str, &str); 30] = [
     ("Cooler", "schiff"),
     ("PowerPlant", "schiff"),
     ("QuantumDrive", "schiff"),
@@ -64,6 +94,9 @@ const KIND_GROUP: [(&str, &str); 27] = [
     ("Gadget", "schiff"),
     ("WeaponPersonal", "fps"),
     ("WeaponAttachment", "fps"),
+    ("IronSight", "fps"),
+    ("Barrel", "fps"),
+    ("BottomAttachment", "fps"),
     ("weapons", "fps"),
     ("ammo", "fps"),
     ("Char_Armor_Helmet", "ruestung"),
@@ -88,7 +121,7 @@ pub fn top_group(raw: &str) -> &'static str {
 }
 
 /// More words a kind is found by: some kinds carry the game's English name.
-const KIND_KEYWORDS: [(&str, &[&str]); 9] = [
+const KIND_KEYWORDS: [(&str, &[&str]); 13] = [
     ("Cooler", &["kühler", "kuehler", "kuhler"]),
     ("PowerPlant", &["generator", "kraftwerk", "energie"]),
     ("QuantumDrive", &["sprungantrieb", "quantenantrieb", "qd"]),
@@ -96,6 +129,10 @@ const KIND_KEYWORDS: [(&str, &[&str]); 9] = [
     ("Shield", &["schild", "schilde"]),
     ("WeaponGun", &["kanone", "geschütz", "geschuetz"]),
     ("WeaponPersonal", &["gewehr", "pistole", "fps"]),
+    ("ammo", &["magazin", "magazine", "munition"]),
+    ("IronSight", &["visier", "sight", "scope", "optik", "zielfernrohr", "waffenaufsatz", "weapon attachment"]),
+    ("Barrel", &["laufaufsatz", "barrel", "waffenaufsatz", "weapon attachment"]),
+    ("BottomAttachment", &["unterlauf", "underbarrel", "waffenaufsatz", "weapon attachment"]),
     ("TractorBeam", &["traktor", "schlepper"]),
     ("Cargo", &["fracht", "ladung"]),
 ];
@@ -150,8 +187,10 @@ const FROM_KIND: [(&str, (&str, &str)); 28] = [
 /// carries them.
 pub fn classify(kind: &str, sub: &str) -> (String, &'static str) {
     let low = kind.to_lowercase();
-    if sub.eq_ignore_ascii_case("magazine") && low == "weaponattachment" {
-        return ("ausruestung".into(), "magazin");
+    if low == "weaponattachment"
+        && let Some((.., subcategory)) = attachment(sub)
+    {
+        return ("ausruestung".into(), subcategory);
     }
     if let Some((_, (top, subcategory))) = FROM_KIND.iter().find(|(k, _)| *k == low) {
         return ((*top).into(), subcategory);
@@ -273,7 +312,10 @@ pub fn classify_blueprint(blueprint: &Blueprint) -> (String, &'static str) {
     if blueprint.recipe_tag.is_empty() && blueprint.recipe_subtype.is_empty() && blueprint.recipe_kind.is_empty() {
         return classify(&blueprint.kind, &blueprint.sub);
     }
-    classify_recipe(&blueprint.kind, &blueprint.recipe_tag, &blueprint.recipe_subtype, &blueprint.recipe_kind)
+    let found =
+        classify_recipe(&blueprint.kind, &blueprint.recipe_tag, &blueprint.recipe_subtype, &blueprint.recipe_kind);
+    // The recipe of a weapon attachment does not say which one it is; its subkind does.
+    if found.1 == "aufsatz" { classify(&blueprint.kind, &blueprint.sub) } else { found }
 }
 
 /// How a category is called in the window; a kind standing alone by its kind name.
@@ -307,7 +349,7 @@ pub fn groups(catalog: &CatalogCache, shown: &[usize]) -> Vec<Group> {
     let mut by_group: BTreeMap<(usize, String), (String, Vec<usize>)> = BTreeMap::new();
     for &i in shown {
         let blueprint = &catalog.blueprints[i];
-        let raw = kind_id(&blueprint.kind);
+        let raw = blueprint_kind(blueprint);
         let area = top_group(raw);
         let title = kind_readable(raw);
         let order = TOP_GROUPS.iter().position(|g| *g == area).unwrap_or(TOP_GROUPS.len());
@@ -336,7 +378,7 @@ pub fn kinds_with_spread(catalog: &CatalogCache, field: fn(&Blueprint) -> Option
     let mut per_kind: HashMap<&str, HashMap<i64, usize>> = HashMap::new();
     for blueprint in &catalog.blueprints {
         if let Some(value) = field(blueprint) {
-            *per_kind.entry(kind_id(&blueprint.kind)).or_default().entry(value).or_default() += 1;
+            *per_kind.entry(blueprint_kind(blueprint)).or_default().entry(value).or_default() += 1;
         }
     }
     per_kind
@@ -377,7 +419,7 @@ pub fn matches(blueprint: &Blueprint, text: &str) -> bool {
     blueprint.ways.iter().any(|way| has(&way.contract) || has(&way.faction) || has(&way.kind))
 }
 
-/// Does the search text hit the whole kind (its name or one of its words)?
+/// Does the search text hit the whole kind (its name or one of its words)? `raw` as [`kind_of`] gives it.
 pub fn hits_kind(raw: &str, text: &str) -> bool {
     let raw = kind_id(raw);
     kind_readable(raw).to_lowercase().contains(text) || keywords(raw).iter().any(|word| word.contains(text))
@@ -450,6 +492,9 @@ pub struct Worthwhile {
     pub faction: String,
     pub missing: usize,
     pub reward: i64,
+    /// The reward is only a base value.
+    pub approx: bool,
+    /// The rank as a player reads it.
     pub rank: Option<String>,
     pub place: Option<Place>,
 }
@@ -466,11 +511,16 @@ pub fn worthwhile_contracts(catalog: &CatalogCache, have: &HashSet<String>) -> V
                 faction: way.faction.clone(),
                 missing: 0,
                 reward: 0,
-                rank: way.rank.clone(),
+                approx: false,
+                rank: way.rank.as_deref().and_then(|rank| terms::rank_label(rank, way.rank_reputation)),
                 place: way.place.clone(),
             });
             entry.missing += 1;
-            entry.reward = entry.reward.max(way.reward.unwrap_or(0));
+            if let Some((reward, base)) = way.payout()
+                && (reward > entry.reward || (reward == entry.reward && base))
+            {
+                (entry.reward, entry.approx) = (reward, base);
+            }
         }
     }
     let mut list: Vec<Worthwhile> = contracts.into_values().collect();
@@ -478,21 +528,35 @@ pub fn worthwhile_contracts(catalog: &CatalogCache, have: &HashSet<String>) -> V
     list
 }
 
+/// A wait in the units every display names it in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    Minutes(i64),
+    /// Whole hours and the minutes left over.
+    Hours(i64, i64),
+    /// Whole days, half a day rounded up.
+    Days(i64),
+}
+
+/// `minutes` in minutes below an hour, hours below a day, else days.
+pub fn wait_of(minutes: i64) -> Wait {
+    if minutes < 60 {
+        Wait::Minutes(minutes)
+    } else if minutes < 24 * 60 {
+        Wait::Hours(minutes / 60, minutes % 60)
+    } else {
+        Wait::Days((minutes as f64 / (24.0 * 60.0)).round() as i64)
+    }
+}
+
 /// Minutes as text: „15 Min“, „2 Std 30 Min“, „7 Tagen“.
 pub fn duration_text(minutes: i64) -> String {
-    if minutes < 60 {
-        return language::tf("zeit_min", &[("0", Arg::from(minutes))]);
+    match wait_of(minutes) {
+        Wait::Minutes(minutes) => language::tf("zeit_min", &[("0", Arg::from(minutes))]),
+        Wait::Hours(hours, 0) => language::tf("zeit_std", &[("0", Arg::from(hours))]),
+        Wait::Hours(hours, rest) => language::tf("zeit_std_min", &[("0", Arg::from(hours)), ("1", Arg::from(rest))]),
+        Wait::Days(days) => language::tf(if days == 1 { "zeit_tag" } else { "zeit_tage" }, &[("0", Arg::from(days))]),
     }
-    if minutes < 24 * 60 {
-        let (hours, rest) = (minutes / 60, minutes % 60);
-        return if rest == 0 {
-            language::tf("zeit_std", &[("0", Arg::from(hours))])
-        } else {
-            language::tf("zeit_std_min", &[("0", Arg::from(hours)), ("1", Arg::from(rest))])
-        };
-    }
-    let days = (minutes as f64 / (24.0 * 60.0)).round_ties_even() as i64;
-    language::tf(if days == 1 { "zeit_tag" } else { "zeit_tage" }, &[("0", Arg::from(days))])
 }
 
 /// Where a contract is taken: „Annehmen in Stanton: Hurston, Crusader und 2 weiteren“.
@@ -643,6 +707,50 @@ mod tests {
         assert_eq!(classify_blueprint(&bare), classify("WeaponAttachment", "Magazine"));
         let gun = recipe("WeaponGun", "Gun", "", "", "");
         assert_eq!(classify_blueprint(&gun), ("schiffswaffe".to_string(), ""));
+    }
+
+    /// The game keeps sights, barrel and underbarrel parts and magazines under one kind; only the subkind tells them
+    /// apart. Name, search, subcategory and group have to follow it.
+    #[test]
+    fn a_sight_is_no_magazine() {
+        let part = |name: &str, sub: &str, tag: &str, recipe_kind: &str, size: i64| Blueprint {
+            sub: sub.into(),
+            recipe_tag: tag.into(),
+            recipe_kind: recipe_kind.into(),
+            ..blueprint(name, "WeaponAttachment", size, 1)
+        };
+        let sight = part("TS-25 Basara (2.5x Telescopic)", "IronSight", "BP_CRAFT_nvtc_optics_tsco_x2_s2", "", 2);
+        let barrel = part("Sion Compensator1", "Barrel", "BP_CRAFT_arma_barrel_comp_s1", "", 1);
+        let below = part("Lux Flashlight", "BottomAttachment", "BP_CRAFT_nvtc_flashlight", "", 1);
+        let magazine = part("S-38 Magazine (20 cap)", "Magazine", "BP_CRAFT_behr_pistol_mag_01", "ammo", 1);
+        let starter = Blueprint { recipe_kind: "ammo".into(), ..blueprint("Starter Magazine", "ammo", 1, 1) };
+        let unknown = part("New Part", "SomethingNew", "BP_CRAFT_new", "", 1);
+        let expected = [
+            (&sight, "Visier", "Sight", "visier"),
+            (&barrel, "Laufaufsatz", "Barrel attachment", "laufaufsatz"),
+            (&below, "Unterlaufaufsatz", "Underbarrel attachment", "unterlauf"),
+            (&magazine, "Magazin", "Magazine", "magazin"),
+            (&unknown, "Waffenaufsatz", "Weapon attachment", "aufsatz"),
+        ];
+        for (blueprint, de, en, sub) in expected {
+            let kind = blueprint_kind(blueprint);
+            assert_eq!(language::kind_label_in(language::Lang::De, kind), de, "{}", blueprint.name);
+            assert_eq!(language::kind_label_in(language::Lang::En, kind), en, "{}", blueprint.name);
+            assert_eq!(classify_blueprint(blueprint), ("ausruestung".to_string(), sub), "{}", blueprint.name);
+            assert_eq!(top_group(kind), "fps", "{}", blueprint.name);
+            for lang in [language::Lang::De, language::Lang::En] {
+                assert!(language::text_in(lang, &format!("kat_unter_{sub}")).is_some(), "{sub} has a name");
+            }
+        }
+        assert_eq!(blueprint_kind(&starter), blueprint_kind(&magazine), "both kinds of magazines are one group");
+        for text in ["magazin", "magazine"] {
+            assert!(hits_kind(blueprint_kind(&magazine), text) && hits_kind(blueprint_kind(&starter), text));
+            assert!([&sight, &barrel, &below].iter().all(|b| !hits_kind(blueprint_kind(b), text)), "{text}");
+        }
+        for text in ["visier", "sight", "scope"] {
+            assert!(hits_kind(blueprint_kind(&sight), text), "{text}");
+            assert!([&magazine, &barrel, &below].iter().all(|b| !hits_kind(blueprint_kind(b), text)), "{text}");
+        }
     }
 
     /// The mining gadgets of the game data (kind `Gadget`) stand with the mining tools under a name.

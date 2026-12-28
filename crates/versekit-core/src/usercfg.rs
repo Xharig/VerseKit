@@ -160,6 +160,11 @@ pub fn own_text(old: &str, lines: &[String]) -> Result<String, Vec<(usize, Strin
     if !bad.is_empty() {
         return Err(bad);
     }
+    Ok(assembled(old, lines))
+}
+
+/// [`own_text`] without the check.
+fn assembled(old: &str, lines: &[String]) -> String {
     // A secret the new lines name themselves takes the place of the old one.
     let named = |line: &str| lines.iter().any(|new| key(new).eq_ignore_ascii_case(key(line)));
     let managed = py_splitlines(old)
@@ -172,24 +177,33 @@ pub fn own_text(old: &str, lines: &[String]) -> Result<String, Vec<(usize, Strin
         .map(|line| py_rstrip(line).to_string())
         .collect();
     fresh.extend(managed.map(str::to_string));
-    Ok(fresh.join("\n") + "\n")
+    fresh.join("\n") + "\n"
 }
 
 /// The text after the commands are set (`None` takes a line out): the lines of the same command are replaced in
-/// every spelling, missing ones come at the end. Whatever is managed stays as it is.
+/// every spelling, missing ones come at the end. Whatever is managed stays as it is, and so does every other line
+/// of the player, a line the game does not read too: only the lines to be set are checked.
 ///
 /// # Errors
 ///
-/// The invalid lines, see [`check`].
+/// The invalid lines among those to be set (numbered among them), see [`check`].
 pub fn set_text(old: &str, changes: &[(String, Option<String>)]) -> Result<String, Vec<(usize, String)>> {
     let mut lines = own_lines(old);
+    let mut set = Vec::new();
     for (command, new) in changes {
-        lines.retain(|line| key(line).to_lowercase() != command.to_lowercase());
+        let other = |line: &String| key(line).to_lowercase() != command.to_lowercase();
+        lines.retain(other);
+        set.retain(other);
         if let Some(new) = new.as_deref().map(py_strip).filter(|new| !new.is_empty()) {
-            lines.push(format!("{command} = {new}"));
+            set.push(format!("{command} = {new}"));
         }
     }
-    own_text(old, &lines)
+    let bad = check(&set);
+    if !bad.is_empty() {
+        return Err(bad);
+    }
+    lines.extend(set);
+    Ok(assembled(old, &lines))
 }
 
 /// Why the commands were not set.
@@ -442,9 +456,13 @@ mod tests {
         assert_eq!(set_text("a = 1\nb = 2\n", &[change("a", Some("  "))]).unwrap(), "b = 2\n");
         // A managed key among the changes is dropped again.
         assert_eq!(set_text("g_language = x\n", &[change("g_language", Some("y"))]).unwrap(), "g_language = x\n");
-        // An invalid line anywhere: nothing.
-        let error = set_text("good = 1\nfoo\n", &[change("a", Some("1"))]).expect_err("refused");
-        assert_eq!(error, [(2, "foo".to_string())]);
+        // An invalid line of the player stays; an invalid line to be set writes nothing.
+        assert_eq!(set_text("good = 1\nfoo\n", &[change("a", Some("1"))]).unwrap(), "good = 1\nfoo\na = 1\n");
+        let error = set_text("good = 1\n", &[change("a b", Some("1"))]).expect_err("refused");
+        assert_eq!(error, [(1, "a b = 1".to_string())]);
+        // The same command twice in one call: the last one counts, an empty one takes it out.
+        assert_eq!(set_text("", &[change("a", Some("1")), change("A", Some("2"))]).unwrap(), "A = 2\n");
+        assert_eq!(set_text("b = 0\n", &[change("a", Some("1")), change("A", Some(""))]).unwrap(), "b = 0\n");
     }
 
     fn scratch(name: &str) -> String {
@@ -500,12 +518,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
+    /// A line the player wrote that the game does not read is theirs: it stays as it is and hinders nothing.
     #[test]
-    fn nothing_is_written_with_a_bad_line_in_the_file_or_while_the_game_runs() {
-        let (home, paths, game) = world("schlecht", Some(7200), Some("foo\nsys_MaxFPS = 30\n"));
-        let result = set_values(&paths, &game, &[change("sys_MaxFPS", Some("60"))]);
-        assert!(matches!(result, Err(SetError::Bad(ref bad)) if bad == &[(1, "foo".to_string())]), "{result:?}");
-        assert_eq!(std::fs::read_to_string(format!("{game}/user.cfg")).unwrap(), "foo\nsys_MaxFPS = 30\n");
+    fn an_invalid_line_of_the_player_stays_and_the_telemetry_is_turned_on_and_off() {
+        for (name, bad) in [
+            ("ohne-gleich", "just words"),
+            ("ohne-wert", "sys_MaxFPS ="),
+            ("raute", "# my settings"),
+            ("striche", "// my settings"),
+            ("schraegstrich", "/sys_MaxFPS = 60"),
+        ] {
+            let old = format!("\n\n{bad}\nkeep = 1\ng_language = german_(germany)\n");
+            let (home, paths, game) = world(name, Some(7200), Some(&old));
+            let now = || std::fs::read_to_string(format!("{game}/user.cfg")).unwrap().replace("\r\n", "\n");
+            let on = telemetry_on(&paths, &game, true, false);
+            assert!(matches!(on, Ok(true)), "{bad}: {on:?}");
+            let expected = format!(
+                "{bad}\nkeep = 1\nserver.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1\ng_language = german_(germany)\n"
+            );
+            assert_eq!(now(), expected, "{bad}");
+            assert_eq!(std::fs::read_to_string(format!("{game}/{BACKUP}")).unwrap(), old, "{bad}");
+            assert!(telemetry_off(&paths, &game).expect("off"));
+            assert_eq!(now(), format!("{bad}\nkeep = 1\ng_language = german_(germany)\n"), "{bad}");
+            assert!(telemetry_on(&paths, &game, true, false).expect("on again"));
+            assert_eq!(now(), expected, "{bad}: again, nothing doubled");
+            let _ = std::fs::remove_dir_all(home);
+        }
+    }
+
+    /// The number of an invalid line is its number in the box of the player, empty lines counted.
+    #[test]
+    fn the_number_of_an_invalid_line_counts_the_empty_lines_of_the_box() {
+        let (home, paths, game) = world("nummer", Some(7200), Some("a = 1\n"));
+        let result = write_own(&paths, &game, &lines("a = 1\n\n\nfoo\n"));
+        assert!(matches!(result, Err(SetError::Bad(ref bad)) if bad == &[(4, "foo".to_string())]), "{result:?}");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn nothing_is_written_with_a_bad_value_to_set_or_while_the_game_runs() {
+        let (home, paths, game) = world("schlecht", Some(7200), Some("sys_MaxFPS = 30\n"));
+        let result = set_values(&paths, &game, &[change("1abc", Some("2"))]);
+        assert!(matches!(result, Err(SetError::Bad(ref bad)) if bad == &[(1, "1abc = 2".to_string())]), "{result:?}");
+        assert_eq!(std::fs::read_to_string(format!("{game}/user.cfg")).unwrap(), "sys_MaxFPS = 30\n");
         assert!(!Path::new(&format!("{game}/{BACKUP}")).exists());
         let _ = std::fs::remove_dir_all(home);
         let (home, paths, game) = world("laeuft", Some(5), Some("sys_MaxFPS = 30\n"));

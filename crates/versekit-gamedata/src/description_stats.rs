@@ -92,7 +92,7 @@ fn put(values: &mut Values, name: &'static str, found: Option<f64>) {
 }
 
 /// The state the item is in while it runs: `Online`, else the first one.
-fn running_state<'t, 'f>(tree: &'t RecordTree<'f>) -> Option<&'t StructValue<'f>> {
+pub(crate) fn running_state<'t, 'f>(tree: &'t RecordTree<'f>) -> Option<&'t StructValue<'f>> {
     let resources = component(tree, "ItemResourceComponentParams");
     structs(resources, "states")
         .find(|state| text(Some(state), "name").is_some_and(|name| name.eq_ignore_ascii_case("Online")))
@@ -100,7 +100,7 @@ fn running_state<'t, 'f>(tree: &'t RecordTree<'f>) -> Option<&'t StructValue<'f>
 }
 
 /// The amount per second of `resource` the deltas of `state` take (`consumption`) or give (`generation`).
-fn flow(state: Option<&StructValue<'_>>, side: &str, resource: &str) -> Option<f64> {
+pub(crate) fn flow(state: Option<&StructValue<'_>>, side: &str, resource: &str) -> Option<f64> {
     let mut total = None;
     for delta in structs(state, "deltas") {
         let amount = structure(Some(delta), side);

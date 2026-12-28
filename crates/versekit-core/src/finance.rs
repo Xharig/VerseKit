@@ -327,6 +327,12 @@ impl Totals {
         self.income() - self.spent()
     }
 
+    /// Whether the result is only about right: goods bought are in it that the log shows only as a request. Every
+    /// display of a result writes "ca." then.
+    pub fn result_is_rough(&self) -> bool {
+        self.spent_requested() > 0.0
+    }
+
     /// Everything the log shows going into the account less everything going out, transfers included.
     pub fn movement(&self) -> f64 {
         self.result() + self.transfers_in.sum - self.transfers_out.sum
@@ -363,6 +369,52 @@ pub fn period_totals(
         before: totals(sessions, contracts, before).with_telemetry(entries, before),
         before_kind,
     })
+}
+
+/// The totals of the calendar day of `now`, the one source of every display of "today": the card, the finance page,
+/// the overlay and the Stream Deck take its [`Totals::result`].
+pub fn today_totals(
+    now: i64,
+    offset: &dyn Fn(i64) -> i64,
+    sessions: &[Session],
+    contracts: Contracts<'_>,
+    entries: &[Entry],
+) -> Option<Totals> {
+    let ask = Ask { period: Period::Today, now, sessions: &[], custom: None };
+    period_totals(&ask, offset, sessions, contracts, entries).map(|found| found.now)
+}
+
+/// The lines the result of `window` is the sum of ([`Totals::result`]): the sales, purchases, contracts and payments
+/// per kill of `bookings` ([`bookings`]) and the changes of the balance only the telemetry shows of `entries` (the
+/// account). Transfers, checks of the balance and shared contracts are not in it. The payments per kill are one line,
+/// dated at the last one, with their number as its quantity.
+pub fn result_lines(bookings: &[Entry], entries: &[Entry], window: Window) -> Vec<Entry> {
+    let counted = |kind: Booking| {
+        matches!(
+            kind,
+            Booking::GoodsSold
+                | Booking::ItemSold
+                | Booking::GoodsBought
+                | Booking::ItemBought
+                | Booking::ContractDone
+                | Booking::ContractCost
+        )
+    };
+    let mut lines: Vec<Entry> = bookings
+        .iter()
+        .filter(|e| counted(e.kind))
+        .chain(entries.iter().filter(|e| e.kind == Booking::TelemetryOther))
+        .filter(|e| window.contains(e.time))
+        .cloned()
+        .collect();
+    let kills: Vec<&Entry> = bookings.iter().filter(|e| e.kind == Booking::Bounty && window.contains(e.time)).collect();
+    if let Some(last) = kills.iter().max_by_key(|e| e.time) {
+        lines.push(Entry {
+            quantity: kills.len() as u32,
+            ..line(last.time, Booking::Bounty, kills.iter().map(|e| e.amount).sum())
+        });
+    }
+    lines
 }
 
 /// A figure of the Stream Deck key "Zahlen": the id, the amount and whether it is only an estimate.

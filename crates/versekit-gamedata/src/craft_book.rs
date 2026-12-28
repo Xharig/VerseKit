@@ -131,6 +131,8 @@ pub struct CraftItem {
     pub subtype: String,
     /// The kind of the product in the catalog (`Char_Armor_Helmet`).
     pub catalog_kind: String,
+    /// Its subkind in the catalog (`IronSight`, `Magazine`); empty without one.
+    pub catalog_sub: String,
     pub tiers: usize,
     /// The tag of the first blueprint.
     pub tag: String,
@@ -142,6 +144,13 @@ pub struct CraftItem {
     pub raw_product: Option<String>,
     /// The index of the first blueprint in [`GameValues::recipes`].
     pub recipe: usize,
+}
+
+impl CraftItem {
+    /// The kind the item is shown and searched by, the same as in the blueprint list.
+    pub fn shown_kind(&self) -> &str {
+        versekit_core::blueprints::kind_of(&self.catalog_kind, &self.catalog_sub, &self.kind)
+    }
 }
 
 /// Whether one has the blueprint: yes, no, or not clear.
@@ -296,6 +305,9 @@ impl CraftBook {
                     kind: kind_of(recipe, &catalog_kind),
                     subtype: recipe.subtype.clone(),
                     catalog_kind,
+                    catalog_sub: product
+                        .and_then(|item| item.extra.texts.get("attachSubType").cloned())
+                        .unwrap_or_default(),
                     tiers: recipe.tiers.len(),
                     tag: recipe.tag.clone(),
                     tags: members.iter().map(|&m| values.recipes[m].tag.clone()).collect(),
@@ -368,6 +380,15 @@ impl CraftBook {
             .map(|(item, _)| name_key(&item.basis))
             .collect();
         (sure, self.items.len(), unclear.len())
+    }
+
+    /// How many items bear each name, by the comparable name: what the count of the blueprints asks.
+    pub fn items_by_name(&self) -> HashMap<String, usize> {
+        let mut entries: HashMap<String, usize> = HashMap::new();
+        for item in &self.items {
+            *entries.entry(name_key(&item.basis)).or_default() += 1;
+        }
+        entries
     }
 
     /// The category and subcategory of an item, as the list filters by them.

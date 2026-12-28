@@ -16,6 +16,8 @@ all-features = false
 # accesskit_winit 0.34 are the newest egui 0.38 takes; their successors
 # (sctk-adwaita 0.12 with skrifa, zbus 6) need a newer egui.
 # To be checked again with the next upgrade of egui.
+# winit comes from vendor/winit: a path crate is not looked up in RustSec. How to check it by
+# hand: vendor/winit/VERSEKIT.md.
 [advisories]
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; via ab_glyph (Stream Deck key writing, Wayland decorations), see above" },

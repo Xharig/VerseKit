@@ -730,3 +730,31 @@ fn the_figures_of_the_deck_come_from_the_same_windows_as_the_page() {
     assert_eq!(find("umsatz_sitzung"), Some(-2500.0));
     assert_eq!(find("einnahmen_sitzung"), Some(0.0));
 }
+
+/// The lines of a result are the ones its sum is made of: every source in the window, no transfer, no check, no
+/// shared contract, the payments per kill as one line.
+#[test]
+fn the_lines_of_a_result_add_up_to_it() {
+    let mut one = session(0);
+    one.sales = vec![deal(100, 1_000.0, Proof::BoxGone, true), deal(110, 200.0, Proof::Answer, false)];
+    one.purchases = vec![deal(120, 50.0, Proof::Requested, true), deal(2_000, 9.0, Proof::Answer, false)];
+    one.transfers = vec![Transfer { time: 130, incoming: true, amount: 40 }];
+    one.awards = vec![crate::bounty::Award { time: 140, amount: 300 }, crate::bounty::Award { time: 150, amount: 400 }];
+    let contracts = [
+        done(160, Some(exact(5_000))),
+        Contract { shared: true, ..done(170, Some(exact(7_000))) },
+        costly(175, 180, exact(600)),
+    ];
+    let account = [line(190, Booking::TelemetryOther, -70.0), line(195, Booking::TelemetryCheck, 900.0)];
+    let window = Window { from: 0, to: 1_000 };
+    let sessions = std::slice::from_ref(&one);
+    let namer = Namer { item: &|_, _| None, place: &|_| None };
+    let booked = bookings(sessions, &contracts, &namer, 0);
+    let lines = result_lines(&booked, &account, window);
+    let result = totals(sessions, &contracts, window).with_telemetry(&account, window).result();
+    assert_eq!(lines.iter().map(|l| l.amount).sum::<f64>(), result);
+    assert_eq!(result, 1_000.0 + 200.0 - 50.0 + 700.0 + 5_000.0 - 600.0 - 70.0);
+    assert_eq!(lines.len(), 7, "two sales, a purchase, a contract, a cost, the telemetry and one line of kills");
+    let kills = lines.iter().find(|l| l.kind == Booking::Bounty).expect("one line of kills");
+    assert_eq!((kills.time, kills.quantity, kills.amount), (150, 2, 700.0));
+}

@@ -55,8 +55,9 @@ pub const FILE: &str = "statistik.json";
 /// the log (`umgebung`, `produktversion`, `zweig`, `changelist`).
 /// 5: the injuries of a session (`verletzungen`), 6: a target the log names by a number is named where another line
 /// names that number ([`quantum_point`]), 7: the counts of breath and collisions and the head of the log, 8: the
-/// jurisdictions entered (`rechtsgebiete`, number key → how often); every log still there is read once more.
-pub const FORMAT: i64 = 8;
+/// jurisdictions entered (`rechtsgebiete`, number key → how often), 9: jumps count the arrivals of the own ships
+/// only; every log still there is read once more.
+pub const FORMAT: i64 = 9;
 
 const QUIT: &str = "<SystemQuit>";
 const SUFFOCATING: &str = "<[STAMINA] Player started suffocating>";
@@ -92,6 +93,20 @@ static END_MISSION: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<Vehicle Control Flow>.*?Local client node.*?control token for '([^']+)'").expect("fester Ausdruck")
 });
+/// The ship of a line of the log: `| RSI_Polaris_465232524500[1234567]|` (name with serial number, then its id).
+pub(crate) static SHIP_BAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\|\s*([^\s|\[\]]+)\[\d+\]\s*\|").expect("fester Ausdruck"));
+
+/// The ship of an arrival line, if it is one of the player: the game also writes the arrival of every ship the
+/// player rides in as a passenger. `own` holds the ships whose control the player took or in which a target was
+/// chosen. The statistics and the flight log count the jumps with this.
+pub(crate) fn own_arrival<'l, S>(line: &'l str, own: &std::collections::HashSet<S>) -> Option<&'l str>
+where
+    S: std::borrow::Borrow<str> + std::hash::Hash + Eq,
+{
+    let ship = SHIP_BAR.captures(line)?.get(1)?.as_str();
+    own.contains(ship).then_some(ship)
+}
 static DEAD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<\[ActorState\] Dead>.*?Actor '([^']*)'.*?ejected from zone '([^']+)'.*?destroyed vehicle")
         .expect("fester Ausdruck")
@@ -273,6 +288,7 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrasebook) -> Option<Map> {
     let mut missions: OrderedMap<String> = OrderedMap::new();
     let mut jumps: HashSet<&str> = HashSet::new();
     let mut ships: HashSet<String> = HashSet::new();
+    let mut own_ships: HashSet<&str> = HashSet::new();
     let mut lost: Vec<String> = Vec::new();
     let mut weapons: OrderedMap<OrderedMap<HashSet<String>>> = OrderedMap::new();
     let mut targets: OrderedMap<i64> = OrderedMap::new();
@@ -295,7 +311,9 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrasebook) -> Option<Map> {
         if line.contains(QUIT) {
             clean_end = true;
         } else if line.contains(QUANTUM) && stamp.is_some() {
-            jumps.extend(stamp);
+            if own_arrival(line, &own_ships).is_some() {
+                jumps.extend(stamp);
+            }
         } else if line.contains("<EndMission>") {
             if let Some(c) = END_MISSION.captures(line)
                 && own(&c[2])
@@ -318,6 +336,7 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrasebook) -> Option<Map> {
             deaths.corpse(line, stamp);
         } else if line.contains("<Vehicle Control Flow>") {
             if let Some(c) = CONTROL.captures(line) {
+                own_ships.extend(c.get(1).map(|m| m.as_str()));
                 ships.insert(SERIAL.replace_all(&c[1], "").into_owned());
             }
         } else if line.contains("<[ActorState] Dead>") {
@@ -328,6 +347,7 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrasebook) -> Option<Map> {
             }
         } else if line.contains("<Player Selected Quantum Target - Local>") {
             if let Some(c) = TARGET.captures(line) {
+                own_ships.extend(SHIP_BAR.captures(line).and_then(|ship| ship.get(1)).map(|m| m.as_str()));
                 selections += 1;
                 start_pending = true;
                 bump(&mut targets, &place_key(&c[1]));
@@ -817,8 +837,8 @@ mod tests {
             "<Calculate Route> Projected Start Location is  Terminus  for route",
             "<Calculate Route> Projected Start Location is Anders for route",
             "<Player Selected Quantum Target - Local> x selected point MISSION_QT_Quantum_Beacon_TSG_1",
-            "<Quantum Drive Arrived - Arrived at Final Destination>",
             "<Vehicle Control Flow> a Local client node b control token for 'AEGS_Sabre_465232524500'",
+            "<Quantum Drive Arrived - Arrived at Final Destination> a | AEGS_Sabre_465232524500[1]| b",
             "<Channel Disconnected> x reason=\"Timeout\"",
             "<Channel Disconnected> x reason=\"Timeout\"",
             "crash handler taking over",
@@ -836,6 +856,34 @@ mod tests {
         assert_eq!(jsonio::dumps(get(&e, "abbrueche").expect("abbrueche"), None, false), r#"{"Timeout": 2}"#);
         assert_eq!(get(&e, "absturz"), Some(&Value::Bool(true)));
         assert_eq!(get(&e, "sauber"), Some(&Value::Bool(true)));
+    }
+
+    /// The statistics and the flight log count the same jumps: the arrivals of the own ships, one per second. A ride
+    /// in the ship of another player is none.
+    #[test]
+    fn the_statistics_and_the_flight_log_count_the_same_jumps() {
+        let arrival = |at: &str, ship: &str| {
+            format!("<2026-10-01T{at}.000Z> <Quantum Drive Arrived - Arrived at Final Destination> a | {ship}[1]| b\n")
+        };
+        let mut text = String::from("<2026-10-01T10:00:00.000Z> Start OnClientSpawned\n");
+        text.push_str(
+            "<2026-10-01T10:00:01.000Z> <Vehicle Control Flow> a Local client node b control token for \
+             'AEGS_Sabre_111'\n",
+        );
+        text.push_str(
+            "<2026-10-01T10:00:02.000Z> <Player Selected Quantum Target - Local> x | MISC_Prospector_222[2]| selected \
+             point LOC_rs_ext_pyro6_leo_1\n",
+        );
+        text.push_str(&arrival("10:01:00", "AEGS_Sabre_111"));
+        text.push_str(&arrival("10:01:00", "AEGS_Sabre_111"));
+        text.push_str(&arrival("10:02:00", "MISC_Prospector_222"));
+        text.push_str(&arrival("10:03:00", "RSI_Polaris_333"));
+        text.push_str("<2026-10-01T10:30:00.000Z> Ende\n");
+        let statistics = read_log_text(&text, None).expect("a session");
+        let phrases = crate::injuries::Phrases::table();
+        let flight = crate::flugbuch::read_log_text(&text, None, &phrases).expect("a session");
+        let jumps = flight.events.iter().filter(|e| e.kind == crate::flugbuch::Kind::Jump).count();
+        assert_eq!((int(&statistics, "spruenge"), jumps), (2, 2));
     }
 
     #[test]

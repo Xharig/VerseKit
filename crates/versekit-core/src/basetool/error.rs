@@ -53,13 +53,16 @@ impl Action {
 }
 
 /// Codes after which a later attempt can succeed.
-pub const RETRY: [&str; 14] = [
+pub const RETRY: [&str; 16] = [
     // An answer of the token endpoint without an OAuth error, such as a gap of the login service.
     "TOKEN_FAILED",
     // A catalogue update holds the member's loaners; the same change set goes again under the same key.
     "HANGAR_LOANERS_BUSY",
     // The bank switched off for connected applications: only the bank area waits.
     "BANK_EXCHANGE_DISABLED",
+    // The searches of the day or of the minute are used up: only the trade routes wait.
+    "TRADE_ROUTE_DAILY_CAP",
+    "TRADE_ROUTE_BUDGET_EXCEEDED",
     "RATE_LIMITED",
     "DPOP_PROOF_LIMIT",
     "QUOTA_EXCEEDED",
@@ -170,16 +173,19 @@ impl ApiError {
         }
     }
 
-    /// The error with nothing of the request but its kind, for an area whose data are private (the bank): code,
-    /// status and wait, the path with every id after `accounts` or `requests` replaced, no problem document.
+    /// The error with nothing of the request but its kind, for an area whose data are private (the bank, the trade
+    /// routes): code, status and wait, the path with every id after a list of them replaced, no problem document.
     pub fn private(&self) -> ApiError {
         let mut after_list = false;
         let path = self
             .path
             .split('/')
             .map(|segment| {
-                let hidden = after_list;
-                after_list = matches!(segment, "accounts" | "requests");
+                let hidden = after_list && !matches!(segment, "search" | "open-saved" | "open-shared");
+                after_list = matches!(
+                    segment,
+                    "accounts" | "requests" | "jobs" | "saved-routes" | "loading-jobs" | "history" | "reports"
+                );
                 if hidden { "{id}".to_string() } else { segment.to_string() }
             })
             .collect::<Vec<_>>()

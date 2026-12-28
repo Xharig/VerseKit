@@ -15,12 +15,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The biometrics card of the overview: a figure drawn part by part, flat and outlined as in the game, each part in a
-//! faint colour of the health or, while it is hurt, filled with the colour of the medical bed it needs, the number of
-//! that bed beside it and a cross over a severe injury (bed 1); the bed of the worst injury below it, a
-//! strip of five small fields (health, body temperature, pulse, oxygen, intoxication) under it. It stands at the top
-//! left of the board of the telemetry in the size the player drags it to; a smaller card shows the values beside the
-//! figure or the figure alone.
+//! The biometrics card of the overview: a figure drawn as a skeleton in a faint body, in the colour of the scheme,
+//! each part while it is hurt filled with the colour of the medical bed it needs, the number of that bed beside it and
+//! a cross over a severe injury (bed 1); the bed of the worst injury below it, a strip of five small fields (health,
+//! body temperature, pulse, oxygen, intoxication) under it. It stands at the top left of the board of the telemetry in
+//! the size the player drags it to; a smaller card shows the values beside the figure or the figure alone.
 
 use std::time::Instant;
 
@@ -36,12 +35,18 @@ use versekit_core::theme::Scheme;
 use crate::telemetry_board::{gauge_of, tone_colour};
 use crate::{color, widgets};
 
-/// The figure is drawn on a grid this wide and high, then scaled into its place.
-const GRID: (f32, f32) = (100.0, 220.0);
+mod picture;
+
+use picture::{CUT, Drawing, Paint, SMALL_BELOW};
+
 /// The bed of a severe injury: the figure crosses such a part out. The game log tells of no broken bone of its own.
 const SEVERE: u8 = 1;
-/// The scale from which the number of the bed can be read beside a part.
-const NUMBER_SCALE: f32 = 0.45;
+/// The sizes on the figure (cross, number, hover spot) are given for a figure this high.
+const UNIT: f32 = 220.0;
+/// How far a healthy figure leans from the accent to the surface, where the accent is no colour of a warning.
+const PALE: f64 = 0.12;
+/// How far it leans to a text colour, where the accent stands next to a warning and could be taken for one.
+const MUTED: f64 = 0.6;
 
 /// The tone of a tier of the medical bed: tier 3 yellow, tier 2 orange, tier 1 red.
 pub fn tier_tone(tier: u8) -> Tone {
@@ -97,123 +102,121 @@ impl Piece {
         }
     }
 
-    /// Its shapes on the grid, each convex and clockwise. The figure stands upright and faces the player: a round head,
-    /// the torso a trapezoid, the arms narrow along it with the hands at the top of the thighs, the legs apart down to
-    /// the ground.
-    fn shapes(self) -> Vec<Shape> {
-        let mirrored = |points: &[(f32, f32)]| points.iter().rev().map(|(x, y)| (GRID.0 - x, *y)).collect::<Vec<_>>();
-        match self {
-            Piece::Head => {
-                vec![Shape::Polygon(NECK.to_vec()), Shape::Ellipse { center: (50.0, 18.0), radius: (11.5, 14.0) }]
-            }
-            Piece::Torso => vec![Shape::Polygon(TORSO.to_vec())],
-            Piece::RightArm => vec![Shape::Polygon(ARM.to_vec())],
-            Piece::LeftArm => vec![Shape::Polygon(mirrored(&ARM))],
-            Piece::RightLeg => vec![Shape::Polygon(LEG.to_vec())],
-            Piece::LeftLeg => vec![Shape::Polygon(mirrored(&LEG))],
-        }
-    }
-
-    /// The middle of the piece on the grid, where its hint and its cross sit.
+    /// The middle of the piece on the drawing, where its hint and its cross sit.
     fn middle(self) -> (f32, f32) {
         match self {
-            Piece::Head => (50.0, 18.0),
-            Piece::Torso => (50.0, 70.0),
-            Piece::RightArm => (21.5, 80.0),
-            Piece::LeftArm => (78.5, 80.0),
-            Piece::RightLeg => (42.5, 158.0),
-            Piece::LeftLeg => (57.5, 158.0),
+            Piece::Head => (509.0, 95.0),
+            Piece::Torso => (509.0, 400.0),
+            Piece::RightArm => (320.0, 400.0),
+            Piece::LeftArm => (698.0, 400.0),
+            Piece::RightLeg => (400.0, 870.0),
+            Piece::LeftLeg => (618.0, 870.0),
         }
     }
 
-    /// Where the number of the bed stands: beside the piece, outside the figure; on the torso itself.
+    /// Where the number of the bed stands on the drawing: beside the piece, outside the body; on the torso itself.
     fn number_at(self) -> (f32, f32) {
         match self {
-            Piece::Head => (70.0, 14.0),
-            Piece::Torso => (50.0, 52.0),
-            Piece::RightArm => (9.0, 70.0),
-            Piece::LeftArm => (91.0, 70.0),
-            Piece::RightLeg => (28.0, 160.0),
-            Piece::LeftLeg => (72.0, 160.0),
+            Piece::Head => (660.0, 100.0),
+            Piece::Torso => (509.0, 545.0),
+            Piece::RightArm => (200.0, 420.0),
+            Piece::LeftArm => (818.0, 420.0),
+            Piece::RightLeg => (270.0, 990.0),
+            Piece::LeftLeg => (748.0, 990.0),
         }
     }
 }
 
-/// One shape of a piece on the grid.
-#[derive(Clone, Debug)]
-enum Shape {
-    Ellipse { center: (f32, f32), radius: (f32, f32) },
-    Polygon(Vec<(f32, f32)>),
+/// The colour of a figure that is well: the accent of the scheme, a little paler.
+pub fn healthy_colour(scheme: &Scheme) -> Color32 {
+    let accent = scheme.accent;
+    let warnings = scheme.warnings();
+    color(if accent.apart_from(&warnings) {
+        accent.mix(scheme.surface, PALE)
+    } else {
+        // Toward the muted or the plain text colour, whichever stands farther from every warning.
+        let farthest =
+            |c: &versekit_core::theme::Color| warnings.map(|w| c.distance(w)).into_iter().fold(f64::MAX, f64::min);
+        let (muted, plain) = (accent.mix(scheme.sub, MUTED), accent.mix(scheme.fg, MUTED));
+        if farthest(&muted) > farthest(&plain) { muted } else { plain }
+    })
 }
 
-const NECK: [(f32, f32); 4] = [(45.5, 29.0), (54.5, 29.0), (54.5, 39.0), (45.5, 39.0)];
-const TORSO: [(f32, f32); 4] = [(31.0, 41.0), (69.0, 41.0), (62.0, 105.0), (38.0, 105.0)];
-/// The arm and the leg on the left of the screen; the other side is their mirror.
-const ARM: [(f32, f32); 6] = [(28.5, 42.0), (29.5, 58.0), (22.0, 119.0), (14.0, 117.0), (19.0, 52.0), (23.0, 45.0)];
-const LEG: [(f32, f32); 4] = [(36.5, 109.0), (49.2, 109.0), (46.0, 213.0), (35.5, 213.0)];
+/// How each piece is painted, in the order of [`Piece::ALL`]: hurt in the colour of its bed and filled, else the bones
+/// in the colour of a healthy figure and the body in `hull`.
+fn paints(scheme: &Scheme, hull: Color32, body: &Body) -> [Paint; 6] {
+    Piece::ALL.map(|piece| match piece.tier(body) {
+        Some(tier) => {
+            let tone = color(tone_colour(scheme, tier_tone(tier)));
+            Paint { bone: tone, hull: tone, filled: true }
+        }
+        None => Paint { bone: healthy_colour(scheme), hull, filled: false },
+    })
+}
 
-/// The figure in `rect`: each piece a flat area with a thin light outline, faint in `tint` (the colour of the health,
-/// grey without one) or, while it is hurt, filled with the colour of its bed, with the number of the bed beside it and
-/// a cross over a severe one. Gives each piece with its middle on the screen.
-pub fn figure(ui: &Ui, scheme: &Scheme, rect: Rect, tint: Color32, body: &Body) -> Vec<(Piece, Pos2)> {
-    let scale = (rect.width() / GRID.0).min(rect.height() / GRID.1);
-    let origin = rect.center() - vec2(GRID.0, GRID.1) * scale / 2.0;
-    let at = |(x, y): (f32, f32)| origin + vec2(x, y) * scale;
-    let ground = color(scheme.surface);
+/// The size of the figure fitted into `room`.
+fn fitted(room: egui::Vec2) -> egui::Vec2 {
+    let height = room.y.min(room.x * CUT[3] / CUT[2]);
+    vec2(height * CUT[2] / CUT[3], height)
+}
+
+/// The figure in `rect`: the skeleton in the colour of the scheme, its body in `hull` (see [`health_tint`]), each hurt
+/// part filled with the colour of its bed, with the number of the bed beside it and a cross over a severe one. Gives
+/// each piece with its middle on the screen.
+pub fn figure(ui: &Ui, scheme: &Scheme, rect: Rect, hull: Color32, body: &Body) -> Vec<(Piece, Pos2)> {
+    let size = fitted(rect.size());
+    let origin = rect.center() - size / 2.0;
+    let on_screen = |(x, y): (f32, f32)| origin + vec2(x - CUT[0], y - CUT[1]) * (size.y / CUT[3]);
+    let unit = size.y / UNIT;
     let painter = ui.painter();
-    let outline = Stroke::new((1.2 * scale).clamp(0.75, 2.0), color(scheme.fg).gamma_multiply(0.75));
+    let pixels = ui.ctx().pixels_per_point();
+    let height = picture::texture_height(size.y * pixels);
+    let drawing = Drawing::for_height(size.y);
+    if size.y >= 1.0
+        && let Some(made) = picture::texture(ui.ctx(), ui.scope_id(), drawing, height, paints(scheme, hull, body))
+    {
+        // On whole pixels, so the lines of the drawing stay sharp.
+        let corner = ((origin.to_vec2() * pixels).round() / pixels).to_pos2();
+        let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
+        painter.image(made.id(), Rect::from_min_size(corner, size), whole, Color32::WHITE);
+    }
+    let ground = color(scheme.surface);
     for piece in Piece::ALL {
-        let tier = piece.tier(body);
-        let fill = match tier {
-            Some(tier) => color(tone_colour(scheme, tier_tone(tier))),
-            None => ground.lerp_to_gamma(tint, 0.22),
-        };
-        for shape in piece.shapes() {
-            match shape {
-                Shape::Ellipse { center, radius: (rx, ry) } => {
-                    painter.add(egui::Shape::Ellipse(egui::epaint::EllipseShape {
-                        center: at(center),
-                        radius: vec2(rx, ry) * scale,
-                        fill,
-                        stroke: outline,
-                        angle: 0.0,
-                    }));
-                }
-                Shape::Polygon(points) => {
-                    let points: Vec<Pos2> = points.into_iter().map(at).collect();
-                    painter.add(egui::Shape::convex_polygon(points, fill, outline));
-                }
+        let Some(tier) = piece.tier(body) else { continue };
+        if tier <= SEVERE {
+            let middle = on_screen(piece.middle());
+            let arm = 4.5 * unit;
+            let width = (2.4 * unit).max(1.2);
+            // A rim in the colour of the card keeps the cross apart from the bones.
+            for stroke in [Stroke::new(width + 2.0, ground), Stroke::new(width, color(scheme.fg))] {
+                painter.line_segment([middle - vec2(arm, arm), middle + vec2(arm, arm)], stroke);
+                painter.line_segment([middle + vec2(-arm, arm), middle + vec2(arm, -arm)], stroke);
             }
         }
-        let Some(tier) = tier else { continue };
-        if tier <= SEVERE {
-            let middle = at(piece.middle());
-            let arm = 5.0 * scale;
-            let stroke = Stroke::new((2.6 * scale).max(1.0), color(scheme.fg));
-            painter.line_segment([middle - vec2(arm, arm), middle + vec2(arm, arm)], stroke);
-            painter.line_segment([middle + vec2(-arm, arm), middle + vec2(arm, -arm)], stroke);
-        }
-        if scale >= NUMBER_SCALE {
-            let size = number_size(scale);
-            // On the torso the number stands on the fill, beside the other pieces on the card.
-            let ink = if piece == Piece::Torso { ground } else { color(tone_colour(scheme, tier_tone(tier))) };
-            painter.text(
-                at(piece.number_at()),
-                egui::Align2::CENTER_CENTER,
-                tier.to_string(),
-                egui::FontId::proportional(size),
-                ink,
+        if size.y >= SMALL_BELOW {
+            let letters = number_size(unit);
+            let radius = letters * 0.62;
+            let tone = color(tone_colour(scheme, tier_tone(tier)));
+            let at = on_screen(piece.number_at());
+            // The badge stays inside the place of the figure.
+            let at = egui::pos2(
+                at.x.clamp(rect.left() + radius + 1.0, (rect.right() - radius - 1.0).max(rect.left() + radius + 1.0)),
+                at.y.clamp(rect.top() + radius + 1.0, (rect.bottom() - radius - 1.0).max(rect.top() + radius + 1.0)),
             );
+            painter.circle(at, radius, ground, Stroke::new(1.0, tone));
+            let font = egui::FontId::proportional(letters);
+            painter.text(at, egui::Align2::CENTER_CENTER, tier.to_string(), font, tone);
         }
     }
-    Piece::ALL.into_iter().map(|piece| (piece, at(piece.middle()))).collect()
+    Piece::ALL.into_iter().map(|piece| (piece, on_screen(piece.middle()))).collect()
 }
 
-/// The colour of the figure: the level of the health in the colours of the rings, grey without a health.
+/// The colour of the body of the figure: that of a healthy figure, or the warning colour of the health once it is
+/// under its threshold. The bones keep their colour.
 pub fn health_tint(scheme: &Scheme, health: Option<f64>, limits: &Limits) -> Color32 {
-    match health {
-        Some(share) => color(tone_colour(scheme, look::level(share, limits.health_below))),
-        None => color(scheme.sub),
+    match health.map(|share| look::level(share, limits.health_below)) {
+        Some(tone @ (Tone::Orange | Tone::Red)) => color(tone_colour(scheme, tone)),
+        _ => healthy_colour(scheme),
     }
 }
 
@@ -283,7 +286,7 @@ fn figure_at(ui: &mut Ui, scheme: &Scheme, rect: Rect, body: &Body, health: Opti
     let name = figure_name(health);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &name));
     // Each piece names itself and what it needs on hover.
-    let scale = (rect.width() / GRID.0).min(rect.height() / GRID.1);
+    let scale = fitted(rect.size()).y / UNIT;
     for (piece, middle) in pieces {
         let spot = Rect::from_center_size(middle, vec2(18.0, 22.0) * scale.max(0.8));
         let id = ui.make_persistent_id(("biometrie-teil", piece.text_key()));
@@ -592,7 +595,7 @@ fn figure_beside(
     let row = ui.text_style_height(&egui::TextStyle::Body).max(STRIP_ICON) + 2.0;
     let count = plan.fields.len() as f32;
     let list = count * row + (count - 1.0).max(0.0) * SIDE_GAP;
-    let figure_width = (rect.height() * GRID.0 / GRID.1).ceil() + STRIP_GAP;
+    let figure_width = (rect.height() * CUT[2] / CUT[3]).ceil() + STRIP_GAP;
     let rest = rect.width() - figure_width - STRIP_GAP;
     if rest < plan.need || rect.height() < list || figure_width < SMALLEST.x {
         return false;
@@ -664,96 +667,228 @@ pub fn sample_body() -> Body {
 
 #[cfg(test)]
 mod tests {
-    use super::{ARM, GRID, LEG, Piece, Shape, TORSO, color, tier_tone, tone_colour};
+    use super::{Drawing, Piece, color, healthy_colour, paints, picture, tier_tone, tone_colour};
     use egui::Color32;
 
-    /// The highest and lowest point of some points.
-    fn reach(points: &[(f32, f32)]) -> (f32, f32) {
-        points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)))
+    /// The colour of the pixel of the composed large drawing at a point of the drawing.
+    fn pixel(image: &egui::ColorImage, (x, y): (f32, f32)) -> Color32 {
+        let [width, height] = image.resolution();
+        let at = |v: f32, low: f32, long: f32, pixels: usize| ((v - low) / long * pixels as f32) as usize;
+        let cut = picture::CUT;
+        image.pixels()[at(y, cut[1], cut[3], height) * width + at(x, cut[0], cut[2], width)]
     }
 
-    /// What is wrong with the proportions: the hands stand at the hips or the top of the thighs, not lower.
-    fn faults(arm: &[(f32, f32)], torso: &[(f32, f32)], leg: &[(f32, f32)]) -> Vec<String> {
-        let (hip, ground) = (reach(torso).1, reach(leg).1);
-        let tips = reach(arm).1;
-        let mut wrong = Vec::new();
-        if tips < hip || tips > hip + (ground - hip) * 0.15 {
-            wrong.push(format!("hands at {tips}, not between the hips ({hip}) and the top of the thighs"));
-        }
-        if reach(leg).0 <= hip {
-            wrong.push("the legs are not apart from the torso".to_string());
-        }
-        if leg.iter().any(|p| p.0 >= GRID.0 / 2.0) {
-            wrong.push("the legs are not apart from each other".to_string());
-        }
-        wrong
+    /// The strongest pixel around a point: a bone beside a gap.
+    fn strongest(image: &egui::ColorImage, (x, y): (f32, f32)) -> Color32 {
+        (-20..=20).map(|d| pixel(image, (x + d as f32, y))).max_by_key(|c| c.a()).expect("pixels")
     }
 
+    fn scheme_of(colour: Color32) -> versekit_core::theme::Color {
+        let [r, g, b, _] = colour.to_srgba_unmultiplied();
+        versekit_core::theme::Color { r, g, b }
+    }
+
+    /// A hurt part is painted in the colour of its bed and filled, the others stay in the colour of a healthy figure.
     #[test]
-    fn the_arms_are_short_and_the_parts_stand_apart() {
-        let wrong = faults(&ARM, &TORSO, &LEG);
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        // The check catches the long arms of before (finger tips at 132, hips ending at 112).
-        let long = [(33.0, 45.0), (11.0, 132.0), (5.0, 130.0)];
-        let hips = [(36.0, 40.0), (40.0, 112.0)];
-        assert!(faults(&long, &hips, &LEG).join(" ").contains("hands"));
-        // Every polygon is convex and clockwise, so the painter fills and edges it cleanly.
+    fn a_hurt_part_takes_the_colour_of_its_bed() {
+        use versekit_core::telemetry::biometrics::{Body, Part};
+        let scheme = versekit_core::theme::by_id("original").expect("scheme");
+        let mut body = Body::default();
+        body.hurt(Part::LeftArm, 3, Some(0.5));
+        body.hurt(Part::Chest, 2, Some(0.5));
+        body.hurt(Part::RightLeg, 1, Some(0.5));
+        let healthy = healthy_colour(scheme);
+        let image = picture::compose(Drawing::Large, 1200, &paints(scheme, healthy, &body)).expect("picture");
+        let near = |colour: Color32, wanted: Color32| scheme_of(colour).distance(scheme_of(wanted)) < 3.0;
         for piece in Piece::ALL {
-            for shape in piece.shapes() {
-                let Shape::Polygon(p) = shape else { continue };
-                for i in 0..p.len() {
-                    let (a, b, c) = (p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]);
-                    let turn = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
-                    assert!(turn > 0.0, "{piece:?} at corner {i}");
+            let wanted = piece.tier(&body).map_or(healthy, |t| color(tone_colour(scheme, tier_tone(t))));
+            let found = strongest(&image, piece.middle());
+            assert!(found.a() > 100, "{piece:?}: a bone at its middle, {found:?}");
+            assert!(near(found, wanted), "{piece:?}: {found:?} instead of {wanted:?}");
+        }
+    }
+
+    /// Under the threshold of the health the body takes its warning colour, the bones keep theirs; above it and
+    /// without a health both are alike.
+    #[test]
+    fn low_health_colours_the_body_and_leaves_the_bones() {
+        use versekit_core::telemetry::biometrics::Body;
+        let scheme = versekit_core::theme::by_id("original").expect("scheme");
+        let limits = versekit_core::telemetry::warnings::Limits::default();
+        let healthy = healthy_colour(scheme);
+        assert_eq!(super::health_tint(scheme, None, &limits), healthy);
+        assert_eq!(super::health_tint(scheme, Some(1.0), &limits), healthy);
+        let hull = super::health_tint(scheme, Some(0.1), &limits);
+        assert_eq!(hull, color(scheme.red));
+        let image = picture::compose(Drawing::Small, 420, &paints(scheme, hull, &Body::default())).expect("picture");
+        let near = |colour: Color32, wanted: Color32| scheme_of(colour).distance(scheme_of(wanted)) < 3.0;
+        // The belly beside the spine is body, the spine is bone.
+        assert!(near(pixel(&image, (470.0, 530.0)), hull), "{:?}", pixel(&image, (470.0, 530.0)));
+        assert!(near(pixel(&image, (511.0, 530.0)), healthy), "{:?}", pixel(&image, (511.0, 530.0)));
+    }
+
+    /// In every scheme a healthy figure is told from each bed, also where the accent is orange, red or yellow.
+    #[test]
+    fn a_hurt_part_is_told_from_a_healthy_one_in_every_scheme() {
+        for scheme in versekit_core::theme::schemes() {
+            let healthy = scheme_of(healthy_colour(scheme));
+            for tier in 1..=3 {
+                let apart = healthy.distance(tone_colour(scheme, tier_tone(tier)));
+                assert!(apart >= versekit_core::theme::GOOD_APART, "{} tier {tier}: {apart:.1}", scheme.id);
+            }
+        }
+    }
+
+    /// The contour of the armpits is body, not bone: under a low health it warns with the rest of the body.
+    #[test]
+    fn the_armpits_warn_with_the_body() {
+        use versekit_core::telemetry::biometrics::Body;
+        let scheme = versekit_core::theme::by_id("original").expect("scheme");
+        let healthy = healthy_colour(scheme);
+        let hull = color(scheme.red);
+        let image = picture::compose(Drawing::Large, 1200, &paints(scheme, hull, &Body::default())).expect("picture");
+        let grey = &picture::decoded(Drawing::Large).expect("picture").grey;
+        let [width, height] = image.resolution();
+        let (mut looked, mut bone) = (0, 0);
+        for (at, found) in image.pixels().iter().enumerate() {
+            let (x, y) = ((at % width) as u32, (at / width) as u32);
+            let (px, py) = picture::point_of(x, y, width as u32, height as u32);
+            let value = grey.get_pixel(x, y)[0];
+            if !Drawing::Large.contour_at(px, py) || !(30..130).contains(&value) {
+                continue;
+            }
+            looked += 1;
+            if scheme_of(*found).distance(scheme_of(healthy)) < scheme_of(*found).distance(scheme_of(hull)) {
+                bone += 1;
+            }
+        }
+        assert!(looked > 500, "{looked} pixels of the contour");
+        assert_eq!(bone, 0, "of {looked}");
+    }
+
+    /// From 100 to 200 per cent the drawing is composed in the pixels of the screen, not in points, and stands on
+    /// whole pixels.
+    #[test]
+    fn the_drawing_is_as_fine_as_the_screen() {
+        use versekit_core::telemetry::biometrics::Body;
+        let _guard = crate::language_lock();
+        let scheme = versekit_core::theme::by_id("original").expect("scheme");
+        for scale in [1.0_f32, 1.5, 2.0] {
+            for points in [90.0_f32, 300.0] {
+                let place = egui::Rect::from_min_size(egui::pos2(10.3, 10.7), egui::vec2(200.0, points));
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(260.0, 340.0))
+                    .with_pixels_per_point(scale)
+                    .build_ui(|ui| {
+                        super::figure(ui, scheme, place, healthy_colour(scheme), &Body::default());
+                    });
+                harness.run();
+                let (id, rect) = harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(shape) => shape.brush.as_ref().map(|b| (b.fill_texture_id, shape.rect)),
+                        egui::Shape::Mesh(mesh) => Some((mesh.texture_id, mesh.calc_bounds())),
+                        _ => None,
+                    })
+                    .expect("the drawing");
+                let [width, height] = harness.ctx.tex_manager().read().meta(id).expect("texture").resolution;
+                let pixels = rect.size() * scale;
+                assert_eq!(height as u32, picture::texture_height(points * scale), "{scale} {points}");
+                assert!((height as f32 - pixels.y).abs() <= 8.0, "{scale} {points}: {height} for {}", pixels.y);
+                assert!((width as f32 - pixels.x).abs() <= 5.0, "{scale} {points}: {width} for {}", pixels.x);
+                for corner in [rect.left() * scale, rect.top() * scale] {
+                    assert!((corner - corner.round()).abs() < 0.01, "{scale} {points}: between pixels at {corner}");
                 }
             }
         }
     }
 
-    /// The picture: a hurt part is filled with the colour of its bed and carries its number, only a severe one is
-    /// crossed out, an unhurt one without a health stays grey.
+    /// While the size of the figure changes from frame to frame it keeps its texture; the new size is composed once
+    /// it stands, and a change of colour at once.
     #[test]
-    fn a_hurt_part_is_filled_numbered_and_a_severe_one_crossed_out() {
+    fn a_figure_being_dragged_is_composed_once_it_stands() {
         use versekit_core::telemetry::biometrics::{Body, Part};
         let _guard = crate::language_lock();
         let scheme = versekit_core::theme::by_id("original").expect("scheme");
-        let draw = |body: &Body| {
-            let ctx = egui::Context::default();
-            crate::install(&ctx);
-            let place = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 440.0));
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let grey = super::health_tint(scheme, None, &Default::default());
-                super::figure(ui, scheme, place, grey, body);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let draw = |time: f64, height: f32, body: &Body| {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let place = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, height));
+            let mut output = ctx.run_ui(input, |ui| {
+                super::figure(ui, scheme, place, healthy_colour(scheme), body);
             });
             output.textures_delta.clear();
-            let (mut fills, mut texts, mut lines) = (Vec::new(), Vec::new(), 0);
+            let id = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape) => shape.brush.as_ref().map(|b| b.fill_texture_id),
+                    egui::Shape::Mesh(mesh) => Some(mesh.texture_id),
+                    _ => None,
+                })
+                .expect("the drawing");
+            ctx.tex_manager().read().meta(id).expect("texture").resolution[1]
+        };
+        let well = Body::default();
+        assert_eq!(draw(0.0, 300.0, &well), 304);
+        for step in 1..20 {
+            let height = 300.0 + 10.0 * step as f32;
+            assert_eq!(draw(0.02 * f64::from(step), height, &well), 304, "stretched at {height}");
+        }
+        assert_eq!(draw(1.0, 490.0, &well), 496, "composed once it stands");
+        let mut hurt = Body::default();
+        hurt.hurt(Part::LeftArm, 2, Some(0.5));
+        assert_eq!(draw(1.02, 400.0, &hurt), 400, "a new colour at once");
+    }
+
+    /// The picture: one drawing, the number of the bed beside a hurt part and a cross over a severe one only, the
+    /// same texture as long as nothing changes.
+    #[test]
+    fn a_hurt_part_is_numbered_and_a_severe_one_crossed_out() {
+        use versekit_core::telemetry::biometrics::{Body, Part};
+        let _guard = crate::language_lock();
+        let scheme = versekit_core::theme::by_id("original").expect("scheme");
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let draw = |body: &Body| {
+            let place = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 440.0));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                super::figure(ui, scheme, place, healthy_colour(scheme), body);
+            });
+            output.textures_delta.clear();
+            let (mut pictures, mut texts, mut lines) = (Vec::new(), Vec::new(), 0);
             for clipped in &output.shapes {
                 match &clipped.shape {
-                    egui::Shape::Path(path) => fills.push(path.fill),
-                    egui::Shape::Ellipse(ellipse) => fills.push(ellipse.fill),
+                    egui::Shape::Rect(rect) => {
+                        if let Some(brush) = &rect.brush {
+                            pictures.push(brush.fill_texture_id);
+                        }
+                    }
+                    egui::Shape::Mesh(mesh) => pictures.push(mesh.texture_id),
                     egui::Shape::Text(text) => texts.push(text.galley.text().to_string()),
                     egui::Shape::LineSegment { .. } => lines += 1,
                     _ => {}
                 }
             }
-            (fills, texts, lines)
+            (pictures, texts, lines)
         };
-        let lit = |tier| crate::color(crate::telemetry_board::tone_colour(scheme, super::tier_tone(tier)));
         let (unhurt, texts, lines) = draw(&Body::default());
-        assert!((1..=3).all(|tier| !unhurt.contains(&lit(tier))), "nothing lit");
-        assert!(unhurt.windows(2).all(|w| w[0] == w[1]), "all in the same grey");
+        assert_eq!(unhurt.len(), 1, "one drawing");
         assert!(texts.is_empty() && lines == 0);
+        assert_eq!(draw(&Body::default()).0, unhurt, "the texture is kept");
         let mut body = Body::default();
         body.hurt(Part::LeftArm, 2, Some(0.5));
-        let (fills, texts, lines) = draw(&body);
-        assert_eq!(fills.iter().filter(|f| **f == lit(2)).count(), 1, "one part filled");
+        let (hurt, texts, lines) = draw(&body);
+        assert_ne!(hurt, unhurt, "another picture for another body");
         assert_eq!(texts, ["2"]);
         assert_eq!(lines, 0, "no cross without a severe injury");
         body.hurt(Part::RightLeg, 1, Some(0.5));
-        let (fills, texts, lines) = draw(&body);
-        assert!(fills.contains(&lit(1)));
+        let (_, texts, lines) = draw(&body);
         assert!(texts.contains(&"1".to_string()) && texts.contains(&"2".to_string()));
-        assert_eq!(lines, 2, "one cross");
+        assert_eq!(lines, 4, "one cross with its rim");
     }
 
     #[test]
@@ -1011,24 +1146,6 @@ mod tests {
                 if let Some(path) = keep(&image, &format!("figur-{}-{name}.png", scheme.id)) {
                     eprintln!("picture: {}", path.display());
                 }
-            }
-        }
-    }
-
-    /// The two sides mirror each other, the left arm and leg standing on the right of the screen.
-    #[test]
-    fn the_left_limbs_stand_on_the_right() {
-        for (left, right) in [(Piece::LeftArm, Piece::RightArm), (Piece::LeftLeg, Piece::RightLeg)] {
-            let points = |piece: Piece| match piece.shapes().remove(0) {
-                Shape::Polygon(points) => points,
-                Shape::Ellipse { .. } => Vec::new(),
-            };
-            let (l, mut r) = (points(left), points(right));
-            r.reverse();
-            assert!(!l.is_empty() && l.len() == r.len());
-            for (l, r) in l.into_iter().zip(r) {
-                assert!(l.0 > GRID.0 / 2.0 && r.0 < GRID.0 / 2.0, "{left:?} right of the middle");
-                assert_eq!((l.0, l.1), (GRID.0 - r.0, r.1));
             }
         }
     }

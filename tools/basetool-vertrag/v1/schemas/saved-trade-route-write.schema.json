@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/saved-trade-route-write.schema.json",
+  "title": "Saved trade route writes",
+  "description": "The bodies and answers of the saved-route writes. A body names the route of a job; the server takes request, stops and snapshot from there, so a body with stops, prices or a plan is refused.",
+  "$defs": {
+    "create": {
+      "type": "object",
+      "description": "Saves a route a job found.",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "A job of the client that ended with a route, at most 30 minutes ago."
+        },
+        "routeIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "The index of the route in the job's result."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S",
+          "description": "The member's name for it."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 500,
+          "description": "The member's note; null for none."
+        }
+      },
+      "required": [
+        "jobId",
+        "routeIndex",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "label": {
+      "type": "object",
+      "description": "Replaces name and note together; without a note the route has none.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S",
+          "description": "The member's name for it."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 500,
+          "description": "The member's note; null for none."
+        },
+        "labelVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The counter of name and note the client last read."
+        }
+      },
+      "required": [
+        "name",
+        "labelVersion"
+      ],
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "description": "Replaces the content by a route a job found.",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "A job of the client that ended with a route, at most 30 minutes ago."
+        },
+        "routeIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "The index of the route in the job's result."
+        },
+        "contentVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The counter of the content the client last read."
+        }
+      },
+      "required": [
+        "jobId",
+        "routeIndex",
+        "contentVersion"
+      ],
+      "additionalProperties": false
+    },
+    "delete": {
+      "type": "object",
+      "description": "Deletes the route for good.",
+      "properties": {
+        "contentVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The counter of the content the client last read."
+        }
+      },
+      "required": [
+        "contentVersion"
+      ],
+      "additionalProperties": false
+    },
+    "written": {
+      "type": "object",
+      "description": "The route after a write.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The route's id."
+        },
+        "labelVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The counter of name and note after the write."
+        },
+        "contentVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The counter of the content after the write."
+        }
+      },
+      "required": [
+        "id",
+        "labelVersion",
+        "contentVersion"
+      ]
+    },
+    "deleted": {
+      "type": "object",
+      "description": "The deleted route.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id the route had."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

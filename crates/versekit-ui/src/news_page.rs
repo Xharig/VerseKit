@@ -30,6 +30,7 @@ use versekit_core::updater::Release;
 
 use crate::color;
 use crate::layout::GAP;
+use crate::scrolling;
 use crate::widgets::{self, ButtonKind};
 
 /// One version of the page with what is read from its text once.
@@ -129,7 +130,19 @@ impl NewsState {
     pub fn show(&mut self, ui: &mut Ui, scheme: &Scheme, releases: &[Release]) {
         ui.add(egui::Label::new(RichText::new(t("s_wn_lead")).small().color(color(scheme.sub))).wrap());
         ui.add_space(GAP);
-        // The head card: the filters and, when no version has a change of the kind chosen, the line that says so.
+        scrolling::pinned_head(
+            ui,
+            scheme,
+            "wasistneu",
+            scheme.bg,
+            self,
+            |head, news| news.filter_card(head, scheme, releases),
+            |body, news, ()| news.versions(body, scheme),
+        );
+    }
+
+    /// The head card: the filters and, when no version has a change of the kind chosen, the line that says so.
+    fn filter_card(&mut self, ui: &mut Ui, scheme: &Scheme, releases: &[Release]) {
         widgets::card(ui, scheme, |ui| {
             widgets::card_title(ui, scheme, &t("s_wn_auswahl"));
             ui.horizontal_wrapped(|row| {
@@ -153,6 +166,10 @@ impl NewsState {
                 ui.label(RichText::new(t("s_wn_nichts")).small().color(color(scheme.sub)));
             }
         });
+    }
+
+    /// The versions that have a change of the kind chosen, each with its points while it is open.
+    fn versions(&mut self, ui: &mut Ui, scheme: &Scheme) {
         ui.add_space(GAP);
         let filter = self.filter;
         let mut flip = None;

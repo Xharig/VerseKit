@@ -233,7 +233,11 @@ fn sections(mining: &MiningData, input: &Value) -> Result<Value, String> {
             per_ore.push(json!({
                 "ore": ore,
                 "rows": found.iter().map(|(n, s, b)| json!([n, s, b])).collect::<Vec<_>>(),
-                "box": found.iter().map(|(n, _, _)| { let (first, more) = refining::box_name(n); json!([first, more]) })
+                // Python 4.12 names a gateway in the box without "-Gate".
+                "box": found.iter().map(|(n, _, _)| {
+                        let (first, more) = refining::box_name(n);
+                        json!([first.trim_end_matches("-Gate"), more])
+                    })
                     .collect::<Vec<_>>(),
             }));
         }

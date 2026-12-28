@@ -51,7 +51,7 @@ pub const ACTIONS: [Action; 18] = [
 
 /// The actions of the Stream Deck without a tile of their own, and why.
 #[cfg(test)]
-const LEFT_OUT: [(Action, &str); 20] = [
+const LEFT_OUT: [(Action, &str); 21] = [
     (Action::AutoPage, "Touch Portal switches its pages itself"),
     (Action::Colour, "the colour scheme of the Stream Deck keys; Touch Portal has its own colours per button"),
     (Action::CrimeStat, "a display: the state „straftat“ of the telemetry"),
@@ -93,6 +93,7 @@ const LEFT_OUT: [(Action, &str); 20] = [
     (Action::Telemetry, "a display: every value of the telemetry is a state"),
     (Action::Numbers, "a display of figures of VerseKit; they are no state of Touch Portal yet"),
     (Action::PageSwitch, "Touch Portal switches its pages itself"),
+    (Action::OpenProfile, "a profile of the Stream Deck; Touch Portal switches its pages itself"),
 ];
 
 pub fn action_id(action: Action) -> String {
@@ -159,6 +160,7 @@ pub fn command(action: Action, data: &Value) -> Option<Command> {
         | Action::AutoPage
         | Action::Colour
         | Action::PageSwitch
+        | Action::OpenProfile
         | Action::CrimeStat
         | Action::Pilot
         | Action::ContractCard
@@ -236,7 +238,7 @@ pub fn values(state: Option<&State>) -> Vec<Option<String>> {
         number("anzahl").map(|n| n.to_string()),
         number("fertig").map(|n| n.to_string()),
         number("naechste").map(streamdeck::clock),
-        on_off(contested.and_then(|c| c["offen"].as_bool()), "sd_z_offen", "sd_z_zu"),
+        contested.and_then(streamdeck::hangar_phase).map(|phase| word(streamdeck::phase_word(phase))),
         contested.and_then(|c| c["sekunden"].as_u64()).map(streamdeck::clock),
         state.and_then(streamdeck::health_of).map(|p| p.to_string()),
         status,
@@ -292,6 +294,12 @@ mod tests {
         assert_eq!(of("vk.sounds"), Some(language::t_in(Lang::De, "sd_z_aus")));
         assert_eq!(of("vk.refinery.next").as_deref(), Some("01:05"));
         assert_eq!(of("vk.contested.time").as_deref(), Some("1:02:05"));
+        // With the phase the resetting hangar is named so, as on the page and the deck.
+        let reset = json!({"version": streamdeck::PROTOCOL, "rev": 2, "sprache": "de",
+            "contested": {"offen": false, "phase": "reset", "sekunden": 250}});
+        let reset = super::values(State::parse(&reset.to_string()).as_ref());
+        let at = STATES.iter().position(|s| s.0 == "vk.contested").expect("vk.contested");
+        assert_eq!(reset[at].as_deref(), Some("RESET"));
         assert_eq!(of("vk.health"), None);
     }
 }

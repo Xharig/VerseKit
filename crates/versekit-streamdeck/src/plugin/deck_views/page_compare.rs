@@ -223,6 +223,12 @@ fn every_key_of_every_page_is_the_key_of_the_page_of_the_design() {
             if page.name == SHIP_PAGE {
                 continue;
             }
+            // A warning lamp of the ship looks as its tile in VerseKit does: symbol and colour of the state, not the
+            // picture of the design page. `value_key` and `new_keys` test it.
+            let value = action["Settings"][streamdeck::SETTING_VALUE].as_str();
+            if value.and_then(versekit_core::telemetry::catalog::entry).is_some_and(Entry::is_lamp) {
+                continue;
+            }
             let id = format!("s{at:02}-{}", slot(*column, *row));
             let reference = rgb(&std::fs::read(reference_folder.join(format!("{id}.png"))).expect("reference"));
             // A switch the game does not report is counted by the plugin: the page shows it as the design does.
@@ -342,9 +348,13 @@ fn every_key_of_every_page_is_the_key_of_the_page_of_the_design() {
 /// design invents.
 const KNOWN: &[(&str, &str)] = &[
     ("s05-k-r0c6", "the plugin has the Decoupled switch there; the design shows the task of the seat"),
+    ("s03-k-r3c1", "the plugin says there that the boost switched G-Safe off; the design shows a ping key"),
     ("s03-k-r3c2", "the plugin has the loading area request there; the design still shows the landing request"),
     ("s04-k-r2c1", "door lock words of the design"),
     ("s09-k-r2c3", "door lock words of the design"),
+    ("s13-k-r1c0", "a hand signal plays only with a weapon drawn: the plugin says so below its name"),
+    ("s13-k-r1c1", "a hand signal plays only with a weapon drawn: the plugin says so below its name"),
+    ("s13-k-r1c5", "a hand signal plays only with a weapon drawn: the plugin says so below its name"),
     ("s04-k-r0c4", "telemetry sends the power plant as on or off, the design as per cent"),
     ("s04-k-r0c5", "telemetry sends the cooler as on or off, the design as per cent"),
     ("s09-k-r0c6", "the design writes the name of the page there; the plugin shows the task the game reports"),
@@ -353,7 +363,9 @@ const KNOWN: &[(&str, &str)] = &[
         "s15-k-r0c5",
         "ring of the contested zone: the plugin fills it by the time of the cycle, the design by an invented share",
     ),
+    ("s15-k-r0c6", "the key of the way back stands there; the design shows the task"),
     ("s16-k-r0c2", "the colour key has a seventh dot for amber, the design shows six"),
+    ("s16-k-r1c6", "the version key shows the version of the program, the design the one it was drawn with"),
 ];
 
 /// `cargo test -p versekit-streamdeck static_key_pictures -- --ignored` draws the pictures the generator of the

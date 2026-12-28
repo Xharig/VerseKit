@@ -1,0 +1,19 @@
+{
+  "base": {
+    "jobId": "7b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "routeIndex": 0
+  },
+  "marks": [
+    {
+      "terminal": {
+        "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02"
+      },
+      "commodity": {
+        "uexId": 41
+      },
+      "side": "PURCHASE",
+      "remainingScu": 50
+    }
+  ],
+  "mode": "KEEP"
+}

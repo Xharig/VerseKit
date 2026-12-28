@@ -235,6 +235,23 @@ impl DataFolderState {
         }
     }
 
+    /// Opens the dialog that picks a data folder, as "Durchsuchen …" does.
+    pub fn browse(&mut self, ctx: &egui::Context, folder: &str) {
+        if self.dialog.is_none() && !self.working() {
+            self.dialog = Some(file_dialog::choose_folder(ctx, &t("s_eigene"), Some(folder)));
+        }
+    }
+
+    /// Is a switch of the folder under way: a dialog or a question open, or the move running?
+    pub fn choosing(&self) -> bool {
+        self.dialog.is_some() || self.question.is_some() || self.working()
+    }
+
+    /// Does a switch wait for the program to start again (also after "later")?
+    pub fn restart_pending(&self) -> bool {
+        self.restart != Restart::None
+    }
+
     /// The restart did not start: the bar asks again.
     pub fn restart_again(&mut self) {
         self.restart = Restart::Wanted;
@@ -479,6 +496,7 @@ pub fn report_of(outcome: &Outcome) -> Report {
             bad("s_pf_misslungen", &[("0", Arg::from(*failed)), ("1", Arg::from(*copied))])
         }
         Outcome::NotSaved => bad("s_pf_nicht_gespeichert", &[]),
+        Outcome::BackupFailed { text } => bad("s_pf_sicherung_fehlt", &[("0", Arg::from(redact::redact(text)))]),
     }
 }
 
@@ -786,7 +804,10 @@ mod tests {
         settle(&ctx, &mut state, &paths);
         assert_eq!(paths.app_folder(), target);
         assert_eq!(fs::read_to_string(&theirs).unwrap(), "fremd", "their file is untouched");
-        assert!(!std::path::Path::new(&join(&target, "Intern")).exists(), "and nothing was copied in");
+        for rel in ["Einstellungen/phrasen.json", "Intern/notiz.txt"] {
+            assert!(!std::path::Path::new(&join(&target, rel)).exists(), "and nothing was copied in: {rel}");
+        }
+        assert!(std::path::Path::new(&join(&target, "Sicherungen")).is_dir(), "their data was backed up first");
     }
 
     #[test]
@@ -993,6 +1014,7 @@ mod tests {
             Outcome::Failed { failed: 2, copied: 1 },
             Outcome::NotSaved,
             Outcome::Moved { copied: 4, kept: Vec::new(), old: "alt".into(), stayed: vec!["Sicherungen".into()] },
+            Outcome::BackupFailed { text: "kein Platz".into() },
         ];
         for lang in [LangChoice::De, LangChoice::En] {
             set_thread_language(lang);

@@ -1482,6 +1482,44 @@ fn the_report_says_which_plugins_were_connected_and_the_version_of_the_stream_de
     assert_eq!(check(&text("sd_version=\"5.11\""), &worker_lists()).unwrap_err().1, "sd_version");
 }
 
+/// A wait is split so that what the plugins did is kept soon.
+#[test]
+fn a_long_wait_is_split_into_short_stretches() {
+    let stretches: Vec<Duration> = naps(Duration::from_secs(150)).collect();
+    assert_eq!(stretches, [KEEP_EVERY, KEEP_EVERY, Duration::from_secs(30)]);
+    assert_eq!(naps(Duration::ZERO).count(), 0);
+}
+
+/// The report at the start says what an earlier run saw of the plugins, and a settled run corrects it.
+#[test]
+fn the_report_at_the_start_says_what_an_earlier_run_saw_of_the_plugins() {
+    let s = send_setup("plugins-spaeter", &Receiver::start(None), "5.12.0", &[]);
+    let paths = s.paths();
+    let early = Duration::from_secs(1);
+    let seen = |sd: bool, version: Option<&str>, tp: bool| PluginsSeen {
+        stream_deck: sd,
+        stream_deck_version: version.map(String::from),
+        touch_portal: tp,
+    };
+    let nothing = seen(false, None, false);
+    fn text(m: &Map) -> String {
+        jsonio::dumps(&Value::Object(m.clone()), None, false)
+    }
+    // The first run ever: nothing is known.
+    assert!(plugin_report(paths, &nothing, early).is_empty());
+    // A run that asked: kept.
+    let run = plugin_report(paths, &seen(true, Some("5.12.0.133"), false), PLUGIN_SETTLE);
+    assert!(text(&run).contains("\"sd_verbunden\": true"), "{}", text(&run));
+    // The next run reports before the plugin asked: what the earlier one saw.
+    let start = plugin_report(paths, &nothing, early);
+    assert_eq!(text(&start), text(&run));
+    // A settled run without the plugin corrects it, and no version is carried over.
+    let gone = plugin_report(paths, &nothing, PLUGIN_SETTLE);
+    let next = plugin_report(paths, &nothing, early);
+    assert_eq!(text(&next), text(&gone));
+    assert!(!text(&next).contains("sd_version"), "{}", text(&next));
+}
+
 // ------------------------------------------------------------ the worker of counting
 
 /// The same counting as `s.usage`, in an `Arc` so that steps can be handed to the worker.

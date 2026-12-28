@@ -176,6 +176,8 @@ impl Bench {
             texts = self.frame(paths, Vec::new());
             self.state.size_job.is_none()
         });
+        // The look at the game answers in a thread of its own, late on a busy machine.
+        self.state.look.look.settle();
         for _ in 0..4 {
             texts = self.frame(paths, Vec::new());
         }

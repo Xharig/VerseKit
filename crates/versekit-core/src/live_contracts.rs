@@ -25,8 +25,10 @@
 //! as [`Out`] in the order the original put it into its queue.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 use regex::Regex;
 
@@ -226,7 +228,167 @@ pub struct Line {
 
 /// How many contracts run over all lines of the bar. A standing contract that pays per kill is not one of them.
 pub fn running(lines: &[Line]) -> usize {
-    lines.iter().filter(|line| line.bounty.is_none()).map(|line| line.count.max(1)).sum()
+    count(&open_of(lines))
+}
+
+/// The running contracts of the overlay, for the main window: written by the overlay when they change.
+pub const OPEN_FILE: &str = "auftraege-laufend.json";
+
+/// One title that runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub title: String,
+    /// How often it runs (at least one).
+    pub count: usize,
+    /// A standing contract that pays per kill: it runs, but is not counted.
+    pub bounty: bool,
+}
+
+/// What the lines of the bar say runs.
+pub fn open_of(lines: &[Line]) -> Vec<Open> {
+    lines
+        .iter()
+        .map(|line| Open { title: line.title.clone(), count: line.count.max(1), bounty: line.bounty.is_some() })
+        .collect()
+}
+
+/// The number of running contracts, the one every display says.
+pub fn count(open: &[Open]) -> usize {
+    open.iter().filter(|o| !o.bounty).map(|o| o.count).sum()
+}
+
+/// How much of the start of a log tells it from the log of the next session.
+const HEAD: usize = 256;
+
+/// What the overlay shows as running for the running Game.log: the way of the main window while no overlay runs.
+/// The first reading takes the whole log and builds what the language files hold; a later one reads only what the
+/// log has got since. Both are far too slow for a drawing thread.
+#[derive(Default)]
+pub struct OpenReader {
+    built: Option<Texts>,
+    log: Option<LogAt>,
+    live: Live,
+}
+
+/// What is built from the language files, and the files it was built from.
+struct Texts {
+    of: Vec<(PathBuf, u64, Option<SystemTime>)>,
+    patterns: Patterns,
+    words: Words,
+}
+
+/// How far the running log has been read.
+struct LogAt {
+    path: String,
+    head: Vec<u8>,
+    read: u64,
+}
+
+impl OpenReader {
+    /// What runs now; empty without a log.
+    pub fn read(&mut self, paths: &Paths) -> Vec<Open> {
+        let Some(file) = paths.game_log(None) else {
+            self.log = None;
+            return Vec::new();
+        };
+        let ini = crate::mission_log::ini_files(paths);
+        let of: Vec<_> = ini
+            .iter()
+            .map(|path| {
+                let meta = std::fs::metadata(path).ok();
+                let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
+                (path.clone(), size, meta.and_then(|m| m.modified().ok()))
+            })
+            .collect();
+        if self.built.as_ref().is_none_or(|built| built.of != of) {
+            self.built = Some(Texts { of, patterns: Patterns::build(&ini), words: Words::build(&ini) });
+            self.log = None;
+        }
+        // The blueprints only shape the text of a line, not what runs.
+        let blueprints = ContractBlueprints::default();
+        let check = Check { blueprints: &blueprints, has: &|_| false };
+        if self.go_on(paths, &file, &check).is_none() {
+            self.start(paths, &file, &check);
+        }
+        open_of(&self.live.stand())
+    }
+
+    /// The whole log, as at the start of the overlay.
+    fn start(&mut self, paths: &Paths, file: &str, check: &Check) {
+        self.live = Live::new();
+        self.log = None;
+        let Some(built) = &self.built else { return };
+        // Taken before the reading: what the game writes meanwhile is read again, never left out.
+        let Ok((head, size)) = head_of(file) else { return };
+        let Ok(log) = StartLog::read(file) else { return };
+        let mut out = Vec::new();
+        self.live.count_from(built.words.clone(), file, log.lines());
+        self.live.at_start_log(&log, &built.patterns, check, &hidden_load(paths), &mut out);
+        self.log = Some(LogAt { path: file.to_string(), head, read: size });
+    }
+
+    /// What the log has got since the last reading; `None` where it is another log and all has to be read.
+    fn go_on(&mut self, paths: &Paths, file: &str, check: &Check) -> Option<()> {
+        let built = self.built.as_ref()?;
+        let at = self.log.as_mut().filter(|at| at.path == file)?;
+        let (head, size) = head_of(file).ok()?;
+        if size < at.read || !head.starts_with(&at.head) {
+            return None;
+        }
+        let mut log = std::fs::File::open(file).ok()?;
+        log.seek(SeekFrom::Start(at.read)).ok()?;
+        let mut new = Vec::new();
+        log.take(size - at.read).read_to_end(&mut new).ok()?;
+        // Only whole lines: the rest comes with the next reading.
+        let whole = new.iter().rposition(|&b| b == b'\n').map_or(0, |end| end + 1);
+        new.truncate(whole);
+        at.read += whole as u64;
+        let text = decode_ignore(&new);
+        let (mut scan, shared) = SectionScan::new(built.patterns.clone());
+        scan.scan(&text);
+        let mut out = Vec::new();
+        self.live.report(paths, &SectionScan::taken(&shared), &text, check, &mut out);
+        Some(())
+    }
+}
+
+/// The first bytes of a log and its size.
+fn head_of(file: &str) -> io::Result<(Vec<u8>, u64)> {
+    let log = std::fs::File::open(file)?;
+    let size = log.metadata()?.len();
+    let mut head = Vec::new();
+    log.take(HEAD as u64).read_to_end(&mut head)?;
+    Ok((head, size))
+}
+
+/// Keeps what runs for the main window; reports a failure.
+pub fn save_open(paths: &Paths, open: &[Open]) {
+    let entry = |o: &Open| {
+        Value::Object(vec![
+            ("titel".into(), Value::str(o.title.as_str())),
+            ("zahl".into(), Value::int(o.count as i64)),
+            ("kopfgeld".into(), Value::Bool(o.bounty)),
+        ])
+    };
+    let data = Value::Object(vec![("auftraege".into(), Value::Array(open.iter().map(entry).collect()))]);
+    let text = jsonio::dumps(&data, Some(1), false);
+    if let Err(e) = jsonio::write_text_atomic(&paths.app_file(OPEN_FILE), &text, Newline::Native) {
+        crate::errors::record("contract_open.save", &e);
+    }
+}
+
+/// What [`save_open`] kept; `None` without a readable file.
+pub fn load_open(paths: &Paths) -> Option<Vec<Open>> {
+    let Ok(Value::Object(data)) = jsonio::read_json(&paths.app_file(OPEN_FILE)) else { return None };
+    let Some(Value::Array(entries)) = crate::mission_log::get(&data, "auftraege") else { return None };
+    let open = |v: &Value| {
+        let Value::Object(map) = v else { return None };
+        let title = crate::mission_log::get(map, "titel")?.as_str()?.to_string();
+        let count = crate::playtime::number(crate::mission_log::get(map, "zahl"))? as usize;
+        let bounty = matches!(crate::mission_log::get(map, "kopfgeld"), Some(Value::Bool(true)));
+        Some(Open { title, count, bounty })
+    };
+    Some(entries.iter().filter_map(open).collect())
 }
 
 /// What the thread tells the window.
@@ -710,6 +872,8 @@ impl Live {
                     None => now_open.push((plain.clone(), event.title.clone())),
                 }
                 if !event.mission_id.is_empty() {
+                    // A further contract of a title that runs already raises its count.
+                    changed |= self.missions.get(&event.mission_id).is_none();
                     self.missions.insert(&event.mission_id, &plain);
                     if let Some(contract) = section.markers.get(&event.mission_id).filter(|c| !c.is_empty()) {
                         self.contract_of.insert(plain.clone(), contract.clone());
@@ -847,6 +1011,43 @@ mod tests {
         (Paths::new(host), dir)
     }
 
+    /// Reading only what is new gives what a reading of the whole log gives; another log starts over.
+    #[test]
+    fn the_reader_of_the_main_window_goes_on_where_it_stopped() {
+        use crate::pypath::Flavor;
+        set_thread_language(Choice::De);
+        let (_, dir) = paths("weiterlesen");
+        let game = dir.join("LIVE");
+        std::fs::create_dir_all(&game).expect("Ordner");
+        let file = game.join("Game.log");
+        let (home, folder) = (dir.to_string_lossy().into_owned(), game.to_string_lossy().into_owned());
+        let vars = [(crate::envvars::ENV_HOME, home.as_str()), (crate::paths::ENV_INSTALL_DIR, folder.as_str())];
+        let paths = Paths::new(crate::paths::Host::new(Flavor::native(), &vars, &home));
+        let mut reader = OpenReader::default();
+        let mut log = String::new();
+        let mut step = |add: &str, expected: usize| {
+            log.push_str(add);
+            std::fs::write(&file, &log).expect("Log");
+            let read = reader.read(&paths);
+            assert_eq!(count(&read), expected, "{add:?}");
+            assert_eq!(read, OpenReader::default().read(&paths), "as read as a whole: {add:?}");
+        };
+        step(&line("Auftrag angenommen", "Hunt", "m1", ""), 1);
+        step(&line("Auftrag angenommen", "Haul", "m2", ""), 2);
+        step(&line("Auftrag abgeschlossen", "Hunt", "m1", ""), 1);
+        // A line not yet written to its end waits.
+        let next = line("Auftrag angenommen", "Mine", "m3", "");
+        let cut = next.find("Mine").expect("title") + 2;
+        std::fs::write(&file, format!("{log}{}", &next[..cut])).expect("Log");
+        assert_eq!(count(&reader.read(&paths)), 1);
+        std::fs::write(&file, format!("{log}{next}")).expect("Log");
+        assert_eq!(count(&reader.read(&paths)), 2);
+        // The next session writes a new log.
+        std::fs::write(&file, "<2026-10-02T10:00:00.000Z> OnClientSpawned\n").expect("Log");
+        assert_eq!(count(&reader.read(&paths)), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn section_of(text: &str) -> Section {
         let (mut scan, shared) = SectionScan::new(patterns());
         scan.scan(text);
@@ -924,6 +1125,29 @@ mod tests {
         live.report(&paths, &section_of(&end), &end, &check, &mut out);
         assert!(out.contains(&Out::Gone("Silent Strike".into())), "{out:?}");
         assert_eq!(running(&live.stand()), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Contracts of a title that runs already, accepted one after the other: each gives a new state with its count.
+    #[test]
+    fn a_further_contract_of_a_running_title_raises_the_count_at_once() {
+        let (paths, dir) = paths("nacheinander");
+        let catalog = blueprints();
+        let have = |_: &str| false;
+        let check = Check { blueprints: &catalog, has: &have };
+        let mut live = Live::new();
+        let accepted =
+            [("Large Supply", "a1"), ("Medium Supply", "b1"), ("Medium Supply", "b2"), ("Large Supply", "a2")];
+        for (at, (title, id)) in accepted.into_iter().enumerate() {
+            let text = line("Auftrag angenommen", title, id, "");
+            let mut out = Vec::new();
+            live.report(&paths, &section_of(&text), &text, &check, &mut out);
+            let shown = out.iter().rev().find_map(|o| match o {
+                Out::Stand(lines) => Some(running(lines)),
+                _ => None,
+            });
+            assert_eq!(shown, Some(at + 1), "after {title} {id}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1057,6 +1281,33 @@ mod tests {
         assert!(text.contains("\"alt\"") && text.contains('7'), "foreign entries lost: {text}");
         let known = hidden_load(&paths);
         assert!(known.contains("alt") && known.contains("neu-\u{e4}"), "{known:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The objectives of the log as the overlay and the Stream Deck get them: without the placeholders the game left,
+    /// an objective that is nothing else is left out, and two that read the same stand once.
+    #[test]
+    fn an_objective_of_the_log_is_shown_without_unfilled_placeholders() {
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths("platzhalter");
+        let catalog = blueprints();
+        let have = |_: &str| false;
+        let check = Check { blueprints: &catalog, has: &have };
+        let mut live = Live::new();
+        let accept = line("Auftrag angenommen", "Hunt the Target", "m1", "");
+        live.report(&paths, &section_of(&accept), &accept, &check, &mut Vec::new());
+        let mut goals = String::new();
+        for (at, wording) in ["Besiegte Wellen: %ls", "%ls", "Besiegte Wellen %ls"].iter().enumerate() {
+            goals.push_str(&format!(
+                "<2026-10-01T10:00:00.000Z> <ObjectiveUpserted> x mission_id m1 - objective_id 0123abcd-{at} - state MISSION_OBJECTIVE_STATE_INPROGRESS - flags=ShowInLog y\n\
+                 <2026-10-01T10:00:01.000Z> Added notification \"Neues Ziel: {wording}: \" [1] MissionId: [m1], ObjectiveId: [0123abcd-{at}]\n"
+            ));
+        }
+        let mut out = Vec::new();
+        live.report(&paths, &section_of(&goals), &goals, &check, &mut out);
+        let Some(Out::Stand(lines)) = out.last() else { panic!("{out:?}") };
+        assert_eq!(lines[0].goals, ["Besiegte Wellen"]);
+        assert_eq!(crate::streamdeck::contracts_value(lines)[0]["schritt"], "Besiegte Wellen");
         let _ = std::fs::remove_dir_all(dir);
     }
 

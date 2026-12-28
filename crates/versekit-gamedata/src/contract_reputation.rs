@@ -50,10 +50,17 @@ pub struct Contracts {
     pub terms: Map,
     /// Where the contracts of each title play ([`regions`]); empty until the places of the entries are known.
     pub regions: Map,
+    /// Where the contracts of each title are taken ([`accept_regions`]); empty until the places of the entries are
+    /// known.
+    pub accept: Map,
     /// The amounts each title gives its reputation in ([`tiers_of`]).
     pub tiers: Map,
     /// The enemies each title expects, for the contract finder ([`crate::contract_enemies`]).
     pub enemies: Map,
+    /// The reputation scales the ranks of the titles are on ([`ladders`]).
+    pub ladders: Map,
+    /// The English names of these scales by their id ([`ladder_names`]).
+    pub ladder_names: Map,
 }
 
 /// [`Contracts`] from the catalogs as JSON: of the contract generators, the faction reputation records
@@ -77,18 +84,23 @@ pub fn from_catalogs(
     let scopes = names(&reputation, "reputationScopes");
     let contracts: Json = serde_json::from_slice(contracts)?;
     let rows = party_rows(&contracts, keys, &factions, &scopes, &Fixes::new(corrections, build), amounts);
+    let terms = versekit_core::injection::terms::summarize(&terms(
+        &contracts,
+        keys,
+        &standings(&reputation),
+        &scales(&reputation),
+        &factions,
+    ));
+    let ladders = ladders(&reputation, &terms);
     Ok(Contracts {
+        ladder_names: ladder_names(&ladders, &scopes),
+        ladders,
         unreachable: unreachable(&contracts, &standings(&reputation), &scales(&reputation)),
         parties: merge_parties(&rows),
         tiers: tiers_of(&rows),
-        terms: versekit_core::injection::terms::summarize(&terms(
-            &contracts,
-            keys,
-            &standings(&reputation),
-            &scales(&reputation),
-            &factions,
-        )),
+        terms,
         regions: Map::new(),
+        accept: Map::new(),
         enemies: versekit_core::contract_enemies::table(&crate::contract_enemies::of_contracts(&contracts, keys)),
     })
 }
@@ -141,7 +153,29 @@ pub fn join_regions(own: &str, theirs: &str) -> String {
             }
         }
     }
-    joined
+    write_region(joined)
+}
+
+/// What `region` names beyond `known`, both as [`regions`] writes them: the systems `known` does not name, and in a
+/// system it names by planets the planets it does not. A system `known` names whole holds all of it; one that `region`
+/// alone names whole stays in the answer. Empty where `region` says nothing more.
+pub fn region_beyond(region: &str, known: &str) -> String {
+    let known = parse_region(known);
+    let beyond = parse_region(region).into_iter().filter_map(|(system, planets)| match known.get(&system) {
+        None => Some((system, planets)),
+        Some(held) if held.is_empty() => None,
+        Some(_) if planets.is_empty() => Some((system, planets)),
+        Some(held) => {
+            let more: BTreeSet<String> = planets.difference(held).cloned().collect();
+            (!more.is_empty()).then_some((system, more))
+        }
+    });
+    write_region(beyond.collect())
+}
+
+/// The text of a region read by [`parse_region`].
+fn write_region(region: std::collections::BTreeMap<String, BTreeSet<String>>) -> String {
+    region
         .into_iter()
         .map(|(system, planets)| {
             if planets.is_empty() || planets.len() > crate::contract_info::MAX_PLANETS {
@@ -206,6 +240,27 @@ pub fn regions(contracts: &Json, keys: &HashMap<String, ShownKeys>, offered: &Ha
     out
 }
 
+/// `{key: 'Pyro (Bloom)'}`: [`regions`] over the places the contract entries are taken at alone (`offered_at`), without
+/// those their location queries lead to (`offered` holds both). A title with a released entry that has places only
+/// through its location queries is left out: the list would miss where that entry is taken.
+pub fn accept_regions(
+    contracts: &Json,
+    keys: &HashMap<String, ShownKeys>,
+    offered: &HashMap<String, Offered>,
+    offered_at: &HashMap<String, Offered>,
+) -> Map {
+    let mut unknown: HashSet<String> = HashSet::new();
+    for contract in entries(contracts) {
+        let id = contract.get("guid").and_then(Json::as_str).unwrap_or_default();
+        let sub = contract.get("subContractGuid").and_then(Json::as_str);
+        let entry = entry_key(id, sub);
+        if offered.contains_key(&entry) && !offered_at.contains_key(&entry) {
+            unknown.extend(shown(contract, keys).0.into_iter().map(reputation_key));
+        }
+    }
+    regions(contracts, keys, offered_at).into_iter().filter(|(title, _)| !unknown.contains(title)).collect()
+}
+
 /// GUID (lower case) → English name and `minReputation` of the standings (`reputationStandings`) of a catalog; a
 /// standing without an English name goes by its record name.
 pub fn standings(catalog: &Json) -> HashMap<String, (String, i64)> {
@@ -234,6 +289,63 @@ pub fn scales(catalog: &Json) -> Scales {
             let list = scope.get("standingGuids")?.as_array()?;
             Some((guid, list.iter().filter_map(Json::as_str).map(str::to_ascii_lowercase).collect()))
         })
+        .collect()
+}
+
+/// The reputation scale the ranks of `contract` are on: the one its reputation requirement names, else the one that
+/// holds its lowest or highest rank (the first by id where several do).
+fn ladder(contract: &Json, scales: &Scales) -> Option<String> {
+    let lower = |value: Option<&Json>| value.and_then(Json::as_str).map(str::to_ascii_lowercase);
+    let asked = [lower(contract.get("minStandingGuid")), lower(contract.get("maxStandingGuid"))];
+    let holds = |scope: &str| scales.get(scope).is_some_and(|all| asked.iter().flatten().any(|g| all.contains(g)));
+    let required = contract.get("standingRequirements").and_then(Json::as_array).into_iter().flatten();
+    let named = required
+        .filter(|r| r.get("exclude").and_then(Json::as_bool) != Some(true))
+        .filter_map(|r| lower(r.get("scopeGuid")))
+        .find(|scope| scales.contains_key(scope) && (holds(scope) || asked.iter().all(Option::is_none)));
+    named.or_else(|| scales.keys().filter(|scope| holds(scope)).min().cloned())
+}
+
+/// The scales `terms` names (`leiter`): scale id → its ranks as `[name, reputation]` in the order of the game; the
+/// name is empty for a rank without one of its own.
+fn ladders(catalog: &Json, terms: &Map) -> Map {
+    let used: BTreeSet<&str> = terms
+        .iter()
+        .filter_map(|(_, entry)| entry.as_object())
+        .filter_map(|entry| entry.iter().find(|(k, _)| k == versekit_core::injection::terms::LADDER))
+        .filter_map(|(_, scope)| scope.as_str())
+        .collect();
+    let standings = standings(catalog);
+    let scopes = catalog.get("reputationScopes").and_then(Json::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut found = Map::new();
+    for scope in used {
+        let of_scope = scopes.iter().find(|entry| {
+            entry.get("guid").and_then(Json::as_str).is_some_and(|guid| guid.eq_ignore_ascii_case(scope))
+        });
+        let ranks: Vec<Value> = of_scope
+            .and_then(|entry| entry.get("standingGuids"))
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .filter_map(|guid| standings.get(&guid.to_ascii_lowercase()))
+            .map(|(name, reputation)| {
+                let name = versekit_core::injection::terms::rank_name(name).unwrap_or_default();
+                Value::Array(vec![Value::str(name), Value::int(*reputation)])
+            })
+            .collect();
+        if !ranks.is_empty() {
+            found.push((scope.to_string(), Value::Array(ranks)));
+        }
+    }
+    found
+}
+
+/// The English names of the scales in `ladders`, from the names of all scales; a scale without one is left out.
+fn ladder_names(ladders: &Map, scopes: &HashMap<String, String>) -> Map {
+    ladders
+        .iter()
+        .filter_map(|(scale, _)| Some((scale.clone(), Value::str(scopes.get(&scale.to_ascii_lowercase())?))))
         .collect()
 }
 
@@ -436,6 +548,8 @@ pub fn terms(
                 reward_base: None,
                 giver: giver_name(contract, factions),
                 rank_gone: rank_gone(contract, standings, scales),
+                personal: contract.get("hasPersonalCooldown").and_then(Json::as_bool),
+                ladder: ladder(contract, scales),
             };
             // Every title the game may show, with every description it may show.
             let descriptions: Vec<Option<String>> = if descriptions.is_empty() {
@@ -752,6 +866,63 @@ mod tests {
         );
     }
 
+    /// Where a contract is taken names only the places of the offer, never where it leads; a title with an entry whose
+    /// place of taking is unknown has none.
+    #[test]
+    fn the_places_of_taking_leave_out_where_the_contracts_lead() {
+        let titled = |guid: &str, title: &str| {
+            let mut one = entry(guid, title, json!([]));
+            one["guid"] = json!(guid);
+            one
+        };
+        let at = |list: &[(&str, &[&str])]| {
+            let mut offered = Offered::default();
+            for (system, planets) in list {
+                offered.systems.insert((*system).to_string());
+                offered.planets.insert((*system).to_string(), planets.iter().map(|p| p.to_string()).collect());
+            }
+            offered
+        };
+        let all = catalog(json!([
+            titled("g1", "@Led_Away_Title"),
+            titled("g2", "@Half_Known_Title"),
+            titled("g3", "@Half_Known_Title"),
+            titled("g4", "@Other_Title"),
+        ]));
+        let by_entry = |list: Vec<(&str, Offered)>| -> HashMap<String, Offered> {
+            list.into_iter().map(|(guid, places)| (entry_key(guid, None), places)).collect()
+        };
+        let offered = by_entry(vec![
+            ("g1", at(&[("Pyro", &["Bloom"]), ("Stanton", &["Hurston"])])),
+            ("g2", at(&[("Pyro", &["Monox"])])),
+            ("g3", at(&[("Stanton", &["Hurston"])])),
+            ("g4", at(&[("Pyro", &["Monox"]), ("Stanton", &["ArcCorp"])])),
+        ]);
+        let offered_at = by_entry(vec![
+            ("g1", at(&[("Pyro", &["Bloom"])])),
+            ("g2", at(&[("Pyro", &["Monox"])])),
+            ("g4", at(&[("Pyro", &["Monox"])])),
+        ]);
+        let found = accept_regions(&all, &HashMap::new(), &offered, &offered_at);
+        assert_eq!(
+            jsonio::dumps(&Value::Object(found), None, false),
+            r#"{"led_away_title": "Pyro (Bloom)", "other_title": "Pyro (Monox)"}"#
+        );
+    }
+
+    #[test]
+    fn a_region_names_what_it_holds_beyond_another() {
+        for (region, known, beyond) in [
+            ("Nyx, Stanton", "Stanton", "Nyx"),
+            ("Pyro (Bloom, Monox), Stanton", "Pyro (Bloom)", "Pyro (Monox), Stanton"),
+            ("Stanton (Hurston, microTech)", "Stanton", ""),
+            ("Pyro", "Pyro (Bloom)", "Pyro"),
+            ("Pyro (Bloom)", "Pyro (Bloom)", ""),
+        ] {
+            assert_eq!(region_beyond(region, known), beyond, "{region} beyond {known}");
+        }
+    }
+
     #[test]
     fn a_region_reads_back_and_joins_another() {
         let parsed = parse_region("Nyx, Pyro (Bloom, Pyro IV), Stanton");
@@ -839,6 +1010,18 @@ mod tests {
             ranks,
             [("hauler", Some("Rookie"), Some("Master")), ("guard", Some("Jr. Contractor"), Some("Jr. Contractor"))]
         );
+    }
+
+    /// Only the scales in use are named, whatever the case of their ids; one the game does not name is missing.
+    #[test]
+    fn the_scales_in_use_have_their_names() {
+        let reputation = json!({"reputationScopes": [
+            {"guid": "HAUL", "displayName": {"en": "Hauling"}},
+            {"guid": "bare", "displayName": {"en": ""}},
+            {"guid": "other", "displayName": {"en": "Racing"}}]});
+        let used: Map = vec![("haul".into(), Value::Array(vec![])), ("bare".into(), Value::Array(vec![]))];
+        let found = ladder_names(&used, &names(&reputation, "reputationScopes"));
+        assert_eq!(jsonio::dumps(&Value::Object(found), None, false), r#"{"haul": "Hauling"}"#);
     }
 
     /// The shape of the PTU data: the guild scale ends below "Head", the record of "Head" is still named by a

@@ -37,6 +37,7 @@ use crate::basetool::orgstock::{OrgStock, OrgStockArea, PIECE, SCU};
 use crate::basetool::orgunits::{OrgUnit, OrgUnitsArea};
 use crate::basetool::secrets::{MemorySecrets, REFRESH_SECRET, SecretStore};
 use crate::basetool::sync::{Setup, Shared, SyncHandle, Waker};
+use crate::basetool::trade_double::TradeDouble;
 use crate::jsonio::{self, Map, Value};
 use crate::paths::{Host, Paths};
 use crate::stock_data::lower;
@@ -137,6 +138,8 @@ pub enum DemoLogin {
     Deny,
     /// The code runs out.
     Expire,
+    /// The token endpoint answers with this error.
+    Fail(&'static str),
 }
 
 /// The rights of a connection that is made without a login (the preview and
@@ -171,6 +174,12 @@ struct World {
     account: String,
     /// The service document fails with this status and code.
     service_error: Option<(u16, String)>,
+    /// The trade routes, answered as the stand-in of the tests does.
+    trade: TradeDouble,
+    /// `scopes_supported` of the discovery document; it names none while empty.
+    offered: Vec<String>,
+    /// The rights of the trade routes are known, but not released for this client.
+    routes_unreleased: bool,
 }
 
 /// The made-up Basetool.
@@ -237,6 +246,9 @@ impl DemoBasetool {
                 login: DemoLogin::Approve,
                 account: "match".into(),
                 service_error: None,
+                trade: TradeDouble::new(crate::basetool::connection::system_clock()()),
+                offered: Vec::new(),
+                routes_unreleased: false,
             }),
         }
     }
@@ -281,6 +293,13 @@ impl DemoBasetool {
     /// What the account check answers (`match`, `mismatch`, `unknown`).
     pub fn script_account(&self, answer: &str) {
         lock(&self.world).account = answer.to_string();
+    }
+
+    /// What the discovery document offers, and whether a login that names a right of the trade routes is refused.
+    pub fn script_offered(&self, offered: &[&str], routes_unreleased: bool) {
+        let mut world = lock(&self.world);
+        world.offered = offered.iter().map(|s| (*s).to_string()).collect();
+        world.routes_unreleased = routes_unreleased;
     }
 
     /// The service document fails with `status` and `code` until `None`.
@@ -1091,19 +1110,23 @@ impl Transport for DemoBasetool {
         };
         world.seen.push(line);
         if path == format!("{ISSUER}/.well-known/openid-configuration") {
-            return Ok(answer(
-                200,
-                object(vec![
-                    ("issuer", Value::str(ISSUER)),
-                    ("device_authorization_endpoint", Value::str(format!("{ISSUER}/device"))),
-                    ("token_endpoint", Value::str(format!("{ISSUER}/token"))),
-                ]),
-            ));
+            let mut document = vec![
+                ("issuer", Value::str(ISSUER)),
+                ("device_authorization_endpoint", Value::str(format!("{ISSUER}/device"))),
+                ("token_endpoint", Value::str(format!("{ISSUER}/token"))),
+            ];
+            if !world.offered.is_empty() {
+                document.push(("scopes_supported", Value::Array(world.offered.iter().map(Value::str).collect())));
+            }
+            return Ok(answer(200, object(document)));
         }
         if path == format!("{ISSUER}/device") {
             let form =
                 request.body.as_ref().and_then(|b| std::str::from_utf8(b).ok()).map(query_of).unwrap_or_default();
             let scope = form.iter().find(|(k, _)| k == "scope").map(|(_, v)| v.clone()).unwrap_or_default();
+            if world.routes_unreleased && scope.split_whitespace().any(crate::basetool::scopes::is_route) {
+                return Ok(answer(400, object(vec![("error", Value::str("invalid_scope"))])));
+            }
             world.asked = scope.split_whitespace().map(str::to_string).collect();
             world.polls = 0;
             return Ok(answer(
@@ -1128,6 +1151,7 @@ impl Transport for DemoBasetool {
                 let failure = match world.login {
                     DemoLogin::Deny => Some("access_denied"),
                     DemoLogin::Expire => Some("expired_token"),
+                    DemoLogin::Fail(code) => Some(code),
                     DemoLogin::Approve if world.polls < world.approve_at => Some("authorization_pending"),
                     DemoLogin::Approve => None,
                 };
@@ -1186,6 +1210,15 @@ impl Transport for DemoBasetool {
                 world.targets(&arg("unit").unwrap_or_default(), &arg("material").unwrap_or_default())
             }
             ("GET", "/catalog/locations") => World::locations(),
+            (method, routes) if routes.starts_with("/trade-routes") => {
+                let rights = world.granted.clone().unwrap_or_default();
+                let reply = world.trade.answer(method, routes, &body, &rights);
+                let mut response = answer(reply.status, reply.body);
+                if let Some(seconds) = reply.retry_after {
+                    response.headers.push(("Retry-After".into(), seconds.to_string()));
+                }
+                response
+            }
             ("POST", "/catalog/resolve") => World::resolve(&body),
             ("POST", "/org-stock/changes") => world.changes(&body),
             _ => problem(404, "NOT_FOUND"),
@@ -1348,14 +1381,11 @@ mod tests {
         );
         assert!(wait_for(20, || matches!(sync.login_state().get().1.as_deref(), Some(Login::Connected))));
         assert!(sync.connection().connected());
+        // The job orders are read from the start, so their right is asked for with the others; those of the trade
+        // routes never are.
         assert_eq!(
-            world.demo.granted(),
-            // The job orders are read from the start, so their right is asked for with the others.
-            Some(vec![
-                "exchange.orgstock.read".into(),
-                "exchange.orgstock.details".into(),
-                "exchange.joborders.read".into()
-            ])
+            world.demo.granted().unwrap_or_default(),
+            ["exchange.orgstock.read", "exchange.orgstock.details", "exchange.joborders.read"]
         );
         sync.pass_now().expect("pass");
         assert!(sync.area_visible(SETTING_ORGSTOCK), "switch, right and connection");
@@ -1401,6 +1431,68 @@ mod tests {
             assert!(!world.sync.connection().connected());
             let _ = std::fs::remove_dir_all(folder);
         }
+    }
+
+    /// The step for the trade routes ends without them, wherever: at the first request, in the browser, at the token,
+    /// by a cancel. The connection reads on with the rights it had. Only a refusal of the right itself is kept.
+    #[test]
+    fn a_failed_step_for_the_trade_routes_leaves_the_connection_as_it_was() {
+        use crate::basetool::scopes::{SCOPES_ROUTES, SETTING_ORGSTOCK};
+        use crate::basetool::sync::Login;
+        let folder = scratch("schritt");
+        let world = DemoSync::new(&folder, Arc::new(|| {}), None, false);
+        let sync = &world.sync;
+        world.demo.script_login(DemoLogin::Approve, 1);
+        assert!(sync.set_setting(SETTING_ORGSTOCK, Value::Bool(true)));
+        sync.connect();
+        assert!(wait_for(20, || sync.login_state().get().1.as_deref() == Some(&Login::Connected)));
+        let rights = sync.connection().granted();
+        let as_before = |place: &str| {
+            assert!(sync.linked() && sync.connection().connected(), "{place}");
+            assert_eq!(sync.connection().granted(), rights, "{place}");
+            sync.pass_now().unwrap_or_else(|e| panic!("{place}: {e}"));
+            assert!(sync.area_visible(SETTING_ORGSTOCK) && sync.trade_routes().is_none(), "{place}");
+        };
+        let step = |place: &str| {
+            let before = sync.login_state().generation();
+            sync.extend_routes();
+            let kept = || sync.login_state().generation() > before + 1;
+            assert!(wait_for(20, || kept() && sync.login_state().get().1.as_deref() == Some(&Login::Kept)), "{place}");
+            as_before(place);
+        };
+        let unclear = [
+            ("the browser", DemoLogin::Deny),
+            ("the time", DemoLogin::Expire),
+            ("the token", DemoLogin::Fail("server_error")),
+        ];
+        for (place, outcome) in unclear {
+            world.demo.script_login(outcome, 1);
+            step(place);
+            assert!(sync.routes_refused().is_empty(), "{place} says nothing about the right");
+        }
+        // A cancel while the code stands.
+        world.demo.script_login(DemoLogin::Approve, 99);
+        sync.extend_routes();
+        assert!(wait_for(10, || matches!(sync.login_state().get().1.as_deref(), Some(Login::Code { .. }))));
+        sync.cancel_login();
+        as_before("a cancel");
+        // The right is refused at the token, then already at the first request.
+        world.demo.script_login(DemoLogin::Fail("invalid_scope"), 1);
+        step("the scope at the token");
+        assert!(wait_for(5, || sync.routes_refused() == SCOPES_ROUTES));
+        world.demo.script_offered(&[], true);
+        step("the first request");
+        assert_eq!(sync.routes_refused(), ["exchange.traderoutes.plan"]);
+        // Asked again once it is released: the rights come on top of those there are, and the refusal goes.
+        world.demo.script_offered(&[], false);
+        world.demo.script_login(DemoLogin::Approve, 1);
+        sync.extend_routes();
+        assert!(wait_for(20, || sync.login_state().get().1.as_deref() == Some(&Login::Connected)));
+        assert!(wait_for(5, || sync.routes_refused().is_empty()));
+        let now = sync.connection().granted();
+        assert!(rights.iter().all(|right| now.contains(right)), "{now:?}");
+        assert!(SCOPES_ROUTES.iter().all(|right| now.iter().any(|n| n == right)), "{now:?}");
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// A connection the Basetool ended hides the page of an area although

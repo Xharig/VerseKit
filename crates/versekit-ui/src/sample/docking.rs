@@ -735,26 +735,66 @@ pub(crate) mod tests {
             std::fs::File::options().write(true).open(&log).unwrap().set_modified(at).unwrap();
         };
         let (on, off) = (language::t("ov_spiel_an"), language::t("ov_spiel_aus"));
+        // What the foot bar says at `now`, after the answer of a look started there arrived.
+        let looked = |page: &mut SamplePage, now: f64| {
+            let _ = page.foot_idle(now);
+            page.game_state.settle();
+            page.foot_idle(now)
+        };
 
         // Playing: in the list, the log quiet for ten minutes (a loading screen) changes nothing.
         IN_LIST.store(true, Ordering::SeqCst);
         age(600);
-        assert!(page.foot_idle(0.0).starts_with(&on), "{}", page.foot_idle(0.0));
+        assert!(looked(&mut page, 0.0).starts_with(&on), "{}", looked(&mut page, 0.0));
         // The game ends; its log was written last as it closed, 35 seconds ago.
         IN_LIST.store(false, Ordering::SeqCst);
         age(35);
-        assert!(page.foot_idle(1.0).starts_with(&on), "within the two seconds the last look stands");
-        let after = page.foot_idle(2.5);
+        assert!(looked(&mut page, 1.0).starts_with(&on), "within the two seconds the last look stands");
+        let after = looked(&mut page, 2.5);
         assert!(after.starts_with(&off), "the next look in the same run: {after}");
         // Counter-check: the rule of the contract log alone still calls this a running game (five minutes).
         assert!(versekit_core::mission_log::game_running(&paths), "the log alone would say it runs");
         // The last moments of the end (log written a few seconds ago) still count as running.
         age(5);
-        assert!(page.foot_idle(5.0).starts_with(&on), "a log written just now still counts");
+        assert!(looked(&mut page, 5.0).starts_with(&on), "a log written just now still counts");
         // Without a readable process list the log alone decides, with its long quiet time.
         page.game_process = |_| None;
         age(35);
-        assert!(page.foot_idle(8.0).starts_with(&on), "no list: the long quiet time");
+        assert!(looked(&mut page, 8.0).starts_with(&on), "no list: the long quiet time");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A process list that takes long does not hold the foot bar up, and nothing is claimed before its first answer.
+    #[test]
+    fn a_slow_process_list_does_not_hold_the_window_up() {
+        use std::time::{Duration, Instant};
+        use versekit_core::paths::Host;
+        use versekit_core::pypath::Flavor;
+
+        steady();
+        let dir = std::env::temp_dir().join(format!("versekit-fuss-langsam-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = dir.to_string_lossy().into_owned();
+        let host = Host::new(Flavor::native(), &[("VERSEKIT_HOME", &home)], &home);
+        let mut page = SamplePage::with_settings(Paths::new(host));
+        page.game_process = |_| {
+            std::thread::sleep(Duration::from_millis(1500));
+            Some(true)
+        };
+        let (on, off) = (language::t("ov_spiel_an"), language::t("ov_spiel_aus"));
+
+        let before = Instant::now();
+        let first = page.foot_idle(0.0);
+        assert!(before.elapsed() < Duration::from_millis(500), "the window waited {:?}", before.elapsed());
+        assert!(!first.contains(&on) && !first.contains(&off), "nothing is claimed yet: {first}");
+        // The answer arrives beside the window and stands there at a later look.
+        let mut later = first;
+        while !later.contains(&on) && before.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(50));
+            later = page.foot_idle(0.5);
+        }
+        assert!(later.starts_with(&on), "{later}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -788,7 +828,7 @@ pub(crate) mod tests {
         assert!(!shows(&first, "Basetool-Daten werden geladen"), "no made-up load at the start");
         // The start demo of the foot bar would stand where the game state stands.
         let look = |page: &mut SamplePage| {
-            page.game_seen = None;
+            page.game_state.expire();
             page.loading_shown = true;
             page.loading = None;
             draw(page, width, height).1
@@ -865,7 +905,13 @@ pub(crate) mod tests {
 
         let old = SystemTime::now() - Duration::from_secs(600);
         std::fs::File::options().write(true).open(&log).unwrap().set_modified(old).unwrap();
-        let texts = look(&mut page);
+        // Read in the thread again: a loaded computer needs more than one look.
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        let mut texts = look(&mut page);
+        while !shows(&texts, &language::t("ov_spiel_aus")) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            texts = look(&mut page);
+        }
         assert!(shows(&texts, &language::t("ov_spiel_aus")), "an old log: the game does not run");
 
         page.apply_commands(&egui::Context::default(), vec![Command::SetUpdateVersion("5.0.1".into())]);

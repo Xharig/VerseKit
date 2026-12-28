@@ -364,10 +364,9 @@ fn verse(state: &State, tab: &str, lang: Lang) -> Body {
         "konto" => Body::Big(big(t_in(lang, "sd_rg_t_konto"), shown(state, "konto"))),
         "exec" => match state.get("contested") {
             Some(cycle) if cycle["sekunden"].is_u64() => {
-                let open = cycle["offen"].as_bool() == Some(true);
                 let mut out =
                     big(t_in(lang, "sd_rg_t_exec"), streamdeck::clock(cycle["sekunden"].as_u64().unwrap_or_default()));
-                out.line = Some(t_in(lang, if open { "sd_z_offen" } else { "sd_z_zu" }));
+                out.line = streamdeck::hangar_phase(cycle).map(|phase| t_in(lang, streamdeck::phase_word(phase)));
                 Body::Big(out)
             }
             _ => Body::Quiet(t_in(lang, "sd_rg_kein_exec")),
@@ -402,7 +401,7 @@ fn verse(state: &State, tab: &str, lang: Lang) -> Body {
 
 fn pilot(state: &State, view: usize, lang: Lang) -> Body {
     let level = crime_level(state);
-    let word = |level: u8| (level >= 1).then(|| t_in(lang, "sd_rg_gesucht"));
+    let word = |level: u8| (level >= 1).then(|| format!("{} {level}", t_in(lang, "sd_rg_cs")));
     if view == 0 {
         // The name of the player, and under it the CrimeStat level where the game sends one.
         let mut value = big("", shown(state, "spielername"));
@@ -771,7 +770,7 @@ mod tests {
         assert_eq!((big.value.as_str(), big.line.as_deref()), ("Xharig", Some("CS 3")));
         assert_eq!(big.crime, Some(3), "the shield stands beside the name");
         let shield = build(Kind::Pilot, 0, 1, Some(&state), Lang::De, &mut Travel::default());
-        assert_eq!(shield.body, Body::Shield { level: 3, caption: "CrimeStat".into(), word: Some("GESUCHT".into()) });
+        assert_eq!(shield.body, Body::Shield { level: 3, caption: "CrimeStat".into(), word: Some("CS 3".into()) });
         let clean = state_with(&[("spielername", "Xharig", None), ("straftat", "0", Some(0.0))]);
         let shield = build(Kind::Pilot, 0, 1, Some(&clean), Lang::En, &mut Travel::default());
         assert_eq!(
@@ -784,7 +783,7 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(word.as_deref(), Some("WANTED"), "already at level 1");
+        assert_eq!(word.as_deref(), Some("CS 1"), "already at level 1");
         let high = state_with(&[("straftat", "9", Some(9.0))]);
         let Body::Shield { level, .. } = build(Kind::Pilot, 0, 1, Some(&high), Lang::En, &mut Travel::default()).body
         else {

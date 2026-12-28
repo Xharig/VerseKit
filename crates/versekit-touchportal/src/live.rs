@@ -181,7 +181,9 @@ pub fn values(state: Option<&State>) -> Vec<(String, String)> {
     put("ship.name", state.and_then(streamdeck::ship_of));
     let contracts = state.map(streamdeck::contracts_of);
     let first = contracts.as_ref().and_then(|list| list.first());
-    put("contract.count", contracts.as_ref().map(|list| list.len().to_string()));
+    // The number of the overlay; the list also holds the standing bounty contracts and names a title once.
+    let count = state.and_then(|s| s.get(streamdeck::FIELD_CONTRACT_COUNT)).and_then(Value::as_u64);
+    put("contract.count", count.map(|n| n.to_string()));
     put("contract.title", first.map(|c| c.title.clone()));
     put("contract.objective", first.and_then(|c| c.objective.clone()));
     put("contract.step", first.and_then(|c| c.step_now()).map(|(now, all)| format!("{now}/{all}")));
@@ -216,14 +218,10 @@ pub fn values(state: Option<&State>) -> Vec<(String, String)> {
     out
 }
 
-fn amount(number: f64, pieces: bool) -> String {
-    let text = versekit_core::stock::amount_text(number, pieces, '.');
-    format!("{text} {}", if pieces { "pcs" } else { "SCU" })
-}
-
 /// The three search states for `query` in the answer of `/v1/lager`: the names holding every word of the query
-/// (without case), their amount (SCU and pieces apart) and the amount per place, the largest first.
-pub fn search(stock: Option<&Value>, query: &str) -> Vec<(String, String)> {
+/// (without case), their amount (SCU and pieces apart) and the amount per place, the largest first. Amounts are
+/// written in `lang`, as the stock page writes them.
+pub fn search(stock: Option<&Value>, query: &str, lang: Lang) -> Vec<(String, String)> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let found: Vec<&Value> = stock
         .and_then(|s| s["posten"].as_array())
@@ -246,8 +244,11 @@ pub fn search(stock: Option<&Value>, query: &str) -> Vec<(String, String)> {
         (scu, pieces)
     };
     let written = |(scu, pieces): (f64, f64)| {
-        let parts: Vec<String> =
-            [(scu, false), (pieces, true)].into_iter().filter(|(n, _)| *n > 0.0).map(|(n, p)| amount(n, p)).collect();
+        let parts: Vec<String> = [(scu, false), (pieces, true)]
+            .into_iter()
+            .filter(|(n, _)| *n > 0.0)
+            .map(|(n, p)| versekit_core::formats::quantity(lang, n, p))
+            .collect();
         parts.join(" + ")
     };
     let mut places: Vec<(&str, (f64, f64))> = Vec::new();
@@ -331,7 +332,7 @@ mod tests {
     fn every_value_has_a_definition_with_a_name_and_every_picture_symbol_exists() {
         let defs = definitions();
         let ids: Vec<&String> = defs.iter().map(|d| &d.id).collect();
-        for (name, _) in values(None).into_iter().chain(search(None, "")) {
+        for (name, _) in values(None).into_iter().chain(search(None, "", Lang::En)) {
             assert!(ids.contains(&&name), "no definition: {name}");
         }
         for def in &defs {
@@ -353,12 +354,35 @@ mod tests {
             {"name": "Quantainium", "menge": 1.0, "einheit": "scu", "ort": "Levski"},
             {"name": "Gold", "menge": 9.0, "einheit": "scu", "ort": "Levski"},
         ]});
-        let found: Vec<String> = search(Some(&stock), "quant").into_iter().map(|(_, v)| v).collect();
+        let found: Vec<String> = search(Some(&stock), "quant", Lang::En).into_iter().map(|(_, v)| v).collect();
         assert_eq!(found[0], "Quantainium");
-        assert!(found[1].starts_with('8') && found[1].ends_with("SCU"), "{}", found[1]);
-        assert!(found[2].starts_with("Levski: 6") && found[2].contains("\nArea18: 2"), "{}", found[2]);
-        let none: Vec<String> = search(Some(&stock), "diamant").into_iter().map(|(_, v)| v).collect();
+        assert_eq!(found[1], "8 SCU");
+        assert_eq!(found[2], "Levski: 6 SCU\nArea18: 2 SCU");
+        let none: Vec<String> = search(Some(&stock), "diamant", Lang::En).into_iter().map(|(_, v)| v).collect();
         assert_eq!(none, ["not in stock", NONE, NONE]);
-        assert_eq!(search(None, "gold")[0].1, NONE);
+        assert_eq!(search(None, "gold", Lang::En)[0].1, NONE);
+    }
+
+    /// The number of running contracts is the one of the overlay, not the number of cards.
+    #[test]
+    fn the_contract_count_is_the_one_of_the_overlay() {
+        let text = json!({"version": streamdeck::PROTOCOL, "rev": 1, "auftraege_zahl": 3,
+            "auftraege": [{"titel": "Haul"}, {"titel": "Bounty"}]});
+        let live = map(values(Some(&State::parse(&text.to_string()).expect("state"))));
+        assert_eq!(live[&id("contract.count")], "3");
+        assert_eq!(live[&id("contract.title")], "Haul");
+    }
+
+    /// Touch Portal writes an amount as the stock page does: in the set language, with its separators.
+    #[test]
+    fn the_search_writes_amounts_as_the_stock_page_does() {
+        let stock = json!({"posten": [
+            {"name": "Agricium", "menge": 1234.125, "einheit": "scu", "ort": "Levski"},
+            {"name": "Agricium", "menge": 3.0, "einheit": "stueck", "ort": "Levski"},
+        ]});
+        for (lang, total) in [(Lang::De, "1.234,125 SCU + 3 Stück"), (Lang::En, "1,234.125 SCU + 3 pcs")] {
+            let found = search(Some(&stock), "agri", lang);
+            assert_eq!(found[1].1, total);
+        }
     }
 }

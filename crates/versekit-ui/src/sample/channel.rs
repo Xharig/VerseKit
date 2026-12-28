@@ -52,6 +52,8 @@ pub(super) struct ChannelPages {
     contracts: contract_log::LogData,
     stats: crate::statistics_page::StatsState,
     catalog: Option<blueprint_list::ChannelCatalog>,
+    /// The catalog of the goods of the stock of the unit, which the new connection to the Basetool takes.
+    org_catalog: versekit_core::stock_data::StockData,
 }
 
 impl ChannelPages {
@@ -78,6 +80,7 @@ impl ChannelPages {
             contracts,
             stats: crate::statistics_page::StatsState::of(&read),
             catalog: catalog_supply.map(|supply| blueprint_list::ChannelCatalog::read(&read, supply)),
+            org_catalog: versekit_core::stock_data::StockData::load(|name| read.app_file(name)),
             paths,
         }
     }
@@ -230,7 +233,9 @@ impl SamplePage {
             contracts,
             stats,
             catalog,
+            org_catalog,
         } = pages;
+        self.org_catalog_read = Some(org_catalog);
         self.reload_settings();
         self.blueprints.follow_channel_with(catalog, &mut self.blueprint_view);
         self.stock = stock;

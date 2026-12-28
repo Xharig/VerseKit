@@ -54,6 +54,42 @@ pub fn py_strip(text: &str) -> &str {
     text.trim_matches(py_isspace)
 }
 
+/// The length of the placeholder `text` starts with: `%ls`, `%s`, `%i`, `%d` or `~mission(…)`. A percent sign
+/// in front of a longer word is none.
+fn placeholder_len(text: &str) -> Option<usize> {
+    if text.starts_with("~mission(") {
+        return text.find(')').map(|end| end + 1);
+    }
+    ["%ls", "%s", "%i", "%d"]
+        .iter()
+        .find(|mark| text.strip_prefix(**mark).is_some_and(|after| !after.starts_with(char::is_alphabetic)))
+        .map(|mark| mark.len())
+}
+
+/// A text of the game without the placeholders it left unfilled, and without what only belonged to one: its "'s",
+/// empty brackets, a colon or slash left at an end. A text without a placeholder stays as it is; one that was
+/// nothing else comes back empty.
+pub fn without_placeholders(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut removed = false;
+    while let Some(next) = rest.chars().next() {
+        if let Some(length) = placeholder_len(rest) {
+            removed = true;
+            rest = &rest[length..];
+            rest = rest.strip_prefix("'s").or_else(|| rest.strip_prefix("\u{2019}s")).unwrap_or(rest);
+        } else {
+            kept.push(next);
+            rest = &rest[next.len_utf8()..];
+        }
+    }
+    if !removed {
+        return kept;
+    }
+    let words = kept.replace("()", "").split_whitespace().collect::<Vec<_>>().join(" ");
+    words.trim_matches([':', '/', ' ']).to_string()
+}
+
 /// Like Python's `sum()` over floats since 3.12 (4.12 runs on 3.14): the
 /// sum is compensated (Neumaier), so the last bit is the one Python gives.
 /// A plain sum differs there, and a sort by such sums breaks ties the other way.
@@ -327,5 +363,49 @@ mod tests {
         assert_eq!(title_ascii("MIL"), "Mil");
         assert_eq!(title_ascii("tool"), "Tool");
         assert_eq!(title_ascii(""), "");
+    }
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::without_placeholders;
+
+    /// The wordings of real logs: the game leaves its placeholders in the text.
+    #[test]
+    fn unfilled_placeholders_leave_a_readable_text() {
+        for (raw, shown) in [
+            ("Besiegte Wellen: %ls", "Besiegte Wellen"),
+            ("%ls Wellen besiegt", "Wellen besiegt"),
+            ("%ls Feinde verbleibend", "Feinde verbleibend"),
+            ("Durchsuchte Gebiete: %ls", "Durchsuchte Gebiete"),
+            ("%ls ~mission(Target)'s zerstört", "zerstört"),
+            ("Status vermisster Personen bestätigen: %ls", "Status vermisster Personen bestätigen"),
+            ("Verbleibende Datenpakete finden %ls", "Verbleibende Datenpakete finden"),
+            ("Knoten %ls lokalisieren und zurücksetzen", "Knoten lokalisieren und zurücksetzen"),
+            ("~mission(ResourceType) ~mission(MineableType) scannen: %ls", "scannen"),
+            ("Vanduul besiegen %ls", "Vanduul besiegen"),
+            ("Kisten geliefert: %i/%d", "Kisten geliefert"),
+            ("Ziel %s (%ls) erreichen", "Ziel erreichen"),
+            ("%ls", ""),
+            ("~mission(Target)", ""),
+        ] {
+            assert_eq!(without_placeholders(raw), shown, "{raw:?}");
+        }
+    }
+
+    /// A text without a placeholder stays as it is, a real percent sign too.
+    #[test]
+    fn a_text_without_placeholders_keeps_every_placeholder_free_character() {
+        for text in [
+            "Schild auf 50 % halten",
+            "100% Fracht liefern",
+            "Zur 100%igen Sicherheit",
+            "Deliver the boxes:",
+            "Miller's Rest  anfliegen",
+            "",
+        ] {
+            assert_eq!(without_placeholders(text), text);
+        }
+        assert_eq!(without_placeholders("50 % der %ls Fracht liefern"), "50 % der Fracht liefern");
     }
 }

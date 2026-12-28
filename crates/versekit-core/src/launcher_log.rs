@@ -125,17 +125,40 @@ pub fn open_update(events: &[Event], archive: &Path) -> bool {
     });
     let archive = leading.as_deref().unwrap_or(archive);
     let Some((channel_folder, install)) = folders_of(archive) else { return false };
-    let channel_name = channel_folder.rsplit('\\').next().unwrap_or_default().to_string();
+    // Under Wine the launcher names its folders with drive letters, the archive is a path of this system: an
+    // archive below the `drive_c` of a prefix is also compared with the folder that letter means there.
+    let prefix = drive_c_of(archive).and_then(Path::parent);
+    let is = |folder: &str, target: &str| {
+        folder_key(folder) == target
+            || prefix.and_then(|prefix| wine_folder(prefix, folder)).is_some_and(|here| folder_key(&here) == target)
+    };
+    let channel_name = channel_folder.rsplit('\\').next().unwrap_or_default();
+    open_where(events, channel_name, &channel_folder, &install, &is)
+}
+
+/// The `drive_c` of a Wine prefix that `path` lies below.
+fn drive_c_of(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|folder| folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case("drive_c")))
+}
+
+/// [`open_update`] for the folders of an archive, `is` telling whether a folder of the log is the one given.
+fn open_where(
+    events: &[Event],
+    channel_name: &str,
+    channel_folder: &str,
+    install: &str,
+    is: &dyn Fn(&str, &str) -> bool,
+) -> bool {
     let mut open = false;
     for event in events {
         match event {
             Event::Started(update) => {
-                if folder_key(&update.folder) == install && update.channel.to_lowercase() == channel_name {
+                if is(&update.folder, install) && update.channel.to_lowercase() == channel_name {
                     open = true;
                 }
             }
             Event::Completed(update) => {
-                if folder_key(&update.folder) == channel_folder {
+                if is(&update.folder, channel_folder) {
                     open = false;
                 }
             }
@@ -183,15 +206,8 @@ fn log_folders_with(paths: &Paths, archive: Option<&Path>, machine: Option<&str>
     for base in paths.host.var_set("APPDATA").into_iter().chain(machine) {
         found.push(logs(PathBuf::from(base)));
     }
-    let drive_c = archive.and_then(|archive| {
-        archive.ancestors().find(|folder| folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case("drive_c")))
-    });
-    if let Some(users) = drive_c.map(|drive| drive.join("users"))
-        && let Ok(entries) = std::fs::read_dir(&users)
-    {
-        let mut users: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
-        users.sort();
-        found.extend(users.into_iter().map(|user| logs(user.join("AppData").join("Roaming"))));
+    if let Some(drive_c) = archive.and_then(drive_c_of) {
+        found.extend(logs_of_users(drive_c));
     }
     let mut kept: Vec<PathBuf> = Vec::new();
     for folder in found {
@@ -227,18 +243,55 @@ fn read_events(file: &Path) -> Option<(Vec<Event>, Option<SystemTime>)> {
 /// Whether the launcher is patching `archive` right now ([`open_update`]), as its current log tells; false without
 /// a log, and once the log was not written for [`LAUNCHER_ALIVE`].
 pub fn patching(paths: &Paths, archive: &Path) -> bool {
-    patching_in(&log_folders(paths, Some(archive)), archive)
+    patching_in(&log_folders(paths, Some(archive)), archive) || patching_from_outside(paths, archive)
 }
 
 /// [`patching`] with the log folders given.
 fn patching_in(folders: &[PathBuf], archive: &Path) -> bool {
-    let Some(file) = folders.iter().map(|folder| folder.join(LOG_FILE[2])).find(|file| file.is_file()) else {
-        return false;
-    };
-    let Some((events, modified)) = read_events(&file) else { return false };
+    running_events(folders).is_some_and(|events| open_update(&events, archive))
+}
+
+/// The events of the current log in `folders`, while the launcher still writes it.
+fn running_events(folders: &[PathBuf]) -> Option<Vec<Event>> {
+    let file = folders.iter().map(|folder| folder.join(LOG_FILE[2])).find(|file| file.is_file())?;
+    let (events, modified) = read_events(&file)?;
     let alive =
         modified.and_then(|at| SystemTime::now().duration_since(at).ok()).is_none_or(|since| since < LAUNCHER_ALIVE);
-    alive && open_update(&events, archive)
+    alive.then_some(events)
+}
+
+/// Under Linux the game may lie outside every `drive_c` (another disk, a drive letter of the prefix): nothing in its
+/// path tells the prefix then. Each usual prefix is asked, and the folders its launcher names are compared by where
+/// they really lead.
+fn patching_from_outside(paths: &Paths, archive: &Path) -> bool {
+    if paths.host.flavor != Flavor::Posix || drive_c_of(archive).is_some() {
+        return false;
+    }
+    let real = |folder: &Path| std::fs::canonicalize(folder).ok().map(|real| folder_key(&real.to_string_lossy()));
+    let Some(channel) = archive.parent() else { return false };
+    let (Some(name), Some(install)) = (channel.file_name(), channel.parent()) else { return false };
+    let name = name.to_string_lossy().to_lowercase();
+    // The channel folder may be a link of its own: its name is kept, its place is where it leads.
+    let (Some(channel_folder), Some(install)) = (real(channel), real(install)) else { return false };
+    paths.wine_prefixes().iter().any(|prefix| {
+        let prefix = Path::new(prefix);
+        let is = |folder: &str, target: &str| {
+            wine_folder(prefix, folder).and_then(|here| real(Path::new(&here))).is_some_and(|here| here == target)
+        };
+        running_events(&logs_of_users(&prefix.join("drive_c")))
+            .is_some_and(|events| open_where(&events, &name, &channel_folder, &install, &is))
+    })
+}
+
+/// The launcher's log folders of the users of a `drive_c`, whether they exist or not.
+fn logs_of_users(drive_c: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(drive_c.join("users")) else { return Vec::new() };
+    let mut users: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
+    users.sort();
+    users
+        .into_iter()
+        .map(|user| LOG_FILE[..2].iter().fold(user.join("AppData").join("Roaming"), |path, part| path.join(part)))
+        .collect()
 }
 
 /// The name the launcher gives the build of `archive` with the change number `change` in `channel` ([`build_name`]):
@@ -343,12 +396,7 @@ fn log_places(paths: &Paths, near: Option<&Path>) -> Vec<PathBuf> {
     let mut found = log_folders(paths, near);
     if paths.host.flavor == Flavor::Posix {
         for prefix in paths.wine_prefixes() {
-            let Ok(entries) = std::fs::read_dir(Path::new(&prefix).join("drive_c").join("users")) else { continue };
-            let mut users: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
-            users.sort();
-            for user in users {
-                let logs =
-                    LOG_FILE[..2].iter().fold(user.join("AppData").join("Roaming"), |path, part| path.join(part));
+            for logs in logs_of_users(&Path::new(&prefix).join("drive_c")) {
                 if logs.is_dir() && !found.contains(&logs) {
                     found.push(logs);
                 }
@@ -452,7 +500,23 @@ mod tests {
     const PATCH_END: &str = r#"{ "t":"2026-11-13 13:16:15.164", "[main][info] ": "[CigDataPatcher] Calling progress callback: installer@update-files-inside-p4k-end"  },
 { "t":"2026-11-13 13:16:15.221", "[main][info] ": "[PatcherPhase] Delta update completed (SC LIVE 4.10.3-live.13165946) in C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE"  },
 { "t":"2026-11-13 13:16:15.222", "[main][info] ": "[PatcherPhase] Transfer statistics complete."  },"#;
-    const LIVE: &str = r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k";
+    /// The archive of that channel as the program names it: on Windows the launcher's own path, elsewhere the file in
+    /// the `drive_c` of the Wine prefix.
+    const LIVE: &str = if cfg!(windows) {
+        r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k"
+    } else {
+        "/spiele/prefix/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Data.p4k"
+    };
+
+    #[test]
+    fn a_patch_named_with_the_drive_letter_of_wine_locks_the_archive_of_its_prefix() {
+        let archive =
+            Path::new("/spiele/prefix/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Data.p4k");
+        assert!(open_update(&events(PATCH_START), archive), "started, not ended");
+        assert!(!open_update(&events(&format!("{PATCH_START}\n{PATCH_END}")), archive), "ended");
+        let elsewhere = Path::new("/spiele/prefix/drive_c/Spiele/StarCitizen/LIVE/Data.p4k");
+        assert!(!open_update(&events(PATCH_START), elsewhere), "another folder of the prefix");
+    }
 
     #[test]
     fn the_lines_of_a_patch_are_read_with_channel_build_and_folder() {
@@ -583,7 +647,8 @@ mod tests {
         let logs =
             drive_c.join("users").join("spieler").join("AppData").join("Roaming").join("rsilauncher").join("logs");
         std::fs::create_dir_all(&logs).unwrap();
-        let install = live.parent().unwrap().to_string_lossy().replace('\\', "\\\\");
+        // What the launcher in the prefix writes: its own drive letter.
+        let install = r"C:\\Program Files\\Roberts Space Industries\\StarCitizen";
         let start = format!(
             r#"{{ "t":"2026-11-13 13:08:08.524", "[main][info] ": "[PatcherPhase] Starting delta update (SC LIVE 4.10.3-live.13165946) in {install} (statistics enabled: false)"  }},"#
         );
@@ -693,6 +758,52 @@ mod tests {
         assert_eq!(found(r"C:\..\..\etc"), None, "no way out of the drive");
     }
 
+    /// The game may lie outside every `drive_c`: on another disk that the prefix reaches through a link. The log of
+    /// the prefix still tells a patch of it.
+    #[test]
+    fn a_patch_of_a_game_outside_drive_c_locks_its_archive() {
+        let dir = crate::testdir::Dir::new("launcher-ausserhalb");
+        let home = dir.path().join("home");
+        let text = home.to_string_lossy().replace('\\', "/");
+        let paths = Paths::new(crate::paths::Host::new(
+            crate::pypath::Flavor::Posix,
+            &[("HOME", text.as_str()), ("VERSEKIT_HOME", text.as_str())],
+            &text,
+        ));
+        let prefix = home.join("Games").join("star-citizen");
+        let drive_c = prefix.join("drive_c");
+        let logs =
+            drive_c.join("users").join("spieler").join("AppData").join("Roaming").join("rsilauncher").join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let outside = dir.path().join("platte");
+        let live = outside.join("StarCitizen").join("LIVE");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("Data.p4k"), "x").unwrap();
+        std::fs::create_dir_all(drive_c.join("Program Files")).unwrap();
+        crate::testdir::link_folder(&drive_c.join("Program Files").join("Roberts Space Industries"), &outside);
+        let archive = live.join("Data.p4k");
+
+        let file = logs.join("log.log");
+        std::fs::write(&file, PATCH_START).unwrap();
+        assert!(patching(&paths, &archive), "the patch runs in the prefix that leads there");
+        let other = dir.path().join("anderswo").join("StarCitizen").join("LIVE");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(!patching(&paths, &other.join("Data.p4k")), "another installation");
+        std::fs::write(&file, format!("{PATCH_START}\n{PATCH_END}")).unwrap();
+        assert!(!patching(&paths, &archive), "the patch ended");
+
+        // The channel folder itself may be a link to yet another disk: the end of its patch is seen as well.
+        let third = dir.path().join("dritte").join("Live-Daten");
+        std::fs::create_dir_all(&third).unwrap();
+        std::fs::write(third.join("Data.p4k"), "x").unwrap();
+        std::fs::remove_dir_all(&live).unwrap();
+        crate::testdir::link_folder(&live, &third);
+        std::fs::write(&file, PATCH_START).unwrap();
+        assert!(patching(&paths, &archive), "the patch of the linked channel");
+        std::fs::write(&file, format!("{PATCH_START}\n{PATCH_END}\n")).unwrap();
+        assert!(!patching(&paths, &archive), "the patch of the linked channel ended");
+    }
+
     /// The launcher runs in the Wine prefix of the game: its log is found without the folder of the game being
     /// known, from the usual prefixes.
     #[test]
@@ -769,16 +880,42 @@ mod tests {
         assert!(lines > 0 && !launched.is_empty(), "the launcher of this computer names a folder it installed");
     }
 
+    /// A machine whose launcher names installed folders: its log folder, the folder the games lie below, and the way
+    /// its log writes such a folder. On Windows below the made-up `APPDATA`; elsewhere in a Wine prefix, with the
+    /// prefix's drive letter.
+    fn launching(name: &str) -> (PathBuf, Paths, PathBuf, PathBuf, impl Fn(&Path) -> String) {
+        let (home, paths) = machine(name, cfg!(windows));
+        let (logs, games) = if cfg!(windows) {
+            (home.join("rsilauncher").join("logs"), home.clone())
+        } else {
+            let drive_c = home.join(".wine").join("drive_c");
+            let roaming = drive_c.join("users").join("spieler").join("AppData").join("Roaming");
+            (roaming.join("rsilauncher").join("logs"), drive_c)
+        };
+        std::fs::create_dir_all(&logs).unwrap();
+        let below = games.clone();
+        let logged = move |folder: &Path| {
+            let text = if cfg!(windows) {
+                folder.to_string_lossy().into_owned()
+            } else {
+                let rest = folder.strip_prefix(&below).expect("in the prefix");
+                format!("C:\\{}", rest.to_string_lossy().replace('/', "\\"))
+            };
+            text.replace('\\', "\\\\")
+        };
+        (home, paths, logs, games, logged)
+    }
+
     /// The newest line of a channel wins, whichever log it is in.
     #[test]
     fn the_newest_line_of_a_channel_wins() {
-        let (home, paths) = machine("neueste", true);
-        let games = home.join("Spiele");
+        let (home, paths, logs, root, logged) = launching("neueste");
+        let games = root.join("Spiele");
         let make = |name: &str| {
             let live = games.join(name).join("StarCitizen").join("LIVE");
             std::fs::create_dir_all(&live).unwrap();
             std::fs::write(live.join("Data.p4k"), "x").unwrap();
-            live.to_string_lossy().replace('\\', "\\\\")
+            logged(&live)
         };
         let (old, new) = (make("alt"), make("neu"));
         let line = |when: &str, folder: &str| {
@@ -786,8 +923,6 @@ mod tests {
                 r#"{{ "t":"{when}", "[main][info] ": "[Launcher::launch] Launching Star Citizen LIVE from ({folder})"  }},"#
             )
         };
-        let logs = home.join("rsilauncher").join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join(OLD_LOG_FILE), line("2026-11-01 10:00:00.000", &old)).unwrap();
         std::fs::write(logs.join("log.log"), line("2026-11-13 10:00:00.000", &new)).unwrap();
         let expected = games.join("neu").join("StarCitizen").join("LIVE").to_string_lossy().into_owned();
@@ -805,18 +940,16 @@ mod tests {
     /// The offer: only for another folder of the same channel, and only when the launcher's one is installed.
     #[test]
     fn another_folder_is_offered_only_for_the_channel_of_the_one_set() {
-        let (home, paths) = machine("angebot", true);
-        let real = home.join("Echt").join("StarCitizen").join("LIVE");
-        let old = home.join("Alt").join("StarCitizen").join("LIVE");
+        let (home, paths, logs, root, logged) = launching("angebot");
+        let real = root.join("Echt").join("StarCitizen").join("LIVE");
+        let old = root.join("Alt").join("StarCitizen").join("LIVE");
         for folder in [&real, &old] {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join("Data.p4k"), "x").unwrap();
         }
-        let logs = home.join("rsilauncher").join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
         let line = format!(
             r#"{{ "t":"2026-11-13 10:00:00.000", "[main][info] ": "[Launcher::launch] Launching Star Citizen LIVE from ({})"  }},"#,
-            real.to_string_lossy().replace('\\', "\\\\")
+            logged(&real)
         );
         std::fs::write(logs.join("log.log"), line).unwrap();
         let real_text = real.to_string_lossy().into_owned();

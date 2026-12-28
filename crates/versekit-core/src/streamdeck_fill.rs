@@ -1950,7 +1950,7 @@ mod tests {
         let deck: Vec<String> =
             (0..100).map(|n| format!("v_deck_{n}")).chain((0..50).map(|n| format!("v_held_{n}"))).collect();
         assert_eq!(deck.len(), 150);
-        let (paths, home, file) = world("robert", 7200, maps.as_bytes());
+        let (paths, home, file) = world("pilot", 7200, maps.as_bytes());
         let read = || own_of(&std::fs::read_to_string(&file).expect("file"));
         let missing_now = || deck.iter().filter(|n| missing(n, &read(), &profile)).count();
         assert_eq!(missing_now(), 40 + 21 + 39, "Alt Gr, deleted and without a key count as missing");

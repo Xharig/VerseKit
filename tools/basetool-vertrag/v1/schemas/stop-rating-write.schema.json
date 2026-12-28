@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/stop-rating-write.schema.json",
+  "title": "Stop rating writes",
+  "description": "The bodies and answers of the stop-rating writes. A report names what the member observed, nothing else.",
+  "$defs": {
+    "report": {
+      "type": "object",
+      "description": "Reports one observation of the member.",
+      "if": {
+        "properties": {
+          "scale": {
+            "enum": [
+              "AVAILABILITY"
+            ]
+          }
+        },
+        "required": [
+          "scale"
+        ]
+      },
+      "then": {
+        "required": [
+          "commodity",
+          "side"
+        ],
+        "properties": {
+          "value": {
+            "enum": [
+              100,
+              50,
+              0
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "commodity"
+              ]
+            },
+            {
+              "required": [
+                "side"
+              ]
+            }
+          ]
+        }
+      },
+      "properties": {
+        "scale": {
+          "type": "string",
+          "enum": [
+            "DANGER",
+            "BUGS",
+            "AVAILABILITY"
+          ],
+          "description": "What is rated: the danger of the place the terminal stands at, the bugs of the terminal, or the stock or demand of a commodity there."
+        },
+        "terminal": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The terminal."
+        },
+        "commodity": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The commodity, for AVAILABILITY only."
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "PURCHASE",
+            "SALE"
+          ],
+          "description": "PURCHASE rates the terminal's stock, SALE its demand. For AVAILABILITY only."
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "DANGER and BUGS: 1 to 5. AVAILABILITY: 100 as shown or more, 50 less than shown, 0 nothing there."
+        }
+      },
+      "required": [
+        "scale",
+        "terminal",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "delete": {
+      "type": "object",
+      "description": "Deletes the report the path names; the body is an empty object.",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "reported": {
+      "$ref": "stop-rating-reports.schema.json#/$defs/report",
+      "description": "The stored report."
+    },
+    "deleted": {
+      "type": "object",
+      "description": "The deleted report.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id the report had."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

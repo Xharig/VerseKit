@@ -45,7 +45,7 @@ use crate::{GameData, Language, corrections, list, tech_values};
 
 /// The version of what [`read_stand`] reads; a new one when a list is added or read another way, so that the
 /// comparison of two stands knows the readers differ.
-pub const READER: &str = "archiv-8";
+pub const READER: &str = "archiv-9";
 
 /// Whether the builds of the catalog make stands. Not in the checks of this crate, which build catalogs of invented
 /// archives all the time.
@@ -210,6 +210,20 @@ fn add_forms(game: &GameData, stand: &mut Stand, failed: &mut i64) {
         entries.insert(name.to_string(), fields);
     }
     stand.areas.insert(stands::AREA_FORMS.to_string(), stands::Area { entries });
+    add_record_ids(&forge, stand);
+}
+
+/// The list of the records of items and ships: what a later comparison needs to tell a thing that is new from one
+/// that only has values now. Identifiers without dashes keep the stand small.
+fn add_record_ids(forge: &p4kx_dataforge::DataForge<'_>, stand: &mut Stand) {
+    let entries: BTreeMap<String, stands::Entry> = forge
+        .records()
+        .filter(|record| record.type_name().is_ok_and(|name| name == "EntityClassDefinition"))
+        .map(|record| (record.guid().to_string().replace('-', ""), stands::Entry::new()))
+        .collect();
+    if !entries.is_empty() {
+        stand.areas.insert(versekit_core::change_view::AREA_IDS.to_string(), stands::Area { entries });
+    }
 }
 
 /// The areas of the technical values (`tech_values`): flight, fuel, ammunition, drives, blades.
@@ -277,6 +291,12 @@ fn reputation_root(read: crate::contract_reputation::Contracts) -> Value {
     if !read.enemies.is_empty() {
         root.push((versekit_core::contract_enemies::TABLE_FIELD.into(), Value::Object(read.enemies)));
     }
+    if !read.ladders.is_empty() {
+        root.push(("leitern".into(), Value::Object(read.ladders)));
+    }
+    if !read.ladder_names.is_empty() {
+        root.push(("leiternamen".into(), Value::Object(read.ladder_names)));
+    }
     Value::Object(root)
 }
 
@@ -320,6 +340,7 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
                                 &contracts,
                                 &catalog.shown_keys,
                                 &catalog.offered,
+                                &catalog.offered_at,
                                 &fixes,
                                 &catalog.reward_amounts,
                             ) {

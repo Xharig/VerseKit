@@ -500,7 +500,7 @@ fn a_conflict_on_an_old_name_key_is_resolved_once_more_and_clears() {
     let names = b.local_names();
     b.double.resolve_old_keys(false);
     let sent_before = sent(&b.double, ROUTE_BLUEPRINTS);
-    b.later(3600);
+    b.later(43_200);
     b.pass();
     let state = b.state();
     assert!(object_keys(&state, "conflicts").is_empty(), "{:?}", object_keys(&state, "conflicts"));
@@ -520,7 +520,7 @@ fn the_old_doubles_become_one_and_the_sync_asks_and_sends_nothing() {
     assert_eq!(b.local_names().len(), 10, "each twice: {:?}", b.local_names());
     // The GUID fix links the old keys anew: both keys of each blueprint point at its GUID over there.
     b.double.resolve_old_keys(false);
-    b.later(3600);
+    b.later(43_200);
     b.pass();
     for (key, _, _, guid) in MOVED {
         assert_eq!(link_of(&b.state(), key).as_deref(), Some(guid), "{key}");
@@ -677,6 +677,121 @@ fn seed_all_areas(b: &Bench) {
 }
 
 const ALL_AREAS: [&str; 3] = [SETTING_BLUEPRINTS, SETTING_STOCK, SETTING_SHIPS];
+
+/// The daily limit of the catalog holds back the area that hit it until the time the Basetool names; the other
+/// areas run on and nothing of the waiting one is lost.
+#[test]
+fn over_the_daily_catalog_limit_one_area_waits_and_loses_nothing() {
+    let b = bench("catalog-quota", &ALL_AREAS);
+    seed_all_areas(&b);
+    b.double.fail("/catalog/resolve", 429, "QUOTA_EXCEEDED", Some(50_000), 1);
+    b.pass();
+    let status = b.sync.status().get().1.expect("status");
+    assert_eq!((status.phase, status.code.as_str()), (Phase::Ok, "QUOTA_EXCEEDED"));
+    assert_eq!(b.double.blueprint_names(), ["Corsair Legs"], "the blueprint waits");
+    assert_eq!(b.local_names(), ["Aether Rifle"]);
+    assert_eq!(b.double.ships().len(), 2, "the hangar ran");
+    let posts = b.posts(ROUTE_BLUEPRINTS);
+    b.later(1000);
+    b.pass();
+    assert_eq!(b.sync.status().get().1.expect("status").code, "QUOTA_EXCEEDED");
+    assert_eq!(b.posts(ROUTE_BLUEPRINTS), posts);
+    // Nor after a restart of the program.
+    let double = b.double.clone();
+    let lookups = || double.seen().iter().filter(|line| line.starts_with("POST /catalog/resolve")).count();
+    let before = lookups();
+    let mut b = b;
+    b.restart();
+    b.pass();
+    assert_eq!(b.sync.status().get().1.expect("status").code, "QUOTA_EXCEEDED");
+    assert_eq!(lookups(), before);
+    b.later(50_000);
+    b.pass();
+    assert_eq!(b.double.blueprint_names(), ["Aether Rifle", "Corsair Legs"]);
+    assert_eq!(b.local_names(), ["Aether Rifle", "Corsair Legs"]);
+    assert_eq!(b.sync.status().get().1.expect("status").code, "");
+}
+
+/// After the transition the Basetool turns a catalog route away without its right: that area stops and asks for the
+/// new login, the others run on.
+#[test]
+fn without_the_catalog_right_one_area_stops_and_the_others_run() {
+    let b = bench("catalog-refused", &ALL_AREAS);
+    seed_all_areas(&b);
+    b.double.fail("/catalog/resolve", 403, "SCOPE_MISSING", None, 1);
+    b.pass();
+    let status = b.sync.status().get().1.expect("status");
+    assert_eq!(status.phase, Phase::Ok);
+    assert!(status.catalog_refused);
+    assert_eq!(b.double.blueprint_names(), ["Corsair Legs"]);
+    assert_eq!(b.double.ships().len(), 2, "the hangar ran");
+}
+
+/// A lot held back as refused comes by at every pass: its id is looked up once, not every time.
+#[test]
+fn a_refused_lot_is_not_looked_up_at_every_pass() {
+    let b = bench("catalog-orphan", &[SETTING_STOCK]);
+    b.save_stock(&[raw_row("Iron", 3.0, 0, "Orbituary")], &[]);
+    b.pass();
+    // The name still resolves to the id the change is refused under.
+    b.double.refuse_material("Iron", "UNMATCHED");
+    b.save_stock(&[raw_row("Iron", 5.0, 0, "Orbituary")], &[]);
+    b.pass();
+    b.pass();
+    b.pass();
+    let lookups = b.posts("/catalog/resolve");
+    for _ in 0..5 {
+        b.later(60);
+        b.pass();
+    }
+    assert_eq!(b.posts("/catalog/resolve"), lookups);
+}
+
+/// The day of the end of the transition comes from the service document, and only while a right is missing.
+#[test]
+fn the_new_login_for_the_catalog_rights_is_named_with_the_day_of_the_service_document() {
+    let b = bench("catalog-hint", &[SETTING_SHIPS]);
+    let until = |b: &Bench| {
+        b.pass();
+        b.sync.status().get().1.expect("status").catalog_until.clone()
+    };
+    assert_eq!(until(&b), None, "no end announced");
+    b.double.end_catalog_transition("2027-03-21T00:00:00Z");
+    assert_eq!(until(&b).as_deref(), Some("2027-03-21"));
+    b.double.end_catalog_transition("2027-06-01T00:00:00Z");
+    assert_eq!(until(&b).as_deref(), Some("2027-06-01"));
+    b.double.set_rights(&["exchange.hangar.read", "exchange.hangar.write", "exchange.catalog.ships.read"]);
+    assert_eq!(until(&b), None, "the right is there");
+}
+
+/// What the catalog does not know falls due together again, so it costs one request and not one each.
+#[test]
+fn misses_of_the_catalog_are_asked_again_in_one_request() {
+    use versekit_core::basetool::feed::{RESOLVE_AGAIN, resolve_refs};
+    let b = bench("catalog-batch", &[SETTING_STOCK]);
+    let conn = b.double.connection(Arc::new(start_time));
+    let item = |name: &str| (name.to_string(), Value::Object(vec![("name".into(), Value::str(name))]));
+    let mut cache = Map::new();
+    let asked = || b.double.seen().iter().filter(|line| line.starts_with("POST /catalog/resolve")).count();
+    // Without the sync nothing has logged the connection in; the stand-in takes any refresh token.
+    conn.secrets().save(versekit_core::basetool::secrets::REFRESH_SECRET, "R").expect("token");
+    resolve_refs(&conn, "ITEM", &[item("one")], &mut cache, 0.0).expect("first");
+    let both = [item("one"), item("two")];
+    resolve_refs(&conn, "ITEM", &both, &mut cache, 100.0).expect("second");
+    assert_eq!(asked(), 2);
+    resolve_refs(&conn, "ITEM", &both, &mut cache, RESOLVE_AGAIN + 10.0).expect("not due");
+    resolve_refs(&conn, "ITEM", &both, &mut cache, RESOLVE_AGAIN + 110.0).expect("due");
+    assert_eq!(asked(), 3, "one request for both");
+    // A client with a smaller daily limit asks less often.
+    let doc = |limit: i64| {
+        let limits = Value::Object(vec![("catalogTransfersPerDay".into(), Value::int(limit))]);
+        vec![("limits".to_string(), limits)]
+    };
+    conn.note_limits(&doc(2));
+    assert_eq!(conn.resolve_again(), 259_200.0);
+    conn.note_limits(&doc(100));
+    assert_eq!(conn.resolve_again(), RESOLVE_AGAIN);
+}
 
 #[test]
 fn a_guard_of_zero_fetches_in_every_area_and_sends_from_none() {
@@ -2461,4 +2576,222 @@ fn a_loaner_change_carries_the_place_and_goes_again_under_its_key_when_busy() {
     let matrix = read_matrix(&conn).expect("matrix");
     assert_eq!((matrix.items.len(), matrix.possible.len()), (1, 2));
     assert_eq!(matrix.items[0].loaners, ["bt-loaner"]);
+}
+
+// ----------------------------------------------------- the same ship under two writings
+
+/// The names the Basetool gives the types of the hangar below.
+const THERE: [&str; 7] = [
+    "Aegis Idris-P",
+    "Kruger L-22 Alpha Wolf",
+    "RSI Ursa Medivac",
+    "Anvil C8R Pisces Rescue",
+    "Anvil F8C Lightning",
+    "Mirai Razor EX",
+    "Arrastra",
+];
+
+fn pledge(name: &str, maker: &str, kurz: &str) -> Value {
+    let mut entry = ship(name, maker, "pledge");
+    if let Value::Object(pairs) = &mut entry {
+        map_set(pairs, "kurz", Value::str(kurz));
+    }
+    entry
+}
+
+fn pledged_ships() -> Vec<Value> {
+    vec![
+        pledge("Idris-P Frigate", "Aegis Dynamics", "AEGS_Idris_P"),
+        pledge("L-22 Alpha Wolf", "Kruger Intergalactic", "KRIG_L_22_Alpha_Wolf"),
+        pledge("Ursa Medivac", "Roberts Space Industries", "RSI_Ursa"),
+        pledge("C8R Pisces", "Anvil Aerospace", "ANVL_C8R_Pisces"),
+        pledge("F8C Lightning", "", "ANVL_Lightning_F8C"),
+        pledge("Razor EX", "Musashi Industrial & Starflight Concern", "MISC_Razor_EX"),
+        pledge("Arrastra", "Roberts Space Industries", "RSI_Arrastra"),
+        pledge("Gladius Valiant", "Aegis Dynamics", "AEGS_Gladius"),
+    ]
+}
+
+/// The types over there, each with one ship of the member. The Basetool finds them by their class too; the Valiant
+/// carries the class of the Gladius.
+fn ships_over_there(b: &Bench) {
+    for name in THERE.into_iter().chain(["Aegis Gladius"]) {
+        b.double.add_ship(name, None, months(12), "");
+    }
+    for (name, kurz) in THERE.into_iter().chain(["Aegis Gladius"]).zip([
+        "AEGS_Idris_P",
+        "KRIG_L_22_Alpha_Wolf",
+        "RSI_Ursa",
+        "ANVL_C8R_Pisces",
+        "ANVL_Lightning_F8C",
+        "MISC_Razor_EX",
+        "RSI_Arrastra",
+        "AEGS_Gladius",
+    ]) {
+        b.double.add_ship_record(&format!("bt-ship-{}", name.to_lowercase().replace(' ', "-")), kurz);
+    }
+}
+
+fn hangar_names(b: &Bench) -> Vec<String> {
+    let mut names: Vec<String> = b
+        .hangar_ships()
+        .iter()
+        .filter_map(|s| s.iter().find(|(k, _)| k == "name").and_then(|(_, v)| v.as_str()).map(str::to_string))
+        .collect();
+    names.sort();
+    names
+}
+
+fn ops_of_kind(b: &Bench, kind: &str) -> usize {
+    b.double
+        .ops_sent(ROUTE_SHIPS)
+        .iter()
+        .flatten()
+        .filter(|op| op.get("op").and_then(Value::as_str) == Some(kind))
+        .count()
+}
+
+#[test]
+fn a_ship_the_basetool_writes_differently_is_linked_and_not_taken_in_again() {
+    let b = bench("ships-writings", &[SETTING_SHIPS]);
+    ships_over_there(&b);
+    let mut entries = pledged_ships();
+    // What earlier passes took in beside the bought entries, with the variant that is a ship of its own.
+    for name in THERE.into_iter().take(6).chain(["Aegis Gladius"]) {
+        entries.push(ship(name, "", "basetool"));
+    }
+    b.save_hangar(entries);
+    b.pass();
+    let mut wanted: Vec<String> = [
+        "Aegis Gladius",
+        "Arrastra",
+        "C8R Pisces",
+        "F8C Lightning",
+        "Gladius Valiant",
+        "Idris-P Frigate",
+        "L-22 Alpha Wolf",
+        "Razor EX",
+        "Ursa Medivac",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    assert_eq!(hangar_names(&b), wanted);
+    let counts = b.counts("ships");
+    assert_eq!((count(&counts, "linked"), count(&counts, "created"), count(&counts, "taken")), (8, 0, 0), "{counts:?}");
+    assert_eq!((ops_of_kind(&b, "remove"), ops_of_kind(&b, "upsert")), (0, 0), "nothing made, nothing removed");
+    assert_eq!(b.double.ships().len(), 8);
+    // The Valiant is another ship: the Basetool is not asked to take it for the Gladius.
+    assert_eq!(count(&counts, "unresolved"), 1, "{counts:?}");
+    b.pass();
+    let sent = b.double.bodies().len();
+    b.pass();
+    wanted.sort();
+    assert_eq!((b.double.bodies().len(), hangar_names(&b)), (sent, wanted), "steady");
+    assert_eq!(ships_state(&b, "local_removed"), Value::Object(Map::new()));
+}
+
+/// The double was the linked one: the link goes over to the bought entry, nothing is removed or made over there.
+#[test]
+fn the_link_of_a_double_goes_over_to_the_bought_entry() {
+    let mut b = bench("ships-double-linked", &[SETTING_SHIPS]);
+    b.double.add_ship("Aegis Idris-P", None, months(12), "");
+    b.pass();
+    b.pass();
+    let linked = b.double.ships()[0].external.clone().expect("the taken ship is linked");
+    let taken = b.hangar_ships();
+    assert_eq!(hangar_names(&b), ["Aegis Idris-P"]);
+    // Now the pledge is imported beside it.
+    let mut entries: Vec<Value> = taken.into_iter().map(Value::Object).collect();
+    entries.push(pledge("Idris-P Frigate", "Aegis Dynamics", "AEGS_Idris_P"));
+    b.save_hangar(entries);
+    b.restart();
+    b.pass();
+    b.pass();
+    assert_eq!(hangar_names(&b), ["Idris-P Frigate"]);
+    let ships = b.double.ships();
+    assert_eq!(ships.len(), 1);
+    assert_eq!(ships[0].external.as_deref(), Some(linked.as_str()), "the link stays as it is over there");
+    assert_eq!((ops_of_kind(&b, "remove"), count(&b.counts("ships"), "created")), (0, 0));
+    assert_eq!(ships_state(&b, "local_removed"), Value::Object(Map::new()), "no removal is asked for");
+    let entry = &b.hangar_ships()[0];
+    assert_ne!(external_of(entry), "", "it goes by the linked identifier");
+    assert_eq!(external_of(entry), linked);
+    let sent = b.double.bodies().len();
+    b.pass();
+    assert_eq!(b.double.bodies().len(), sent, "steady");
+}
+
+/// An answer remembered as another name before the writings counted as one is asked again at once.
+#[test]
+fn a_remembered_other_name_is_asked_again() {
+    let mut b = bench("ships-asked-again", &[SETTING_SHIPS]);
+    b.double.add_ship_type_name("bt-arrastra", "Arrastra");
+    b.save_hangar(vec![ship("Gladius", "Aegis Dynamics", "pledge")]);
+    b.pass();
+    b.double.add_ship_record("bt-arrastra", "RSI_Arrastra");
+    b.save_hangar(vec![pledge("Arrastra", "Roberts Space Industries", "RSI_Arrastra")]);
+    let ext = external_of(&ship_entry("Arrastra", "Roberts Space Industries"));
+    let store = b.paths.app_file("x");
+    let file = std::fs::read_dir(std::path::Path::new(&store).parent().expect("parent"))
+        .expect("folder")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            name.starts_with("basetool-") && name.ends_with(".json") && !name.contains(".bak")
+        })
+        .expect("the state file");
+    let text = std::fs::read_to_string(&file).expect("state");
+    let mut state = versekit_core::jsonio::loads(&text).expect("JSON");
+    let old = Value::Object(vec![("status".into(), Value::str("other_name")), ("at".into(), Value::Float(9.9e9))]);
+    if let Value::Object(root) = &mut state
+        && let Some((_, Value::Object(ships))) = root.iter_mut().find(|(k, _)| k == "ships")
+        && let Some((_, Value::Object(resolved))) = ships.iter_mut().find(|(k, _)| k == "resolved")
+    {
+        map_set(resolved, &ext, old);
+    } else {
+        panic!("no resolved in {text}");
+    }
+    std::fs::write(&file, versekit_core::jsonio::dumps(&state, None, false)).expect("state");
+    b.restart();
+    b.pass();
+    assert_eq!(count(&b.counts("ships"), "unresolved"), 0, "{:?}", b.counts("ships"));
+}
+
+/// A ship linked now that has no own name here keeps the one it has over there, and takes it.
+#[test]
+fn linking_a_ship_does_not_delete_its_name_over_there() {
+    let b = bench("ships-link-name", &[SETTING_SHIPS]);
+    game_with_ship_names(&b);
+    b.double.add_ship("Aegis Avenger Titan", None, months(12), "Bob");
+    b.double.add_ship_record("bt-ship-avenger", "AEGS_Avenger_Titan");
+    b.save_hangar(vec![pledge("Avenger Titan", "Aegis Dynamics", "AEGS_Avenger_Titan")]);
+    for _ in 0..3 {
+        b.pass();
+    }
+    assert_eq!(ops_of_kind(&b, "link"), 1);
+    assert_eq!(b.double.ships()[0].name, "Bob", "{:?}", b.double.ops_sent(ROUTE_SHIPS));
+    let names = versekit_core::asop::load(&b.paths.app_file(versekit_core::asop::FILE));
+    assert_eq!(versekit_core::asop::entry(&names, TITAN_KEY).0, "Bob");
+}
+
+/// Both the double and the bought entry are linked, each with a ship of its own over there: both stay there.
+#[test]
+fn a_double_linked_beside_the_bought_entry_is_not_asked_to_be_removed() {
+    let b = bench("ships-both-linked", &[SETTING_SHIPS]);
+    let bought = external_of(&ship_entry("Idris-P Frigate", "Aegis Dynamics"));
+    b.double.add_ship("Aegis Idris-P", Some("vk-double"), months(12), "");
+    b.double.add_ship("Aegis Idris-P", Some(&bought), months(12), "");
+    let mut double = ship("Aegis Idris-P", "", "basetool");
+    if let Value::Object(pairs) = &mut double {
+        map_set(pairs, "kennung", Value::str("vk-double"));
+    }
+    b.save_hangar(vec![ship("Idris-P Frigate", "Aegis Dynamics", "pledge"), double]);
+    for _ in 0..3 {
+        b.pass();
+    }
+    assert_eq!(hangar_names(&b), ["Idris-P Frigate"]);
+    assert_eq!(external_of(&b.hangar_ships()[0]), bought, "its own link stays its own");
+    assert_eq!((b.double.ships().len(), ops_of_kind(&b, "remove")), (2, 0));
+    assert_eq!(ships_state(&b, "local_removed"), Value::Object(Map::new()), "no removal is asked for");
 }

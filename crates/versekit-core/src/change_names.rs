@@ -76,7 +76,7 @@ impl Names {
         // A key the stored names lack is looked up in the `global.ini` that counts.
         if let Some(bytes) = crate::game_ini::ini_file(paths).and_then(|path| std::fs::read(path).ok()) {
             for (key, text) in Names::parse(&decode_ignore(&bytes)).texts {
-                let text = clean(&text);
+                let text = from_game(&text);
                 if !text.is_empty() {
                     names.texts.entry(key).or_insert(text);
                 }
@@ -94,6 +94,11 @@ impl Names {
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty()
     }
+}
+
+/// The name in a line of the `global.ini` that counts, without what this program writes behind a title.
+fn from_game(text: &str) -> String {
+    clean(&crate::injection::form::strip_form(text, crate::injection::form::Fallback::Full))
 }
 
 /// A text of the `global.ini` without the star in front and without tags of emphasis or colour (`<EM4>…</EM4>`).
@@ -138,6 +143,14 @@ mod tests {
         assert_eq!(names.resolve("item_Name_dup"), Some("First"), "the first line of a key counts");
         assert_eq!(names.resolve("item_Name_unknown"), None);
         assert_eq!(names.resolve("empty_key"), None, "no text, no name");
+    }
+
+    #[test]
+    fn a_title_of_the_game_loses_the_additions_of_this_program() {
+        assert_eq!(from_game("Haul the Cargo <EM4>[+150 XP]</EM4>"), "Haul the Cargo");
+        assert_eq!(from_game("Hunt <EM4>[BP +500 XP]</EM4>"), "Hunt");
+        assert_eq!(from_game("Hunt <EM4>[BP]</EM4> <EM4>(+200/400 Ruf)</EM4>"), "Hunt");
+        assert_eq!(from_game("Morozov [Mk2]"), "Morozov [Mk2]");
     }
 
     #[test]

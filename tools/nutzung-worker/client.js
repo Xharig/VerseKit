@@ -116,6 +116,7 @@ const SEITEN = [
   { id: 'wachstum-aktiv', gruppe: 'Wachstum', label: 'Aktive je Tag und Woche', hint: 'Kurven mit Vorzeitraum und Versionsmarken.', karten: ['active'] },
   { id: 'wachstum-bleiben', gruppe: 'Wachstum', label: 'Bleiben sie?', hint: 'Startwochen und wer wiederkommt.', karten: ['staying'] },
   { id: 'wachstum-herkunft', gruppe: 'Wachstum', label: 'Woher kommen Neue?', hint: 'Kanäle und Länder.', karten: ['origin', 'countries'] },
+  { id: 'wachstum-github', gruppe: 'Wachstum', label: 'GitHub-Besucher', hint: 'Aufrufe des Repos bei GitHub, woher sie kommen.', karten: ['github'] },
   { id: 'updates-annahme', gruppe: 'Updates', label: 'Update-Annahme', hint: 'Wie schnell Updates ankommen.', karten: ['updates'] },
   { id: 'updates-meldungen', gruppe: 'Updates', label: 'Meldungen je Version', hint: 'Wer läuft gerade mit welcher Version.', karten: ['reports'] },
   { id: 'updates-downloads', gruppe: 'Updates', label: 'Downloads je Version', hint: 'GitHub-Zahlen je Reihe, aufklappbar.', karten: ['downloads'] },
@@ -743,6 +744,43 @@ function origin(parent, c) {
   notLinked(b);
 }
 
+// Besucher des Repos bei GitHub. Tage aus github_tage; Quellen und Seiten aus dem
+// jüngsten Abruf (Summe der 14 Tage davor, nie über Abrufe addiert).
+const githubRows = (c, art) => ((c.d.github || {}).herkunft || []).filter((r) => r.art === art);
+const visitText = (r) => int(r.aufrufe) + (r.aufrufe === 1 ? ' Aufruf' : ' Aufrufe') + ' · ' + int(r.personen) + (r.personen === 1 ? ' Person' : ' Personen');
+function github(parent, c) {
+  const g = c.d.github || { schluessel: false, tage: [], herkunft: [], zuletzt: null, fehler: null };
+  const b = card(parent, 'github', 'Besucher bei GitHub', 'Zahlen, die GitHub selbst zum Repo zählt (Traffic), nur github.com, nicht die Webseite und nicht die Downloads. Geholt einmal am Tag; GitHub hält 14 Tage vor, hier bleiben sie. Der jüngste Tag wird beim nächsten Abruf noch berichtigt. Personen zählt GitHub je Tag: Wer an zwei Tagen kommt, zählt zweimal, darum steht hier der Schnitt je Tag und keine Summe. Quellen und Seiten sind die zehn häufigsten der 14 Tage vor dem Abruf.', true);
+  if (!g.schluessel) para(b, 'nichtverknuepft', 'Kein GitHub-Schlüssel hinterlegt: Es kommen keine neuen Zahlen dazu.');
+  else if (g.fehler !== null) para(b, 'nichtverknuepft', 'Der letzte Abruf bei GitHub ist fehlgeschlagen' + (g.fehler ? ' (Antwort ' + g.fehler + ')' : '') + '. Der nächste stündliche Lauf versucht es wieder.');
+  const byDay = {};
+  for (const r of g.tage) byDay[r.tag] = r;
+  const have = c.days.filter((t) => byDay[t]);
+  if (!have.length) { empty(b, 'Für diesen Zeitraum liegen keine Zahlen von GitHub vor.'); }
+  else {
+    const sum = have.reduce((n, t) => n + byDay[t].aufrufe, 0);
+    const mean = have.reduce((n, t) => n + byDay[t].personen, 0) / have.length;
+    const before = c.prev.filter((t) => byDay[t]);
+    const tr = before.length === c.prev.length && have.length === c.days.length
+      ? trend(sum, before.reduce((n, t) => n + byDay[t].aufrufe, 0)) : null;
+    tiles(b, [
+      tile('Aufrufe', int(sum), tr, 'So oft wurden Seiten des Repos bei GitHub aufgerufen, an ' + dayWord(have.length) + ' des Zeitraums.'),
+      tile('Personen je Tag', num1(mean), null, 'So viele verschiedene Besucher zählt GitHub im Schnitt an einem Tag.'),
+    ], 'zwei');
+    lineChart(b, c.days, [
+      { name: 'Aufrufe', color: C_ALL, values: c.days.map((t) => (byDay[t] ? byDay[t].aufrufe : null)), fill: true },
+      { name: 'Personen', color: C_WIN, values: c.days.map((t) => (byDay[t] ? byDay[t].personen : null)) },
+    ], 'Aufrufe und Personen bei GitHub je Tag', { marks: c.marksIn(c.days) });
+  }
+  for (const [art, title] of [['quelle', 'Woher sie kommen'], ['seite', 'Meistbesuchte Seiten']]) {
+    const rows = githubRows(c, art);
+    if (!rows.length) continue;
+    b.appendChild($('h4', { text: title + ' · 14 Tage vor dem ' + short(rows[0].tag) }));
+    rowList(b, 'github-' + art, rows.map((r) => ({ label: r.name, v: r.aufrufe, text: visitText(r) })));
+  }
+  notLinked(b);
+}
+
 // Länder: Nutzer je Tag (mit Filter) und Downloads über die Kurzlinks.
 function countries(parent, c) {
   const { d, days, inSpan, rows } = c;
@@ -1014,8 +1052,18 @@ function pluginFigures(c) {
   return { sd: one('sd_verbunden'), tp: one('tp_verbunden'), base };
 }
 
+// Fassungen ohne die vierte Zahl (den Baustand): gleiche Fassungen zählen zusammen, die häufigste zuerst.
+function pluginVersions(rows) {
+  const m = {};
+  for (const [version, n] of rows) {
+    const short = String(version).split('.').slice(0, 3).join('.');
+    m[short] = (m[short] || 0) + n;
+  }
+  return Object.entries(m).sort((x, y) => y[1] - x[1]);
+}
+
 function plugins(parent, c) {
-  const b = card(parent, 'plugins', 'Stream Deck und Touch Portal', 'Zählt, wie viele Installationen an einem Tag ein verbundenes Plugin hatten: Das Programm meldet nur „Plugin war verbunden: ja oder nein“ und die Fassung des Stream-Deck-Plugins, ohne Kennung und ohne Gerätedaten. Anteil = ja durch (ja + nein) aller Meldungen, die das Feld tragen (ab VerseKit 5.12). Meldungen ohne das Feld zählen als unbekannt, nicht als nein. „Je Tag“ = ja geteilt durch die Tage mit Angabe. Wird getrennt von System und Version gezählt.', true);
+  const b = card(parent, 'plugins', 'Stream Deck und Touch Portal', 'Zählt, wie viele Installationen ein verbundenes Plugin hatten: am Tag der Meldung oder im Lauf davor, weil die Meldung schon beim Start hinausgeht. Das Programm meldet nur „Plugin war verbunden: ja oder nein“ und die Fassung des Stream-Deck-Plugins, ohne Kennung und ohne Gerätedaten. Anteil = ja durch (ja + nein) aller Meldungen, die das Feld tragen (ab VerseKit 5.12). Meldungen ohne das Feld zählen als unbekannt, nicht als nein. „Je Tag“ = ja geteilt durch die Tage mit Angabe. Wird getrennt von System und Version gezählt.', true);
   const f = pluginFigures(c);
   const share = (p) => (p.anteil === null ? NONE : pct0(p.anteil));
   const perDay = (p) => (p.jeTag === null ? NONE : num1(p.jeTag));
@@ -1029,10 +1077,10 @@ function plugins(parent, c) {
     tile('Ohne Angabe', f.base ? pct0(f.sd.unbekannt / f.base) : NONE, null,
       'Meldungen von Fassungen vor der Angabe zählen als unbekannt, nicht als „nein“. Sie sinken, je mehr Leute aktualisieren.'),
   ], 'drei');
-  const versions = traitShare(c, 'sd_version');
+  const versions = pluginVersions(traitShare(c, 'sd_version'));
   const total = versions.reduce((x, r) => x + r[1], 0);
-  para(b, 'hinweis', 'Fassungen des Stream-Deck-Plugins (Anteil an den Meldungen mit verbundenem Plugin und bekannter Fassung):');
-  if (versions.length) bars(b, 'sd_version', versions, (v) => (total ? Math.round((v / total) * 100) + ' %' : NONE));
+  para(b, 'hinweis', 'Fassungen des Stream-Deck-Plugins (Anzahl der Meldungen und Anteil an den Meldungen mit verbundenem Plugin und bekannter Fassung):');
+  if (versions.length) bars(b, 'sd_version', versions, (v) => v.toLocaleString('de-DE') + ' · ' + (total ? Math.round((v / total) * 100) + ' %' : NONE));
   else para(b, 'hinweis', 'Noch keine Daten (ab VerseKit 5.12).');
   notLinked(b);
 }
@@ -1208,13 +1256,16 @@ function rawRows(c) {
   for (const k of Object.keys(WINDOW_STEPS)) add('Fensterdauer', WINDOW_STEPS[k], fw[k] || 0, int(fw[k] || 0) + ' mal');
   for (const r of releaseRows(c.d)) add('Download', r.tag + ' · ' + short(String(r.am)) + (r.weg ? ' · gelöscht' : ''), r.gesamt,
     int(r.gesamt) + ' (' + r.windows + ' W · ' + r.linux + ' L)');
+  for (const [art, liste] of [['quelle', 'GitHub-Quelle'], ['seite', 'GitHub-Seite']]) {
+    for (const r of githubRows(c, art)) add(liste, r.name, r.aufrufe, visitText(r));
+  }
   for (const v of versionShares(c.d.tage, c.days, lastDays(today, 7), c.marks)) add('Meldungen', v.version, v.n,
     int(v.n) + ' (' + (v.anteil === null ? NONE : pct0(v.anteil)) + ')');
   return out;
 }
 
 function raw(parent, c) {
-  const b = card(parent, 'raw', 'Alle Rohdaten', 'Seiten, Wege, Klicks, Fehlgriffe, Suche, Handlungen, Ereignisse, Fensterdauer, Downloads und Meldungen je Version, alles im gewählten Zeitraum (Downloads: alle). Suchen filtert sofort, ein Klick auf den Spaltenkopf sortiert. Nicht mit System und Version verknüpft.', true);
+  const b = card(parent, 'raw', 'Alle Rohdaten', 'Seiten, Wege, Klicks, Fehlgriffe, Suche, Handlungen, Ereignisse, Fensterdauer, Downloads und Meldungen je Version, alles im gewählten Zeitraum (Downloads: alle; GitHub-Quellen und -Seiten: letzter Abruf). Suchen filtert sofort, ein Klick auf den Spaltenkopf sortiert. Nicht mit System und Version verknüpft.', true);
   const all = rawRows(c);
   const input = $('input', { type: 'search', id: 'roh-q', 'data-key': 'roh:q', placeholder: 'z. B. Bauplan, Lager, 5.9', autocomplete: 'off' });
   input.value = ui.q;
@@ -1238,7 +1289,7 @@ function raw(parent, c) {
   notLinked(b);
 }
 
-const CARDS = { start: startCard, startActive: (p, c) => active(p, c, true), startDownloads: (p, c) => downloads(p, c, true), running, active, staying, origin, countries, updates, reports, downloads,
+const CARDS = { start: startCard, startActive: (p, c) => active(p, c, true), startDownloads: (p, c) => downloads(p, c, true), running, active, staying, origin, countries, github, updates, reports, downloads,
   features, who, languages, modules, plugins, pages, actions, stumbling, clicks, misses, search, raw };
 
 // ------------------------------------------------------------ Seitenleiste

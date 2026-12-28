@@ -96,6 +96,7 @@ const SEITE_CSS = `
 .kpis{display:grid;gap:1px;background:var(--linie)}
 .kpis.fuenf{grid-template-columns:repeat(5,minmax(0,1fr))}
 .kpis.zwei{grid-template-columns:repeat(2,minmax(0,1fr))}
+.inhalt h4{margin:18px 0 8px;font-size:14px;font-weight:600}
 .kpis.vier{grid-template-columns:repeat(4,minmax(0,1fr))}
 .kpi{background:var(--feld);padding:18px 20px 16px}
 .kpi .v{font-size:36px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}

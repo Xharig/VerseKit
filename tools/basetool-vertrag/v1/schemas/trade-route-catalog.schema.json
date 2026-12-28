@@ -1,0 +1,436 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-catalog.schema.json",
+  "title": "Trade-route catalogue",
+  "description": "What a trade-route request can name, the same for every member: no price, no stock, no rating. Every list is sorted by name. An enum value a client does not know counts as UNKNOWN. Its strong ETag covers the whole document; a name or a ship type can change under the same `dataVersion`.",
+  "type": "object",
+  "properties": {
+    "dataVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "The data version the catalogue belongs to."
+    },
+    "starSystems": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/starSystem"
+      },
+      "description": "The star systems."
+    },
+    "jumpConnections": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/jumpConnection"
+      },
+      "description": "The jump connections; a request names one by its two star systems."
+    },
+    "terminals": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/terminal"
+      },
+      "description": "The commodity terminals."
+    },
+    "categories": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/category"
+      },
+      "description": "The commodity categories, a tree by `parentBt`."
+    },
+    "commodities": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/commodity"
+      },
+      "description": "The commodities."
+    },
+    "shipTypes": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/shipType"
+      },
+      "description": "The ship types that can fly a route."
+    },
+    "quantumDrives": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/quantumDrive"
+      },
+      "description": "The quantum drives a request can choose."
+    }
+  },
+  "required": [
+    "dataVersion",
+    "starSystems",
+    "jumpConnections",
+    "terminals",
+    "categories",
+    "commodities",
+    "shipTypes",
+    "quantumDrives"
+  ],
+  "$defs": {
+    "starSystem": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        }
+      },
+      "required": [
+        "bt",
+        "name"
+      ]
+    },
+    "jumpConnection": {
+      "type": "object",
+      "properties": {
+        "ends": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/jumpEnd"
+          },
+          "description": "Its two ends."
+        },
+        "largestShipSize": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "TINY",
+            "XS",
+            "S",
+            "M",
+            "L",
+            "XL",
+            null
+          ],
+          "description": "The largest ship size that passes; TINY admits no ship of a landing pad size. Null when unknown."
+        }
+      },
+      "required": [
+        "ends",
+        "largestShipSize"
+      ]
+    },
+    "jumpEnd": {
+      "type": "object",
+      "properties": {
+        "systemBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The star system."
+        },
+        "gateway": {
+          "$ref": "trade-place.schema.json",
+          "description": "The gateway."
+        }
+      },
+      "required": [
+        "systemBt",
+        "gateway"
+      ]
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        },
+        "place": {
+          "$ref": "trade-place.schema.json",
+          "description": "The place it stands at."
+        },
+        "starSystemBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "Its star system; null when unknown."
+        },
+        "locationKind": {
+          "type": "string",
+          "enum": [
+            "SPACE_STATION",
+            "CITY",
+            "OUTPOST",
+            "OTHER"
+          ],
+          "description": "The kind of place."
+        },
+        "loadingModes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "enum": [
+              "AUTO_LOAD",
+              "LOADING_DOCK",
+              "FREIGHT_ELEVATOR"
+            ]
+          },
+          "description": "The ways to load cargo there."
+        },
+        "maxBoxScu": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The largest box it handles, in SCU; null when unknown."
+        },
+        "refuelling": {
+          "type": "boolean",
+          "description": "Whether ships can refuel there."
+        },
+        "armistice": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether it lies in an armistice zone; null when unknown."
+        },
+        "monitored": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether it is monitored; null when unknown."
+        }
+      },
+      "required": [
+        "bt",
+        "name",
+        "place",
+        "starSystemBt",
+        "locationKind",
+        "loadingModes",
+        "maxBoxScu",
+        "refuelling",
+        "armistice",
+        "monitored"
+      ]
+    },
+    "category": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        },
+        "parentBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "The category above it; null at the top."
+        }
+      },
+      "required": [
+        "bt",
+        "name",
+        "parentBt"
+      ]
+    },
+    "commodity": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        },
+        "categoryBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "Its category; null without one."
+        },
+        "illegal": {
+          "type": "boolean",
+          "description": "Whether trading it is illegal."
+        },
+        "warnings": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "enum": [
+              "VOLATILE_IN_QUANTUM_TRAVEL",
+              "VOLATILE_OVER_TIME",
+              "EXPLOSIVE",
+              "BUGGY"
+            ]
+          },
+          "description": "What to mind when hauling it."
+        }
+      },
+      "required": [
+        "bt",
+        "name",
+        "categoryBt",
+        "illegal",
+        "warnings"
+      ]
+    },
+    "shipType": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        },
+        "scu": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Its cargo hold, in SCU."
+        },
+        "defaultDriveBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "The quantum drive it leaves the factory with; null when unknown. It may be missing from `quantumDrives`."
+        }
+      },
+      "required": [
+        "bt",
+        "name",
+        "scu",
+        "defaultDriveBt"
+      ]
+    },
+    "quantumDrive": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id; the `bt` of a reference in a request."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Its size; null when unknown."
+        },
+        "itemClass": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "MILITARY",
+            "CIVILIAN",
+            "INDUSTRIAL",
+            "STEALTH",
+            "COMPETITION",
+            null
+          ],
+          "description": "Its component class; null when unknown."
+        },
+        "grade": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 20,
+          "description": "Its grade; null when unknown."
+        }
+      },
+      "required": [
+        "bt",
+        "name",
+        "size",
+        "itemClass",
+        "grade"
+      ]
+    }
+  }
+}

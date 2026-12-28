@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-place.schema.json",
+  "title": "Trade place",
+  "description": "A place of a trade route: the leaves of a location reference, so it resolves like any other location, and the place's English starmap name.",
+  "allOf": [
+    {
+      "$ref": "location-ref.schema.json"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "starmapName": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "The English name of the place's starmap object; null when the place is linked to none."
+    }
+  },
+  "required": [
+    "name",
+    "starmapName"
+  ]
+}

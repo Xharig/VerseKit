@@ -2882,6 +2882,28 @@ mod tests {
         assert!(!now.contains("telemetry") && now.contains("sys_MaxFPS = 30"), "{now}");
     }
 
+    /// With the telemetry on, the switch for the game actions stays in sight and a flip writes or takes out its line.
+    #[test]
+    fn the_switch_for_the_game_actions_stays_and_flips_while_the_telemetry_is_on() {
+        let game = Game::new("telemetrie-cfg-aktionen");
+        let cfg = quiet_five(&game, 7200);
+        let (mut state, _) = telemetry_state(&game, Some("true"));
+        hold_look(&state);
+        let page = Page::new();
+        assert!(page.click(&Which::Telemetry, &mut state, Role::Button, &t("s_sp_tcfg_an")));
+        let line = usercfg::TELEMETRY_ACTIONS;
+        assert!(!fs::read_to_string(&cfg).unwrap().contains(line));
+        for on in [true, false] {
+            assert!(
+                page.click(&Which::Telemetry, &mut state, Role::CheckBox, &t("s_sp_tcfg_aktionen")),
+                "the switch is there"
+            );
+            let now = fs::read_to_string(&cfg).unwrap();
+            assert_eq!(now.contains(line), on, "{now}");
+            assert!(now.contains("server.game.telemetry.enabled = 1"), "{now}");
+        }
+    }
+
     #[test]
     fn the_telemetry_button_writes_nothing_while_the_game_runs_and_says_so() {
         let game = Game::new("telemetrie-cfg-laeuft");

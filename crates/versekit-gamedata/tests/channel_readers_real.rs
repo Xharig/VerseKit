@@ -231,8 +231,8 @@ fn every_reader_of_a_channel_is_written_for_a_comparison() {
     });
     run(&out, &mut log, "places.txt", || {
         let catalog = game.catalog_all().map_err(err)?;
-        let goods = places::goods_from_dataforge(&forge, &ini).map_err(err)?;
-        let read = places::build(&catalog, &goods).map_err(err)?;
+        let (goods, rocks) = places::read_dataforge(&forge, &ini).map_err(err)?;
+        let read = places::build(&catalog, &goods, &rocks).map_err(err)?;
         Ok((
             places::file_text("x", &read),
             format!("{} places, {} goods, catalog {} MB", read.places.len(), goods.len(), catalog.len() / 1_000_000),

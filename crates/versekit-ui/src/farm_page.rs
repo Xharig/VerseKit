@@ -146,9 +146,8 @@ impl FarmState {
 
     fn reload_mining(&mut self) {
         let Some(paths) = &self.paths else { return };
-        let file = paths.app_file(mining_data::FILE);
-        self.mining_seen = mining_data::changed_at(&file);
-        self.mining = MiningData::load(&file);
+        self.mining_seen = mining_data::changed_at_of(paths);
+        self.mining = MiningData::load_of(paths);
     }
 
     fn reload_erkul(&mut self) {
@@ -168,7 +167,7 @@ impl FarmState {
         let Some(paths) = &self.paths else { return };
         let changed = file_time(&paths.app_file(NOTES_FILE)) != self.notes_seen
             || file_time(&paths.app_file(stock::RAW_FILE)) != self.stock_seen;
-        let mining_changed = mining_data::changed_at(&paths.app_file(mining_data::FILE)) != self.mining_seen;
+        let mining_changed = mining_data::changed_at_of(paths) != self.mining_seen;
         let erkul_changed = ErkulData::files(paths).map(|file| file_time(&file)) != self.erkul_seen;
         if changed {
             self.reload();
@@ -206,15 +205,21 @@ pub(crate) fn share_text(share: f64) -> String {
     if percent < 1 { t("s_bg_anteil_wenig") } else { tf("s_bg_anteil", &[("0", Arg::Int(percent))]) }
 }
 
+/// The share of an ore at a place as every place says it: where nothing else lies there, "the only one here".
+pub(crate) fn share_label(share: f64, alone: bool) -> String {
+    if alone { t("s_bg_einziges") } else { share_text(share) }
+}
+
 /// "Place (System) 25 % · Place 12 %", short enough for a line.
-fn spots_text(spots: &[(String, String, f64)]) -> String {
+pub(crate) fn spots_text(spots: &[farm::Spot]) -> String {
     spots
         .iter()
-        .map(|(place, system, share)| {
-            if system.is_empty() {
-                format!("{place} {}", share_text(*share))
+        .map(|spot| {
+            let share = share_label(spot.share, spot.alone);
+            if spot.system.is_empty() {
+                format!("{} {share}", spot.name)
             } else {
-                format!("{place} ({system}) {}", share_text(*share))
+                format!("{} ({}) {share}", spot.name, spot.system)
             }
         })
         .collect::<Vec<_>>()
@@ -389,7 +394,7 @@ fn gathering(ui: &mut Ui, scheme: &Scheme, found: &farm::Locations, action: &mut
 
 /// An amount with its unit after it: SCU, or pieces for goods counted in pieces.
 fn with_unit(value: f64, piece: bool) -> String {
-    format!("{} {}", number(value), if piece { t("s_lg_stueck") } else { "SCU".to_string() })
+    versekit_core::formats::quantity(versekit_core::language::current(), value, piece)
 }
 
 /// The lowest quality a row stands for, after the name of the material; none for a row without one.
@@ -477,7 +482,7 @@ pub(crate) fn kind_and_size(
     let title = if item.catalog_kind.is_empty() {
         String::new()
     } else {
-        versekit_core::blueprints::kind_readable(&item.catalog_kind)
+        versekit_core::blueprints::kind_readable(item.shown_kind())
     };
     Some((title, size))
 }
@@ -654,6 +659,7 @@ mod tests {
             kind: String::new(),
             subtype: String::new(),
             catalog_kind: "WeaponGun".into(),
+            catalog_sub: String::new(),
             tiers: 1,
             tag: String::new(),
             tags: Vec::new(),

@@ -27,7 +27,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::SystemTime;
 
 use regex::Regex;
@@ -36,6 +36,7 @@ use crate::catalog_cache::CatalogCache;
 use crate::deferred::Deferred;
 use crate::errors;
 use crate::jsonio::{self, Map, Value};
+use crate::logsource::{self, OwnHandles};
 use crate::paths::{Paths, name_key};
 use crate::text::{decode_ignore, lines_universal, py_isspace, py_strip};
 
@@ -254,6 +255,45 @@ pub fn load(paths: &Paths) -> Vec<Map> {
     load_checked(paths).unwrap_or_default()
 }
 
+/// The entries of the own account: the one source of every count and list of contracts. An entry whose log names
+/// no account counts, as a session without one does.
+pub fn own_entries(paths: &Paths, entries: Vec<Map>, own: &OwnHandles) -> Vec<Map> {
+    let by_log = logsource::handles_by_log(paths);
+    entries
+        .into_iter()
+        .filter(|entry| {
+            by_log.get(text_of(entry, "quelle")).is_none_or(|handles| handles.iter().any(|h| own.counts(Some(h))))
+        })
+        .collect()
+}
+
+/// [`load`] with the entries of the account stored in the settings only.
+pub fn load_own(paths: &Paths) -> Vec<Map> {
+    let own = OwnHandles::of(paths, logsource::stored_account(paths).as_deref());
+    own_entries(paths, load(paths), &own)
+}
+
+/// How the contracts of some entries ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcomes {
+    pub completed: i64,
+    pub failed: i64,
+    pub abandoned: i64,
+}
+
+pub fn outcomes(entries: &[Map]) -> Outcomes {
+    let mut found = Outcomes::default();
+    for entry in entries {
+        match state_of(entry) {
+            COMPLETED => found.completed += 1,
+            FAILED => found.failed += 1,
+            ABORTED => found.abandoned += 1,
+            _ => {}
+        }
+    }
+    found
+}
+
 /// [`load`], but a log Python would raise on is an error.
 pub fn load_checked(paths: &Paths) -> Result<Vec<Map>, Unreadable> {
     let valid = |d: &Value| matches!(d, Value::Object(_));
@@ -278,6 +318,26 @@ pub fn save(paths: &Paths, entries: &[Map]) -> bool {
             false
         }
     }
+}
+
+/// The entries as the pages show them: of those without an end only as many of a title count as running as `open`
+/// says run, the latest accepted first. The others were never closed by the logs and count as expired. Nothing is
+/// written.
+pub fn settle_open(mut entries: Vec<Map>, open: &[crate::live_contracts::Open]) -> Vec<Map> {
+    // The bar holds titles as the game showed them, the entries without the marks.
+    let mut left: HashMap<String, usize> = HashMap::new();
+    for o in open {
+        *left.entry(clean(&o.title)).or_default() += o.count;
+    }
+    let mut unended: Vec<usize> = (0..entries.len()).filter(|&i| state_of(&entries[i]) == RUNNING).collect();
+    unended.sort_by(|&a, &b| text_of(&entries[b], "wann").cmp(text_of(&entries[a], "wann")));
+    for i in unended {
+        match left.get_mut(clean(text_of(&entries[i], "name")).as_str()) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => jsonio::map_set(&mut entries[i], "zustand", Value::str(EXPIRED)),
+        }
+    }
+    entries
 }
 
 /// The state of an entry; without one it counts as running.
@@ -353,6 +413,14 @@ pub fn game_running(paths: &Paths) -> bool {
     age < GAME_IDLE_SEC
 }
 
+/// A stamp of the log (the game writes UTC) on the clock of the player, `YYYY-MM-DDTHH:MM:SS`; a text that is no
+/// stamp comes back as it is.
+pub fn local_stamp(stamp: &str) -> String {
+    crate::logtime::seconds(stamp)
+        .and_then(crate::formats::local_time)
+        .map_or_else(|| stamp.to_string(), |time| crate::formats::strftime("%Y-%m-%dT%H:%M:%S", &time))
+}
+
 /// One entry as the page shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mission {
@@ -399,9 +467,15 @@ impl Mission {
         }
     }
 
-    /// The date part of the start (`wann[:10]`).
+    /// The day of the start on the clock of the player.
     pub fn day(&self) -> String {
-        self.when.chars().take(10).collect()
+        local_stamp(&self.when).chars().take(10).collect()
+    }
+
+    /// Completed on `day` (`YYYY-MM-DD`, the clock of the player): by the end, or the start without one.
+    pub fn completed_on(&self, day: &str) -> bool {
+        let ended = if self.until.is_empty() { &self.when } else { &self.until };
+        self.state == COMPLETED && local_stamp(ended).starts_with(day)
     }
 
     /// „N of M objectives“ belongs only to a running contract.
@@ -459,6 +533,13 @@ impl Wild {
     }
 }
 
+/// The indexes [`ContractIndex::shared_strict`] hands out, by the language files they were built of: the time of
+/// change and size of the files at the build, and the index (not held by the cache).
+static SHARED: LazyLock<Mutex<HashMap<Vec<PathBuf>, Built>>> = LazyLock::new(Mutex::default);
+
+/// What a shared index stands for: the state of the files at its build, and the index.
+type Built = (Vec<(Option<SystemTime>, u64)>, Weak<ContractIndex>);
+
 /// A pattern of the index: the title, the mission key, weak, weight.
 type Pattern = (Wild, String, bool, usize);
 
@@ -486,7 +567,8 @@ pub fn ini_files(paths: &Paths) -> Vec<PathBuf> {
 #[derive(Default)]
 pub struct ContractIndex {
     exact: Deferred<HashMap<String, String>>,
-    /// Every key of an exact title; only filled by [`ContractIndex::build_strict`].
+    /// Every key of an exact title that has more than one; only filled by [`ContractIndex::build_strict`]. A title
+    /// of one key is in `exact` alone.
     twins: Deferred<HashMap<String, Vec<String>>>,
     /// Pattern, key, weak, weight.
     patterns: Deferred<Vec<Pattern>>,
@@ -505,6 +587,32 @@ impl ContractIndex {
     /// [`ContractIndex::key_for`], and [`ContractIndex::candidates`] gives all of them.
     pub fn build_strict(ini_files: &[PathBuf]) -> ContractIndex {
         ContractIndex::build_with(ini_files, &HashSet::new(), true)
+    }
+
+    /// [`ContractIndex::build_strict`] once for everyone who asks for the same language files: while one holds the
+    /// index, the others get it too (one index of some 150 MB instead of one each). An index stands for the files as
+    /// they were when it was built (time of change and size); changed files give a new one, and an index nobody
+    /// holds is gone (the cache keeps no hold on it). A build runs once even when two ask at the same time: the
+    /// second waits for the first and gets its index.
+    pub fn shared_strict(ini_files: &[PathBuf]) -> Arc<ContractIndex> {
+        let stand: Vec<(Option<SystemTime>, u64)> = ini_files
+            .iter()
+            .map(|path| match std::fs::metadata(path) {
+                Ok(meta) => (meta.modified().ok(), meta.len()),
+                Err(_) => (None, 0),
+            })
+            .collect();
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.retain(|_, (_, held)| held.strong_count() > 0);
+        if let Some((built_at, held)) = shared.get(ini_files)
+            && *built_at == stand
+            && let Some(index) = held.upgrade()
+        {
+            return index;
+        }
+        let index = Arc::new(ContractIndex::build_strict(ini_files));
+        shared.insert(ini_files.to_vec(), (stand, Arc::downgrade(&index)));
+        index
     }
 
     fn build_with(ini_files: &[PathBuf], known: &HashSet<String>, strict: bool) -> ContractIndex {
@@ -537,12 +645,21 @@ impl ContractIndex {
                     let (is_weak, heft) = (weak(&parts), weight(&parts));
                     index.patterns.push((Wild::new(parts), key.to_string(), is_weak, heft));
                 } else {
-                    index.exact.entry(title.to_lowercase()).or_insert_with(|| key.to_string());
-                    if strict {
-                        let keys = index.twins.entry(title.to_lowercase()).or_default();
-                        if !keys.iter().any(|k| k == key) {
-                            keys.push(key.to_string());
+                    let lower = title.to_lowercase();
+                    match index.exact.get(&lower) {
+                        None => {
+                            index.exact.insert(lower, key.to_string());
                         }
+                        // A second key of an exact title: only now the title gets a list, with the first one in
+                        // front; a title of one key is held by `exact` alone.
+                        Some(first) if strict && first != key => {
+                            let first = first.clone();
+                            let keys = index.twins.entry(lower).or_insert_with(|| vec![first]);
+                            if !keys.iter().any(|k| k == key) {
+                                keys.push(key.to_string());
+                            }
+                        }
+                        Some(_) => {}
                     }
                 }
             }
@@ -930,6 +1047,71 @@ mod tests {
         assert_eq!(index.key_for("PLAIN job").as_deref(), Some("D_Title"));
         assert_eq!(index.key_for("Twin Peaks"), None);
         assert_eq!(index.key_for("Unknown Job"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Everyone who asks for the same files gets one index, also two at the same time; changed files give a new
+    /// one, and one nobody holds any more is gone.
+    #[test]
+    fn the_same_language_files_give_one_shared_index_until_they_change_or_nobody_holds_it() {
+        let dir = std::env::temp_dir().join(format!("versekit-shared-{}", crate::testdir::run_tag()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let ini = dir.join("global.ini");
+        std::fs::write(&ini, "A_Title=Alpha\nB_Title=Beta\n").expect("ini");
+        let files = vec![ini.clone()];
+        let first = ContractIndex::shared_strict(&files);
+        assert!(Arc::ptr_eq(&first, &ContractIndex::shared_strict(&files)), "the same files: the same index");
+        // Two at the same time: one build, one index.
+        let barrier = std::sync::Barrier::new(2);
+        let (one, two) = std::thread::scope(|scope| {
+            let ask = || {
+                barrier.wait();
+                ContractIndex::shared_strict(&files)
+            };
+            let (a, b) = (scope.spawn(ask), scope.spawn(ask));
+            (a.join().expect("first"), b.join().expect("second"))
+        });
+        assert!(Arc::ptr_eq(&one, &two) && Arc::ptr_eq(&one, &first));
+        // A changed file (another size): a new index that knows the new title; the old one stays as it was.
+        std::fs::write(&ini, "A_Title=Alpha\nB_Title=Beta\nC_Title=Gamma\n").expect("ini");
+        let changed = ContractIndex::shared_strict(&files);
+        assert!(!Arc::ptr_eq(&first, &changed));
+        assert_eq!(changed.candidates("Gamma"), ["c_title".to_string()]);
+        assert!(first.candidates("Gamma").is_empty());
+        // Nobody holds the old one any more: it is gone, and the cache holds no hold on the new one either.
+        let (old, new) = (Arc::downgrade(&first), Arc::downgrade(&changed));
+        drop((first, one, two));
+        assert!(old.upgrade().is_none(), "an index nobody holds is freed");
+        drop(changed);
+        assert!(new.upgrade().is_none(), "the cache does not keep it");
+        let again = ContractIndex::shared_strict(&files);
+        assert_eq!(again.candidates("Gamma"), ["c_title".to_string()], "built anew from the files as they are");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only a title of more than one key gets a list of its own; the keys and their order are those of the old
+    /// table that held a list for every title, also for repeated keys and keys in another case.
+    #[test]
+    fn only_an_exact_title_of_several_keys_gets_a_list_and_the_answers_stay() {
+        let dir = std::env::temp_dir().join(format!("versekit-twins-{}", crate::testdir::run_tag()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let ini = dir.join("global.ini");
+        std::fs::write(
+            &ini,
+            "K1_Title=Same Title\nK2_Title=same title\nK1_Title,P=Same  Title\nK3_Title=Same Title\nS_Title=Solo\n\
+             S_Title,P=Solo\nPat_Title=Pattern ~mission(X)\n",
+        )
+        .expect("ini");
+        let index = ContractIndex::build_strict(std::slice::from_ref(&ini));
+        let all = ["k1_title".to_string(), "k2_title".to_string(), "k3_title".to_string()];
+        assert_eq!(index.candidates("Same Title"), all, "the keys in the order they came, none twice");
+        assert_eq!(index.exact_keys("same title"), Some(all.to_vec()));
+        assert_eq!(index.key_for("Same Title"), None, "two keys give none");
+        assert_eq!(index.candidates("Solo"), ["s_title".to_string()]);
+        assert_eq!(index.exact_keys("solo"), Some(vec!["s_title".to_string()]));
+        assert_eq!(index.exact_keys("unknown"), None);
+        assert_eq!(index.candidates("Pattern here"), ["pat_title".to_string()]);
+        assert_eq!(index.sizes(), (2, 1, 1), "two exact titles, one of them with a list, one pattern");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

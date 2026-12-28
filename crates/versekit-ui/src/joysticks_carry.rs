@@ -655,8 +655,10 @@ pub(crate) fn show_changes(
     let sentence = tf(if against.is_empty() { "s_bs_geaendert" } else { "s_bs_geaendert_gegen" }, &count);
     ui.add(egui::Label::new(sentence).wrap());
     ui.add_space(GAP / 2.0);
-    egui::ScrollArea::vertical().id_salt("standardtasten").max_height(260.0).min_scrolled_height(260.0).show(
+    crate::widgets::scroll_area(
         ui,
+        scheme,
+        egui::ScrollArea::vertical().id_salt("standardtasten").max_height(260.0).min_scrolled_height(260.0),
         |ui| {
             for change in &changes {
                 let mut on = change.keepable() && state.keep.contains(&change.action);

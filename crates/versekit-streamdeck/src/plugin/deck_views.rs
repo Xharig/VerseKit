@@ -227,7 +227,25 @@ fn plugin_for(lang: Lang, bytes: &[u8]) -> Plugin {
     plugin.state = State::parse(&state.to_string());
     // The last readings of the speed, a slow wave, so the trace of the speed key has a shape.
     plugin.series.insert("tempo".to_string(), (0..24).map(|i| 216.0 + 14.0 * (i as f32 / 4.0).sin()).collect());
-    for action in profile_game_actions(bytes) {
+    // The keys that show a value press a game action too: bound like the others.
+    let mut actions = profile_game_actions(bytes);
+    for entry in versekit_core::zip::entries(bytes).expect("zip") {
+        if !entry.name.to_ascii_lowercase().ends_with("/manifest.json") {
+            continue;
+        }
+        let page: Value =
+            serde_json::from_slice(&versekit_core::zip::read(bytes, &entry).expect("read")).unwrap_or_default();
+        for controller in page["Controllers"].as_array().into_iter().flatten() {
+            for action in controller["Actions"].as_object().into_iter().flat_map(|m| m.values()) {
+                for field in ["aktion", "aktion_zweite"] {
+                    if let Some(name) = action["Settings"][field].as_str().filter(|n| !n.is_empty()) {
+                        actions.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for action in actions {
         let binding = Binding {
             kind: "tastatur".into(),
             key: "F1".into(),

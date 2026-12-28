@@ -1,0 +1,24 @@
+{
+  "request": {
+    "ships": [
+      {
+        "shipType": {
+          "uexId": 18
+        }
+      }
+    ]
+  },
+  "stops": [
+    {
+      "terminal": {
+        "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02"
+      }
+    },
+    {
+      "terminal": {
+        "uexId": 90
+      },
+      "pinned": true
+    }
+  ]
+}

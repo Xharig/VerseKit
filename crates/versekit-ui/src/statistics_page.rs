@@ -47,7 +47,7 @@ use versekit_core::{play_stats, playtime, shard, writeguard};
 
 use crate::layout::{self, GAP};
 use crate::widgets::{self, ButtonKind, RankTone};
-use crate::{color, file_dialog};
+use crate::{color, file_dialog, scrolling};
 
 mod period;
 
@@ -150,8 +150,8 @@ impl Report {
         let running = playtime::running_span(paths);
         let remembered = versekit_core::logsource::remembered_identities(paths);
         let accounts = report::account_times(&sessions, &spans, running, &remembered, own_handle);
-        let log = mission_log::load(paths);
-        let summary = report::summary(&sessions, &spans, running, own);
+        let log = mission_log::own_entries(paths, mission_log::load(paths), own);
+        let summary = report::summary(&sessions, &spans, running, own, &log);
         let ships = report::ships(&sessions, own);
         let quantum = report::quantum(&sessions, own);
         let stability = report::stability(&sessions, own);
@@ -163,7 +163,7 @@ impl Report {
             evaluation: report::evaluation(paths, last_run),
             // The names of every ship, item and place, so that a period finds its own.
             names: all_names(paths, &sessions),
-            missions: report::missions(&sessions, &log, own),
+            missions: report::missions(&log),
             stability,
             summary,
             ships,
@@ -197,9 +197,9 @@ impl Report {
         let (log, undated) = stats_period::log_in(&self.log, window);
         Report {
             accounts: report::account_times(&named, &kept, still, &self.remembered, own_handle),
-            summary: report::summary(&sessions, &spans, running, &self.own),
+            summary: report::summary(&sessions, &spans, running, &self.own, &log),
             ships: report::ships(&sessions, &self.own),
-            missions: report::missions(&sessions, &log, &self.own),
+            missions: report::missions(&log),
             quantum: report::quantum(&sessions, &self.own),
             stability: report::stability(&sessions, &self.own),
             evaluation: self.evaluation.clone(),
@@ -250,7 +250,7 @@ impl Report {
         let last = |start: i64, duration: i64, end: End, drops: i64| report::Last { start, duration, end, drops };
         // The contracts are those of the sample mission log, so both pages tell the same.
         let log = crate::contract_log::LogData::sample();
-        let from_log = report::missions(&[], &log.entries, &OwnHandles::default());
+        let from_log = report::missions(&log.entries);
         Report {
             evaluation: Evaluation { last: Some(1_792_400_000.0), sessions: 41, files: 38, size: 52_300 },
             summary: Summary {
@@ -668,6 +668,7 @@ impl StatsState {
             &report.spans,
             report.running,
             &report.own,
+            &report.log,
             versekit_core::edition::VERSION,
             versekit_core::export::now_unix(),
         ))
@@ -733,7 +734,7 @@ fn run(request: &Request, shared: &Mutex<Shared>, ctx: &egui::Context) {
     let source = LogSource::new(&paths, LogSource::sources_of(&paths));
     // The account of the settings counts first, read anew with every run: who
     // changes it sees the new figures without a restart.
-    let configured = paths.setting(versekit_core::logsource::ACCOUNT_SETTING).filter(|a| !a.trim().is_empty());
+    let configured = versekit_core::logsource::stored_account(&paths);
     let mut own = configured.or(known_own);
     let publish = |report: Report, own: &Option<String>, added: Option<usize>, ran: Option<f64>, finished: bool| {
         let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -972,6 +973,31 @@ pub(crate) fn table_with_links(
     numbers: &[bool],
     links: &[Option<CellLink>],
 ) -> Option<usize> {
+    draw_table(ui, id, headers, rows, numbers, links, None)
+}
+
+/// [`table`] on the page whose head stays at the top of the view while its rows scroll.
+pub(crate) fn table_pinned(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    id: &str,
+    headers: &[String],
+    rows: &[Vec<Cell>],
+    numbers: &[bool],
+) {
+    draw_table(ui, id, headers, rows, numbers, &[], Some(scheme));
+}
+
+/// The table of [`table_with_links`]; with `pinned`, its head stays in view.
+fn draw_table(
+    ui: &mut Ui,
+    id: &str,
+    headers: &[String],
+    rows: &[Vec<Cell>],
+    numbers: &[bool],
+    links: &[Option<CellLink>],
+    pinned: Option<&Scheme>,
+) -> Option<usize> {
     let at_right = |column: usize| numbers.get(column).copied().unwrap_or(false);
     let one_line = |text: &str, strong: bool| {
         let rich = if strong { RichText::new(text).strong() } else { RichText::new(text) };
@@ -1035,23 +1061,36 @@ pub(crate) fn table_with_links(
             }
             hit
         };
-        line(ui, HEAD_HEIGHT, false, headers.iter().map(|text| RichText::new(text).strong()).collect(), None);
-        for (n, cells) in rows.iter().enumerate() {
-            let link = links.get(n).and_then(Option::as_ref);
-            let text = cells.first().map_or(String::new(), |(text, _)| text.clone());
-            // The link stands on a line of its own below the text: the row is as tall as both.
-            let measured = link.map_or_else(|| text.clone(), |link| format!("{text}\n{}", link.text()));
-            let height = (widgets::wrapped_height(ui, RichText::new(measured), first_text, TextStyle::Body) + 6.0)
-                .max(ROW_HEIGHT);
-            let rich = cells
-                .iter()
-                .map(|(text, tone)| match tone {
-                    Some(tone) => RichText::new(text).color(color(*tone)),
-                    None => RichText::new(text),
-                })
-                .collect();
-            if line(ui, height, n % 2 == 1, rich, link) {
-                clicked = Some(n);
+        let head = |ui: &mut Ui| {
+            line(ui, HEAD_HEIGHT, false, headers.iter().map(|text| RichText::new(text).strong()).collect(), None);
+        };
+        let mut body = |ui: &mut Ui| {
+            for (n, cells) in rows.iter().enumerate() {
+                let link = links.get(n).and_then(Option::as_ref);
+                let text = cells.first().map_or(String::new(), |(text, _)| text.clone());
+                // The link stands on a line of its own below the text: the row is as tall as both.
+                let measured = link.map_or_else(|| text.clone(), |link| format!("{text}\n{}", link.text()));
+                let height = (widgets::wrapped_height(ui, RichText::new(measured), first_text, TextStyle::Body) + 6.0)
+                    .max(ROW_HEIGHT);
+                let rich = cells
+                    .iter()
+                    .map(|(text, tone)| match tone {
+                        Some(tone) => RichText::new(text).color(color(*tone)),
+                        None => RichText::new(text),
+                    })
+                    .collect();
+                if line(ui, height, n % 2 == 1, rich, link) {
+                    clicked = Some(n);
+                }
+            }
+        };
+        match pinned {
+            Some(scheme) => {
+                scrolling::pinned_head(ui, scheme, "table", scheme.bg, &mut (), |ui, _| head(ui), |ui, _, ()| body(ui))
+            }
+            None => {
+                head(ui);
+                body(ui);
             }
         }
         clicked
@@ -1120,9 +1159,19 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, page: Page) ->
     // The windows move by the minute, so that a period is not counted anew with every frame.
     let clock = clock - clock.rem_euclid(60) + 59;
     if page == Page::Flight {
-        period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, None);
-        state.flight.window = state.choice.windows(clock).map(|(window, _)| window);
-        return crate::flugbuch_page::show(ui, scheme, &mut state.flight);
+        // The period stays at the top while the page scrolls.
+        return scrolling::pinned_head(
+            ui,
+            scheme,
+            "statistics-period",
+            scheme.bg,
+            state,
+            |ui, state| period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, None),
+            |ui, state, ()| {
+                state.flight.window = state.choice.windows(clock).map(|(window, _)| window);
+                crate::flugbuch_page::show(ui, scheme, &mut state.flight)
+            },
+        );
     }
     state.poll();
     state.finish_export();
@@ -1148,19 +1197,28 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, page: Page) ->
         widgets::loading(ui, scheme, &t("s_sa_laedt"));
         return state.take_notice();
     };
-    period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, report.summary.since);
-    let Some((shown, before)) = state.shown(&report, clock) else { return state.take_notice() };
-    let recorded = report.summary.playtime > 0;
-    let report = shown;
-    match page {
-        Page::Overview => overview(ui, scheme, state, &report, before.as_deref().map(|r| &r.summary), recorded, lang),
-        Page::Ships => ships(ui, scheme, &report),
-        Page::Missions => missions(ui, scheme, &report, lang),
-        Page::Quantum => quantum(ui, scheme, &report),
-        Page::Stability => stability(ui, scheme, &report, lang),
-        Page::Flight => {}
-    }
-    state.take_notice()
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "statistics-period",
+        scheme.bg,
+        state,
+        |ui, state| period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, report.summary.since),
+        |ui, state, ()| {
+            let Some((shown, before)) = state.shown(&report, clock) else { return state.take_notice() };
+            let recorded = report.summary.playtime > 0;
+            let before = before.as_deref().map(|r| &r.summary);
+            match page {
+                Page::Overview => overview(ui, scheme, state, &shown, before, recorded, lang),
+                Page::Ships => ships(ui, scheme, &shown),
+                Page::Missions => missions(ui, scheme, &shown, lang),
+                Page::Quantum => quantum(ui, scheme, &shown),
+                Page::Stability => stability(ui, scheme, &shown, lang),
+                Page::Flight => {}
+            }
+            state.take_notice()
+        },
+    )
 }
 
 /// The buttons that read the logs with what they do, and the rows "Automatisch auswerten" and "Statistik speichern".
@@ -1526,7 +1584,8 @@ fn missions(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
                 vec![(entry.name.clone(), None), (when, Some(scheme.sub)), (t(key), Some(tone))]
             })
             .collect();
-        table(ui, "auftraege-letzte", &[t("s_sm_name"), t("s_sx_datum"), t("s_sm_ausgang")], &rows, &[false; 3]);
+        let headers = [t("s_sm_name"), t("s_sx_datum"), t("s_sm_ausgang")];
+        table_pinned(ui, scheme, "auftraege-letzte", &headers, &rows, &[false; 3]);
     }
     if report.undated > 0 {
         let line = if report.undated == 1 {
@@ -1763,7 +1822,14 @@ mod tests {
 {"name": "Retake the Outpost", "wann": "2026-10-01T10:00:00", "bis": "2026-10-01T11:00:00", "zustand": "abgeschlossen"},
 {"name": "Retake the Outpost", "wann": "2026-10-02T10:00:00", "bis": "2026-10-02T11:00:00", "zustand": "fehlgeschlagen"},
 {"name": "Verified Bounty: A Very Long Name Of A Wanted Person With A Ship Class And A Support Note Behind It And More", "wann": "2026-10-02T12:00:00", "bis": "2026-10-02T13:00:00", "zustand": "abgeschlossen"},
-{"name": "Deliver Supplies", "wann": "2026-10-03T10:00:00", "zustand": "laeuft"}]}"#,
+{"name": "Deliver Supplies", "wann": "2026-10-03T10:00:00", "zustand": "laeuft"},
+{"name": "Patrol", "wann": "2026-09-25T10:00:00", "zustand": "abgeschlossen"},
+{"name": "Patrol", "wann": "2026-09-25T11:00:00", "zustand": "abgeschlossen"},
+{"name": "Patrol", "wann": "2026-09-25T12:00:00", "zustand": "abgeschlossen"},
+{"name": "Patrol", "wann": "2026-09-25T13:00:00", "zustand": "abgeschlossen"},
+{"name": "Patrol", "wann": "2026-09-25T14:00:00", "zustand": "abgeschlossen"},
+{"name": "Escort", "wann": "2026-09-24T10:00:00", "zustand": "abgebrochen"},
+{"name": "Escort", "wann": "2026-09-24T11:00:00", "zustand": "abgebrochen"}]}"#,
         );
     }
 
@@ -2507,12 +2573,24 @@ mod tests {
             "spielzeit.json",
             &format!(r#"{{"format": 1, "sitzungen": [{}], "gelesen": {{}}}}"#, spans.join(",")),
         );
+        // As many finished contracts in the log, at the time of their session, each at a moment of its own.
+        let runs: Vec<String> = [(2, 2), (40, 5), (400, 7)]
+            .iter()
+            .flat_map(|&(days, contracts)| (0..contracts).map(move |n| now - days * 86_400 + n))
+            .map(|at| {
+                let stamp = versekit_core::export::utc_text(at, false);
+                format!(r#"{{"name": "Run", "wann": "{}", "zustand": "abgeschlossen"}}"#, &stamp[..19])
+            })
+            .collect();
         write(
             &paths,
             "auftragslog.json",
-            r#"{"format": 2, "auftraege": [
-{"name": "Old Outpost", "wann": "2020-10-01T10:00:00", "zustand": "abgeschlossen"},
-{"name": "Nameless Day", "wann": "", "zustand": "abgeschlossen"}]}"#,
+            &format!(
+                r#"{{"format": 2, "auftraege": [{},
+{{"name": "Old Outpost", "wann": "2020-10-01T10:00:00", "zustand": "abgeschlossen"}},
+{{"name": "Nameless Day", "wann": "", "zustand": "abgeschlossen"}}]}}"#,
+                runs.join(",")
+            ),
         );
         (root, paths)
     }
@@ -2530,7 +2608,8 @@ mod tests {
         let (root, paths) = aged("zeitraum");
         let mut state = read_state(&paths);
         let (shown, _) = draw(&mut state, Page::Overview, 900.0);
-        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "14");
+        // Everything also counts the old entry and the one without a date.
+        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "16");
         assert!(!has(&shown, "verglichen mit"), "everything has no comparison: {shown:?}");
         for name in ["7 Tage", "30 Tage", "Jahr", "Alles", "Eigener"] {
             assert!(shown.iter().any(|t| t == name), "{name}: {shown:?}");

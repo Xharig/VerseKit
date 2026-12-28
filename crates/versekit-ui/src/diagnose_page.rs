@@ -1010,12 +1010,15 @@ fn report_box(ui: &mut Ui, scheme: &Scheme, state: &DiagnoseState) {
         return;
     };
     let mut text: &str = &shown.text;
-    egui::ScrollArea::both()
-        .id_salt("bericht-kasten")
-        .max_height(height)
-        .min_scrolled_height(height)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::both()
+            .id_salt("bericht-kasten")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false]),
+        |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut text)
                     .font(TextStyle::Monospace)
@@ -1024,7 +1027,8 @@ fn report_box(ui: &mut Ui, scheme: &Scheme, state: &DiagnoseState) {
                     .desired_rows(BOX_ROWS as usize)
                     .lock_focus(false),
             );
-        });
+        },
+    );
     small(ui, &tf("s_div_fertig_in", &[("0", Arg::Int(i64::try_from(shown.millis).unwrap_or(0)))]), color(scheme.sub));
 }
 

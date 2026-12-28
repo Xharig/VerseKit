@@ -388,6 +388,9 @@ pub struct Catalog {
     pub outlets: Vec<Outlet>,
     /// Whether it was built with the shops ([`OUTLETS_MARK`]).
     pub with_outlets: bool,
+    /// The `uuid`s UEX gives several parts (`geteilt`): an answer for one of them holds only some of its shops
+    /// for the part asked.
+    pub shared: Vec<String>,
     /// When it was fetched (`geholt`).
     pub fetched: Option<f64>,
 }
@@ -418,8 +421,17 @@ fn pair_of(value: Option<&Value>) -> Option<(Value, String)> {
 }
 
 impl Catalog {
-    /// Reads the stored file; without a usable one the catalog is empty.
+    /// Reads the stored file; without a usable one the catalog is empty. Where a part was looked up after the
+    /// catalog was fetched, its prices there are the newer ones ([`take_younger`]).
     pub fn load(paths: &Paths) -> Catalog {
+        let mut catalog = Catalog::stored(paths);
+        if catalog.knows_outlets() {
+            take_younger(&mut catalog, &mut Shops::stored(paths));
+        }
+        catalog
+    }
+
+    fn stored(paths: &Paths) -> Catalog {
         CATALOG.load(paths).map_or_else(Catalog::default, |data| Catalog::from_value(&data))
     }
 
@@ -515,6 +527,10 @@ impl Catalog {
             codes,
             outlets,
             with_outlets: truthy(data.get(OUTLETS_MARK)),
+            shared: match data.get("geteilt") {
+                Some(Value::Array(items)) => items.iter().map(|i| string_of(Some(i))).collect(),
+                _ => Vec::new(),
+            },
             fetched: data.get("geholt").filter(|v| truthy(Some(v))).and_then(py_float_value),
         }
     }
@@ -689,7 +705,7 @@ impl Catalog {
                 Value::Object(fields)
             })
             .collect();
-        vec![
+        let mut fields = vec![
             uex::field("namen", Value::Object(self.names.iter().map(|(n, v)| (n.to_string(), v.clone())).collect())),
             uex::field(
                 "kategorien",
@@ -728,7 +744,11 @@ impl Catalog {
                         .collect(),
                 ),
             ),
-        ]
+        ];
+        if !self.shared.is_empty() {
+            fields.push(uex::field("geteilt", Value::Array(self.shared.iter().cloned().map(Value::Str).collect())));
+        }
+        fields
     }
 }
 
@@ -740,7 +760,13 @@ pub fn catalog_due(paths: &Paths, now: f64, max_age: Option<f64>) -> bool {
     let complete = data.as_ref().is_some_and(|data| {
         truthy(data.get(OUTLETS_MARK)) && data.get(RANGE_MARK).and_then(stock_fetch::py_int).is_some_and(|n| n >= RANGE)
     });
-    if CATALOG.stale_with(paths, data.as_ref(), now) || !complete {
+    // Built before shared codes were told apart: its parts would mix their shops.
+    let doubled = data.as_ref().is_some_and(|data| {
+        let catalog = Catalog::from_value(data);
+        let mut seen = HashSet::new();
+        catalog.parts.iter().any(|part| !part.code.is_empty() && !seen.insert(part.code.as_str()))
+    });
+    if CATALOG.stale_with(paths, data.as_ref(), now) || !complete || doubled {
         return true;
     }
     match max_age {
@@ -802,6 +828,8 @@ pub fn build_catalog(
     let mut id_to_uuid: OrderedMap<String> = OrderedMap::new();
     let mut groups: Vec<(String, String)> = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
+    // The UEX number of each of `parts`.
+    let mut numbers: Vec<String> = Vec::new();
     let mut name_prices: OrderedMap<(Value, String)> = OrderedMap::new();
     let mut outlets: Vec<Outlet> = Vec::new();
     let mut outlet_index: std::collections::HashMap<Outlet, usize> = std::collections::HashMap::new();
@@ -998,6 +1026,7 @@ pub fn build_catalog(
                 }
             }
             parts.push(part);
+            numbers.push(item.to_string());
         }
         progress(number + 1, chosen.len());
     }
@@ -1010,8 +1039,17 @@ pub fn build_catalog(
     if kept.is_empty() {
         return false;
     }
+    // ⚠ A `uuid` UEX gives several parts names none of them: they are led by their numbers, so that no part takes
+    // the shops or the price of another.
+    let mut seen = HashSet::new();
+    let shared: HashSet<String> = id_to_uuid.values().filter(|uuid| !seen.insert(*uuid)).cloned().collect();
+    for (part, number) in parts.iter_mut().zip(&numbers) {
+        if shared.contains(&part.code) {
+            part.code = format!("{ID_PREFIX}{number}");
+        }
+    }
     parts.sort_by_key(|part| lower(&part.name));
-    let mut codes: Vec<String> = id_to_uuid.values().cloned().collect::<HashSet<_>>().into_iter().collect();
+    let mut codes: Vec<String> = seen.into_iter().filter(|uuid| !shared.contains(*uuid)).cloned().collect();
     codes.sort();
     let mut price_names = OrderedMap::new();
     for (name, hit) in name_prices.iter() {
@@ -1019,9 +1057,33 @@ pub fn build_catalog(
             price_names.set(name, hit.clone());
         }
     }
-    let catalog =
-        Catalog { names: kept, groups, parts, price_names, codes, outlets, with_outlets: true, fetched: Some(now) };
-    CATALOG.save(paths, catalog.value(), true, now).is_ok()
+    let mut shared: Vec<String> = shared.into_iter().collect();
+    shared.sort();
+    let catalog = Catalog {
+        names: kept,
+        groups,
+        parts,
+        price_names,
+        codes,
+        outlets,
+        with_outlets: true,
+        shared: shared.clone(),
+        fetched: Some(now),
+    };
+    if CATALOG.save(paths, catalog.value(), true, now).is_err() {
+        return false;
+    }
+    // What was stored for a shared code holds the shops of several parts.
+    let mut shelf = Shops::load(paths);
+    if shared.iter().any(|uuid| shelf.known(uuid)) {
+        let mut kept = OrderedMap::new();
+        for (code, entry) in shelf.entries.iter().filter(|(code, _)| !shared.iter().any(|uuid| uuid == code)) {
+            kept.set(code, entry.clone());
+        }
+        shelf.entries = kept;
+        save_shops(paths, &shelf, now);
+    }
+    true
 }
 
 // ------------------------------------------------------------ the prices of a part
@@ -1043,8 +1105,60 @@ pub struct Shops {
     entries: OrderedMap<(f64, Vec<ShopRow>)>,
 }
 
+/// Makes the two stored lists name one price for a part in a shop: the one of the younger list, the prices of the
+/// parts looked up (`shops`) or the catalog. Every display reads the lists after this.
+fn take_younger(catalog: &mut Catalog, shops: &mut Shops) {
+    let Catalog { parts, outlets, fetched, .. } = catalog;
+    let built = fetched.unwrap_or(0.0);
+    for part in parts.iter_mut().filter(|part| !part.code.is_empty()) {
+        let Some((looked, rows)) = shops.entries.get(&part.code).cloned() else { continue };
+        let mut rows = rows;
+        let mut changed = false;
+        for (at, price) in &mut part.offers {
+            let Some(outlet) = outlets.get(*at) else { continue };
+            let here =
+                |row: &ShopRow| row.shop == outlet.name && row.place == outlet.place && row.system == outlet.system;
+            // Of several rows of one shop (new and used) the catalog knows the cheapest.
+            let Some(cheapest) = rows.iter().filter(|r| here(r)).map(|r| r.price).min_by(f64::total_cmp) else {
+                continue;
+            };
+            if cheapest == *price {
+                continue;
+            }
+            if looked > built {
+                *price = cheapest;
+                changed = true;
+            } else {
+                for row in rows.iter_mut().filter(|r| here(r) && r.price == cheapest) {
+                    row.price = *price;
+                }
+            }
+        }
+        if changed {
+            part.offers.sort_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((at, price)) = part.offers.first()
+                && let Some(outlet) = outlets.get(*at)
+            {
+                part.cheapest = Some((uex::float(*price), outlet.place.clone()));
+            }
+        }
+        rows.sort_by(|a, b| a.price.total_cmp(&b.price));
+        shops.entries.set(&part.code, (looked, rows));
+    }
+}
+
 impl Shops {
+    /// Reads the stored prices of the parts; where the catalog is younger than a part, its prices count
+    /// ([`take_younger`]).
     pub fn load(paths: &Paths) -> Shops {
+        let mut shops = Shops::stored(paths);
+        if shops.entries.iter().next().is_some() {
+            take_younger(&mut Catalog::stored(paths), &mut shops);
+        }
+        shops
+    }
+
+    fn stored(paths: &Paths) -> Shops {
         let mut entries = OrderedMap::new();
         if let Some(data) = STORE.load(paths)
             && let Some(Value::Object(items)) = data.get("teile")
@@ -1146,8 +1260,24 @@ pub fn fetch_part(
             data = by_id;
         }
     }
+    // ⚠ UEX gives some parts one `uuid`; the answer for the code then holds the shops of all of them. Only the rows
+    // of the part asked for count then.
+    let items: HashSet<String> =
+        uex::rows(&data).iter().map(|x| text_or_empty(x, "id_item")).filter(|item| !item.is_empty()).collect();
+    if !catalog.ready() {
+        *catalog = Catalog::load(paths);
+    }
+    // One item in the answer may still be the other part, where only that one is sold.
+    let mixed = items.len() > 1 || catalog.shared.iter().any(|uuid| uuid == code);
+    let number = catalog.uex_id(name).map(|number| py_text(&number));
     let mut rows = Vec::new();
     for x in uex::rows(&data) {
+        if mixed
+            && lower(&uex::stripped(x, "item_name")) != lower(py_strip(name))
+            && number.as_deref() != Some(text_or_empty(x, "id_item").as_str())
+        {
+            continue;
+        }
         let Some(price) = uex::number(x, "price_buy") else { return false };
         // A price of zero means: this terminal does not sell it.
         if price <= 0.0 {
@@ -1318,8 +1448,66 @@ mod tests {
         assert!(!catalog_due(&paths, 1000.0, None), "same build, young: not due");
         assert!(catalog_due(&paths, 1000.0, Some(50.0)), "older than the asked age: due");
         assert!(!catalog_due(&paths, 1000.0, Some(500.0)));
+        let whole = catalog(&format!(r#""{OUTLETS_MARK}":true,"{RANGE_MARK}":{RANGE},"#));
+        write(CATALOG_CACHE, &whole.replace(r#""teile":[]"#, r#""teile":[{"n":"A","s":"u"},{"n":"B","s":"u"}]"#));
+        assert!(catalog_due(&paths, 1000.0, None), "two parts with one code: built anew");
+        write(CATALOG_CACHE, &whole);
         write("spielstand.json", r#"{"live":"4.11.0","ptu":"","format":1,"geholt":1.0}"#);
         assert!(catalog_due(&paths, 1000.0, None), "a new game build makes it due at once");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// UEX gives two parts one `uuid`: its answer for the code then holds the shops of both. Each part keeps only
+    /// its own, and the catalog leads them by their numbers. Made-up answers, no network.
+    #[test]
+    fn two_parts_with_one_code_do_not_share_their_shops() {
+        let folder = std::env::temp_dir().join(format!("versekit-laeden-doppelt-{}", crate::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let home = folder.to_string_lossy().into_owned();
+        let vars = [(crate::envvars::ENV_HOME, home.as_str()), (crate::envvars::ENV_NO_NET, "0")];
+        let paths = Paths::new(crate::paths::Host::new(crate::pypath::Flavor::native(), &vars, &home));
+        let rows = r#"[{"id_item": 10, "item_name": "Old Gun", "price_buy": 100, "durability": 100, "terminal_name": "Far Shop", "city_name": "Orison"},
+            {"id_item": 11, "item_name": "New Gun", "price_buy": 900, "durability": 100, "terminal_name": "Near Shop", "city_name": "Area18"}]"#;
+        let answer = |url: &str| -> Result<Vec<u8>, crate::scmdb::FetchError> {
+            let data = if url == SOURCE_CATEGORIES {
+                r#"[{"id": 1, "section": "Vehicle Weapons", "name": "Guns"}]"#
+            } else if url == format!("{SOURCE_ITEMS}1") {
+                r#"[{"id": 10, "uuid": "u-shared", "name": "Old Gun"}, {"id": 11, "uuid": "u-shared", "name": "New Gun"}]"#
+            } else if url == format!("{SOURCE_CATEGORY_PRICES}1") || url == format!("{SOURCE}u-shared") {
+                rows
+            } else if url.starts_with(SOURCE_ATTRIBUTES) {
+                "[]"
+            } else {
+                return Err(crate::scmdb::FetchError::Missing);
+            };
+            Ok(format!(r#"{{"status": "ok", "data": {data}}}"#).into_bytes())
+        };
+        let (mut shops, mut catalog) = (Shops::default(), Catalog::default());
+        assert!(fetch_part(&paths, &mut shops, &mut catalog, ("u-shared", "New Gun"), true, 1000.0, &answer));
+        let places: Vec<&str> = shops.shops_for("u-shared").unwrap().iter().map(|r| r.place.as_str()).collect();
+        assert_eq!(places, ["Area18"], "only the shops of the part asked for");
+
+        // Only the other part is sold: the answer names one item, and it is still not the one asked for.
+        let one = |url: &str| -> Result<Vec<u8>, crate::scmdb::FetchError> {
+            if url == format!("{SOURCE}u-shared") {
+                let data = r#"[{"id_item": 10, "item_name": "Old Gun", "price_buy": 100, "durability": 100, "terminal_name": "Far Shop", "city_name": "Orison"}]"#;
+                return Ok(format!(r#"{{"status": "ok", "data": {data}}}"#).into_bytes());
+            }
+            answer(url)
+        };
+        assert!(build_catalog(&paths, 1000.0, None, &answer, &mut |_, _| {}));
+        let mut built = Catalog::load(&paths);
+        assert!(fetch_part(&paths, &mut shops, &mut built, ("u-shared", "New Gun"), true, 1000.0, &one));
+        assert_eq!(shops.shops_for("u-shared").unwrap().len(), 0, "no shop of the other part");
+        std::fs::remove_file(folder.join(CATALOG_CACHE)).unwrap();
+
+        assert!(build_catalog(&paths, 1000.0, None, &answer, &mut |_, _| {}));
+        let catalog = Catalog::load(&paths);
+        let codes: Vec<(&str, &str)> = catalog.parts.iter().map(|p| (p.name.as_str(), p.code.as_str())).collect();
+        assert_eq!(codes, [("New Gun", "id:11"), ("Old Gun", "id:10")], "each led by its number");
+        assert!(!catalog.cheapest().known_codes.contains("u-shared"), "the code names neither");
+        assert!(!Shops::load(&paths).known("u-shared"), "what was stored for the code goes");
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -1557,6 +1745,72 @@ mod tests {
         assert!(search_finds(&water.search_text(), "getränk"), "{}", water.search_text());
         set_thread_language(Choice::Auto);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A part has one price in a shop in every display: that of the younger list.
+    #[test]
+    fn the_younger_of_the_two_price_lists_counts_in_both() {
+        let folder = crate::testdir::Dir::new("laeden-juenger");
+        let home = folder.path().to_string_lossy().into_owned();
+        let paths = Paths::new(crate::paths::Host::new(
+            crate::pypath::Flavor::native(),
+            &[(crate::envvars::ENV_HOME, home.as_str())],
+            &home,
+        ));
+        let outlet = |name: &str| Outlet { name: name.into(), place: "Area18".into(), system: "Stanton".into() };
+        let catalog = |fetched: f64| Catalog {
+            parts: vec![Part {
+                name: "Frostline".into(),
+                code: "u-frost".into(),
+                group: 0,
+                maker: String::new(),
+                size: String::new(),
+                class: String::new(),
+                grade: String::new(),
+                places: vec!["Area18".into()],
+                cheapest: Some((uex::float(100.0), "Area18".into())),
+                offers: vec![(0, 100.0), (1, 150.0)],
+            }],
+            outlets: vec![outlet("Dumper"), outlet("Cubby")],
+            with_outlets: true,
+            groups: vec![("Systems".into(), "Coolers".into())],
+            fetched: Some(fetched),
+            ..Catalog::default()
+        };
+        let row = |shop: &str, price: f64| ShopRow {
+            shop: shop.into(),
+            place: "Area18".into(),
+            system: "Stanton".into(),
+            price,
+            condition: 100,
+        };
+        let store = |catalog_at: f64, looked: f64| {
+            assert!(CATALOG.save(&paths, catalog(catalog_at).value(), true, catalog_at).is_ok());
+            let mut shops = Shops::default();
+            shops.entries.set("u-frost", (looked, vec![row("Dumper", 120.0), row("Cubby", 90.0)]));
+            assert!(save_shops(&paths, &shops, looked));
+        };
+        // What the list of a shop, the list of a part and the cheapest price say.
+        let shown = || {
+            let (catalog, shops) = (Catalog::load(&paths), Shops::load(&paths));
+            let outlet: Vec<f64> = (0..2).map(|at| catalog.offers_of(at)[0].1).collect();
+            let mut part: Vec<(String, f64)> =
+                shops.shops_for("u-frost").unwrap().iter().map(|r| (r.shop.clone(), r.price)).collect();
+            part.sort_by(|a, b| b.0.cmp(&a.0));
+            let cheapest = shops.cheapest("u-frost").map(|(price, _, _)| price);
+            (
+                outlet,
+                part.into_iter().map(|p| p.1).collect::<Vec<_>>(),
+                cheapest,
+                catalog.cheapest().by_code["u-frost"].0,
+            )
+        };
+        // Looked up after the catalog was fetched: the looked-up prices.
+        store(1_000.0, 2_000.0);
+        assert_eq!(shown(), (vec![120.0, 90.0], vec![120.0, 90.0], Some(90.0), 90.0));
+        // The catalog fetched after the part was looked up: its prices.
+        store(3_000.0, 2_000.0);
+        assert_eq!(shown(), (vec![100.0, 150.0], vec![100.0, 150.0], Some(100.0), 100.0));
     }
 
     #[test]

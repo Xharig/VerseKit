@@ -1078,7 +1078,7 @@ mod tests {
                     widgets::radio(row, s, true, "Deutsch");
                 },
                 &mut |row| {
-                    row.add(widgets::Button::new("Wie im Basetool", ButtonKind::Normal, s));
+                    row.add(widgets::Button::new("Zurücksetzen", ButtonKind::Normal, s));
                 },
                 &mut |_| {},
             ];

@@ -51,6 +51,8 @@ pub struct Table {
     pub from_verse: bool,
     /// The switch of VerseKit that shows the key on every game action key, as VerseKit said it last.
     pub keys_shown: bool,
+    /// The switch of VerseKit for the profile at the start of the game, as VerseKit said it last.
+    pub auto_profile: bool,
 }
 
 fn lang_word(lang: Lang) -> &'static str {
@@ -74,7 +76,7 @@ impl Table {
             };
             entries.insert(id.to_string(), entry);
         }
-        Table { lang, entries, from_verse: true, keys_shown: false }
+        Table { lang, entries, from_verse: true, keys_shown: false, auto_profile: true }
     }
 
     /// The factory keys the plugin brings.
@@ -84,6 +86,7 @@ impl Table {
             entries: HashMap::new(),
             from_verse: false,
             keys_shown: false,
+            auto_profile: true,
         });
         table.from_verse = false;
         table
@@ -122,6 +125,7 @@ impl Table {
             "sprache": lang_word(self.lang),
             "von_versekit": self.from_verse,
             "tasten_anzeigen": self.keys_shown,
+            "auto_profil": self.auto_profile,
             "aktionen": entries
         }))
         .unwrap_or_default()
@@ -148,6 +152,7 @@ impl Table {
             entries,
             from_verse: value["von_versekit"].as_bool().unwrap_or(false),
             keys_shown: value["tasten_anzeigen"].as_bool().unwrap_or(false),
+            auto_profile: value["auto_profil"].as_bool().unwrap_or(true),
         })
     }
 

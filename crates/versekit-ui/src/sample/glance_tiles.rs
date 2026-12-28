@@ -353,7 +353,7 @@ const NOTE_LINES: usize = 3;
 /// The blueprint tile: the number owned as its key figure, the share owned as a bar, and what came this week (the
 /// first detail line) in the accent where there is something (4.12).
 fn blueprint_tile(line: String, details: Vec<String>, mine: usize, total: usize, week: usize) -> Glance {
-    let tile = glance(line, details).bar((mine as f64 / total.max(1) as f64) as f32).figure(mine);
+    let tile = glance(line, details).bar((mine as f64 / total.max(1) as f64).min(1.0) as f32).figure(mine);
     if week > 0 { tile.tone_at(0, Tone::Good) } else { tile }
 }
 
@@ -585,12 +585,11 @@ pub(super) fn storage_tile(rows: &[stock::Row], lang: Lang, most: usize) -> Glan
         "s_kt_lager_posten",
         &[("0", Arg::from(materials)), ("1", Arg::from(goods)), ("2", Arg::from(items))],
     );
-    let decimal = formats::decimal_mark(lang);
     let details = overview::storage_top(rows, most)
         .into_iter()
         .map(|(name, amount, place, piece)| {
-            let unit = if piece { t_in(lang, "s_lg_stueck") } else { "SCU".to_string() };
-            let amount = stock::amount_text(amount, piece, decimal);
+            let unit = formats::unit_word(lang, piece);
+            let amount = formats::amount(lang, amount, "");
             let text =
                 tf_in(lang, "s_uv_menge", &[("0", Arg::from(name)), ("1", Arg::from(amount)), ("2", Arg::from(unit))]);
             if place.is_empty() { text } else { format!("{text} · {place}") }
@@ -650,11 +649,9 @@ impl SamplePage {
         let own_keys: HashSet<&str> = own.iter().map(|(key, _)| key.as_str()).collect();
         let owned = |key: &str| own_keys.contains(key);
 
-        // Game: running or not (the process list, else the log), the channel, the version of the game data.
-        let running = versekit_core::overlay::game_running(
-            versekit_core::game_start::game_process(),
-            versekit_core::overlay::log_age(paths),
-        );
+        // Game: running or not as the foot bar says it (looked at beside the window; `None` before the first
+        // answer), the channel, the version of the game data.
+        let running = self.game_state.last().map(|seen| seen.running);
         let mut details = Vec::new();
         if let Some(folder) = paths.game_folder() {
             let flavor = paths.host.flavor;
@@ -663,17 +660,24 @@ impl SamplePage {
         if real_catalog && !catalog.version.is_empty() {
             details.push(one("s_uv_stand", Arg::from(catalog.version.as_str())));
         }
-        out.insert("spiel", glance(t_in(lang, if running { "s_uv_laeuft" } else { "s_uv_laeuft_nicht" }), details));
+        let word = match running {
+            Some(true) => "s_uv_laeuft",
+            Some(false) => "s_uv_laeuft_nicht",
+            None => "s_uv_lese",
+        };
+        out.insert("spiel", glance(t_in(lang, word), details));
         lap.lap("spiel");
 
         // Location: the last landing place in the game log, read beside the window.
         let place = self.place_look.poll(paths, |own| location::place(own, None));
-        out.insert("standort", place_tile(place, running, paths, lang, now));
+        let place = place.filter(|_| running.is_some());
+        out.insert("standort", place_tile(place, running == Some(true), paths, lang, now));
         lap.lap("standort");
 
         // The places of this session, read beside the window.
         let visited = self.visited_look.poll(paths, flugbuch::visited_in_log);
-        out.insert("besucht", visited_tile(visited, running, lang, now));
+        let visited = visited.filter(|_| running.is_some());
+        out.insert("besucht", visited_tile(visited, running != Some(false), lang, now));
         lap.lap("besucht");
 
         // Computer: the rating of the game from its log (`machine_info`), read beside the window; each reading
@@ -691,10 +695,13 @@ impl SamplePage {
 
         // Blueprints: owned of the catalog, this week, the newest.
         if real_catalog {
+            let entries = catalog.blueprints.len();
+            let numbers = overview::blueprint_numbers(&own, entries, now);
             let keys: HashSet<&str> = catalog.blueprints.iter().map(|b| b.key.as_str()).collect();
-            let total = catalog.blueprints.len();
-            let numbers = overview::blueprint_numbers(&own, &|key| keys.contains(key), total, now);
-            let percent = numbers.mine as f64 * 100.0 / total.max(1) as f64;
+            let held = own.iter().map(|(key, _)| (key.as_str(), key.as_str()));
+            let ways = |key: &str| keys.contains(key).then_some(false);
+            let total = versekit_core::blueprint_count::count(held, Some(&ways), None).of(entries);
+            let percent = (numbers.mine as f64 * 100.0 / total.max(1) as f64).min(100.0);
             let line = format!("{} {}", numbers.mine, two("s_uv_von", Arg::from(total), Arg::from(percent)));
             let mut details = vec![one("s_uv_woche", Arg::from(numbers.week))];
             if let Some(at) = numbers.newest_at.filter(|_| !numbers.newest.is_empty()) {
@@ -725,10 +732,7 @@ impl SamplePage {
         let total: i64 = spans.iter().map(|(from, to)| to - from).sum();
         let week = overview::playtime_week(&spans, now);
         // 4.12: the total and the last seven days; beside them today and the longest session.
-        let midnight = formats::local_time(now).map_or(now - 86_400, |t| {
-            now - (i64::from(t.hour) * 3600 + i64::from(t.minute) * 60 + i64::from(t.second))
-        });
-        let today: i64 = spans.iter().map(|(from, to)| ((*to).min(now) - (*from).max(midnight)).max(0)).sum();
+        let today = overview::played_by_day(&spans, now).last().map_or(0, |(_, seconds)| *seconds);
         let longest = spans.iter().map(|(from, to)| to - from).max().unwrap_or(0);
         // All of it is the key figure, as the big number of 4.12.
         out.insert(
@@ -866,8 +870,7 @@ impl SamplePage {
                 Some(demand) => {
                     let entries = stock::load(&paths.app_file(stock::RAW_FILE), "overview.demand");
                     // What is still missing, by material: what is wanted less what lies in storage.
-                    let decimal = formats::decimal_mark(lang);
-                    let mut missing: Vec<(String, f64)> = Vec::new();
+                    let mut missing: Vec<(String, f64, String)> = Vec::new();
                     let mut complete = 0usize;
                     for m in &demand.materials {
                         let (have, _) =
@@ -875,14 +878,14 @@ impl SamplePage {
                         if have > 0.0 && have >= m.amount {
                             complete += 1;
                         } else {
-                            missing.push((m.name.clone(), (m.amount - have.max(0.0)).max(0.0)));
+                            missing.push((m.name.clone(), (m.amount - have.max(0.0)).max(0.0), m.unit.clone()));
                         }
                     }
                     let mut details = vec![one("s_kt_bedarf_da", Arg::from(complete))];
                     let done_tone = if complete > 0 { Tone::Good } else { Tone::Plain };
-                    details.extend(missing.into_iter().take(MOST).map(|(name, short)| {
-                        let gap = format!("{} SCU", stock::amount_text(short, false, decimal));
-                        two("s_kt_bedarf_fehlt", Arg::from(name), Arg::from(gap))
+                    details.extend(missing.into_iter().take(MOST).map(|(name, short, unit)| {
+                        let (amount, unit) = versekit_core::basetool::demand::quantity(lang, short, &unit);
+                        two("s_kt_bedarf_fehlt", Arg::from(name), Arg::from(format!("{amount} {unit}")))
                     }));
                     glance(
                         tf_in(
@@ -1017,6 +1020,99 @@ mod tests {
         paths.set_setting(keys::HOTKEY, Value::str(versekit_core::overlay::DEFAULT_HOTKEY));
         paths.set_setting(keys::HOTKEY_SCAN_ON, Value::Bool(false));
         assert_eq!(line(&paths), t_in(DE, "s_uv_raff_leer_ohne"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What the unit still needs stands on the tile and on the page with one amount and one unit: goods by the
+    /// piece are whole pieces on both, never SCU.
+    #[test]
+    fn the_demand_tile_and_the_demand_page_write_the_same_amount() {
+        use versekit_core::basetool::{demand, demo::DemoLogin, scopes::SETTING_DEMAND};
+        use versekit_core::language::{Choice, set_thread_language};
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let dir = std::env::temp_dir().join(format!("versekit-bedarf-zahl-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::new(super::super::real_data::host_apart(&dir));
+        let wire = crate::basetool_page::Wire::in_folder(&dir.join("sync").to_string_lossy(), false);
+        wire.demo.as_ref().expect("demo").script_login(DemoLogin::Approve, 1);
+        assert!(wire.sync.set_setting(SETTING_DEMAND, versekit_core::jsonio::Value::Bool(true)));
+        wire.sync.connect();
+        let end = std::time::Instant::now() + crate::wait_limit();
+        while !wire.sync.connection().connected() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(wire.sync.connection().connected());
+        let wanted = versekit_core::jsonio::loads(
+            r#"{"materials": [{"material": {"name": "Hadanite"}, "openQuantity": {"amount": 12.7, "unit": "PIECE"}}]}"#,
+        );
+        let now = wire.sync.now();
+        wire.demand.take(demand::parse(&wanted.expect("json")), now);
+
+        let link = crate::demand_page::Link::from_wire(&wire);
+        let mut state = crate::demand_page::DemandState::new(Some(link), None);
+        let mut sample = SamplePage::with_settings(Paths::new(paths.host.clone()));
+        sample.connection = crate::basetool_page::ConnectionState::new(Some(wire));
+        let tiles = sample.tiles_of_4_12(&paths, DE, now as i64);
+
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let scheme = versekit_core::theme::current();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::demand_page::show_page(ui, scheme, &mut state);
+        });
+        output.textures_delta.clear();
+        let shown: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+
+        let pieces = t_in(DE, "s_lg_stueck");
+        let missing =
+            tf_in(DE, "s_kt_bedarf_fehlt", &[("0", Arg::from("Hadanite")), ("1", Arg::from(format!("12 {pieces}")))]);
+        let tile = tiles.get("bedarf").expect("the demand tile");
+        assert!(tile.details.contains(&missing), "tile: {:?}", tile.details);
+        let open = tf_in(DE, "s_bd_offen", &[("0", Arg::from("12")), ("1", Arg::from(pieces.as_str()))]);
+        assert!(shown.iter().any(|s| s.starts_with(&open)), "page: {open}: {shown:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The refinery tile counts the jobs as the lines of the overlay do: a job whose yield is booked already
+    /// waits for nothing.
+    #[test]
+    fn the_refinery_tile_counts_the_jobs_the_overlay_lists() {
+        let dir = std::env::temp_dir().join(format!("versekit-raff-zahl-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::new(super::super::real_data::host_apart(&dir));
+        let (now, _) = now_and_clock();
+        let job = |name: &str, ends: i64, more: &str| {
+            let text = format!(r#"{{"materials": ["{name}"], "total": "1", "ends": {ends}{more}}}"#);
+            match versekit_core::jsonio::loads(&text).expect("json") {
+                versekit_core::jsonio::Value::Object(map) => map,
+                _ => panic!("object"),
+            }
+        };
+        let jobs = vec![
+            job("Gold", now + 3600, ""),
+            job("Iron", now - 60, ""),
+            job("Quartz", now - 120, r#", "abgeholt": 5.0"#),
+        ];
+        assert!(refinery_jobs::update(&paths, |kept| {
+            *kept = jobs;
+            true
+        }));
+        let lines = overview::refinery_lines(&refinery_jobs::load(&paths), now as f64);
+        let done = lines.iter().filter(|(_, done)| *done).count();
+        let tile = refinery_tile(&paths, DE, now).expect("jobs");
+        let count = [("0", Arg::from(lines.len() - done)), ("1", Arg::from(done))];
+        assert_eq!(tile.line, tf_in(DE, "s_kt_raff_zahl", &count));
+        assert_eq!((tile.details.len(), lines.len(), done), (2, 2, 1));
         let _ = std::fs::remove_dir_all(dir);
     }
 

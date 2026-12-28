@@ -125,6 +125,8 @@ pub enum Outcome {
     Failed { failed: usize, copied: usize },
     /// Not switched: the new place could not be written into the pointer files.
     NotSaved,
+    /// Not switched: the data at the target could not be backed up first; `text` says why, for the player.
+    BackupFailed { text: String },
 }
 
 /// Copied, skipped (already there), failed.
@@ -524,7 +526,20 @@ impl Paths {
         if self.nested(&old, target) {
             return Outcome::Nested;
         }
-        let set = || self.set_setting(STORAGE_KEY, Value::str(target));
+        let set = || {
+            let saved = self.set_setting(STORAGE_KEY, Value::str(target));
+            if saved {
+                self.keep_from_looking_hollow(target);
+            }
+            saved
+        };
+        // ⚠ Before the pointer leads there: from then on this program writes into the data of the target, so what
+        // lies there is backed up first, as at a first start. Not switched when that does not work.
+        if choice == Choice::UseExisting
+            && let Err(failure) = first_backup::ensure(&self.looking_at(target), edition::VERSION, None)
+        {
+            return Outcome::BackupFailed { text: failure.text() };
+        }
         // Looked at before the switch: neither folder holds data of one's own.
         let fresh =
             choice == Choice::SwitchOnly && first_backup::holds_nothing(&old) && first_backup::holds_nothing(target);

@@ -181,15 +181,19 @@ impl Paths {
     ///
     /// ⚠ Asking for the collection creates the data folder and its subfolder, as every `app_file` does.
     pub fn migration_needed(&self) -> bool {
+        self.has_legacy_data() && fs::metadata(self.app_file("bestand.json")).is_err()
+    }
+
+    /// Are there files of an older version in the hidden folder? Looks only, makes nothing.
+    pub(crate) fn has_legacy_data(&self) -> bool {
         let old = self.legacy_app_folder();
         if !fs::metadata(&old).is_ok_and(|m| m.is_dir()) || self.host.var_set(envvars::ENV_HOME).is_some() {
             return false;
         }
         let Ok(entries) = fs::read_dir(&old) else { return false };
-        let existing = entries
+        entries
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .any(|name| name.ends_with(".json") || name.ends_with(".txt"));
-        existing && fs::metadata(self.app_file("bestand.json")).is_err()
+            .any(|name| name.ends_with(".json") || name.ends_with(".txt"))
     }
 
     /// Copy the files of the hidden folder into the data folder, each to its subfolder. Returns how many were

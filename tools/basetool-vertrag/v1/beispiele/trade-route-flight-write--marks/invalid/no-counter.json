@@ -1,0 +1,15 @@
+{
+  "flightId": "5d6e7f80-91a2-4b3c-8d4e-5f6071829304",
+  "marks": [
+    {
+      "terminal": {
+        "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02"
+      },
+      "commodity": {
+        "bt": "3c8ec04f-5d61-4e70-9f82-9d0e1f2a3b04"
+      },
+      "side": "PURCHASE",
+      "remainingScu": 0
+    }
+  ]
+}

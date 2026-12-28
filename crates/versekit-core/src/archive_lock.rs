@@ -75,6 +75,12 @@ pub fn may_read(paths: &Paths) -> bool {
     archive_free(process, run_state_with(paths, process))
 }
 
+/// [`may_read`] with what a look beside the window found: for what a display says or starts. The reading itself asks
+/// again ([`wait`]).
+pub fn may_read_seen(paths: &Paths, process: Option<bool>, state: RunState) -> bool {
+    paths.host.var(ENV_TEST_MACHINE).is_some() || archive_free(process, state)
+}
+
 /// Whether the archive may be read with the answer of the process list `process` and the run state `state`: the
 /// game is certainly closed, or the process list says it is not there. A Game.log written in the last minutes
 /// (`mission_log::GAME_IDLE_SEC`) keeps deleting and writing back after the game was closed, but not a reading: the
@@ -307,7 +313,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("versekit-sperre-pruefung-{}", crate::testdir::run_tag()));
         let root = root.to_string_lossy().into_owned();
         let check = machine(&[(ENV_TEST_MACHINE, root.as_str())]);
-        let real = Path::new("Z:/Spiele/StarCitizen/LIVE/Data.p4k");
+        // An absolute path of this system outside every temporary folder.
+        let real = Path::new(if cfg!(windows) {
+            "Z:/Spiele/StarCitizen/LIVE/Data.p4k"
+        } else {
+            "/mnt/spiele/StarCitizen/LIVE/Data.p4k"
+        });
         let own = std::env::temp_dir().join(format!("versekit-fixture-{}", crate::testdir::run_tag())).join("Data.p4k");
         let inside = Path::new(&root).join("Spiel").join("Data.p4k");
         fn runs() -> Option<bool> {

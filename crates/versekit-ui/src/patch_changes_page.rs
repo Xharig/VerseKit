@@ -15,44 +15,47 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The page "Geänderte Spielwerte" (`pages._patch_changes`): what a game patch changed in ships, weapons,
-//! components and paints, field by field with old and new value. The patches stand in a list of their own
-//! height with their counters; a patch without changed values is not listed, but counted below the list.
-//! "Nach neuen Patches sehen" fetches in a thread of its own what erkul offers and keeps it for good.
+//! The page "Geänderte Spielwerte" (`pages._patch_changes`): one page that says what is new in one patch compared
+//! with another. The head chooses the two, a search and a row of sections narrow what stands below, and the
+//! comparison shows as cards (`change_view`).
 //!
-//! What the page shows is built again only when the patch files changed, another patch or area was chosen or
-//! erkul offers something else: a visit that finds the same files keeps what it built.
+//! With the stands of both builds kept here the cards are worked out from them, in a thread of its own; else from
+//! the list of changes of the patch (erkul's, or an own comparison). A comparison chosen by hand is never written
+//! to disk.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use versekit_core::language::SpawnWithLanguage as _;
 
-use egui::{RichText, ScrollArea, Ui};
-use versekit_core::catalog_cache::CatalogCache;
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use versekit_core::change_names;
+use versekit_core::change_view::{self, Card, Common, Line, NameList, Part, Section, SectionId, Tone, View};
 use versekit_core::erkul_fetch::FnFeed;
-use versekit_core::language::{Arg, pa_field, t, tf};
+use versekit_core::language::{Arg, Lang, t, tf};
 use versekit_core::net::{Net, Web};
-use versekit_core::patch_changes::{
-    self, Change, Fate, FieldChange, Move, Offered, OwnExtras, Patch, RowExtra, SHOWN_AT_MOST, Summary, Tone,
-    Unreachable, Verdict,
-};
+use versekit_core::patch_changes::{self, Offered, Patch, Summary, Unreachable};
 use versekit_core::paths::Paths;
+use versekit_core::stands::{self, Stand};
 use versekit_core::theme::{Color, Scheme};
-use versekit_core::{stand_diff, stands, streamer};
+use versekit_core::{patch_history, streamer};
 
 use crate::color;
-use crate::layout::GAP;
-use crate::widgets::{self, ButtonKind, RankTone};
+use crate::links::{self, Kind};
+use crate::{scrolling, widgets};
 
-/// How many patches the list shows before it scrolls in itself.
-const LIST_ROWS: f32 = 5.0;
-/// How many of the numbers that rose most, and of those that fell most, the card of the biggest changes names.
-const MOVES_SHOWN: usize = 3;
 /// How long a fetch from erkul may take.
 const ERKUL_SECONDS: u64 = 30;
 /// The largest file of erkul read.
 const ERKUL_LIMIT: u64 = 64 * 1024 * 1024;
+/// The height of the row of the head.
+const HEAD_HEIGHT: f32 = 42.0;
+/// The narrowest a card gets before a column goes.
+const CARD_WIDTH: f32 = 360.0;
+/// The space between cards.
+const CARD_GAP: f32 = 8.0;
+/// How many shared changes stand at least in the rows under a heading.
+const COMMON_SHOWN: usize = 4;
 
 /// What fetching said.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,126 +66,59 @@ enum Said {
     NoNet,
 }
 
-/// What the comparison of two kept stands said.
-#[derive(Clone, Debug, PartialEq)]
-enum Compared {
-    Running,
-    /// The comparison was kept as the patch of this version.
-    Done(String),
-    Same,
-    Failed,
+/// The two made-up stands and the names of the preview.
+struct Sample {
+    patches: Vec<(String, String)>,
+    stands: Vec<Stand>,
+    names: change_names::Names,
 }
-
-/// The kinds of change of an own comparison, in the order of the toggles (`stand_diff::Kind::key`).
-const ARTS: [(&str, &str); 5] = [
-    ("wert", "s_pv_art_wert"),
-    ("text", "s_pv_art_text"),
-    ("form", "s_pv_art_form"),
-    ("neu", "s_pv_art_neu"),
-    ("weg", "s_pv_art_weg"),
-];
-
-/// The classes of a warning, worst first (`stand_diff::to_patch`).
-const CLASSES: [(&str, &str); 3] = [
-    ("bricht", "s_pv_klasse_bricht"),
-    ("sieht_anders_aus", "s_pv_klasse_anders"),
-    ("neu_oder_geaendert", "s_pv_klasse_neu"),
-];
-
-/// The made-up comparison of a test channel in the preview (nothing real: the name is invented).
-const SAMPLE_TEST_BUILD: &str = "5.0.0-PTU.1";
-/// The newest patch of [`PatchChangesState::sample_released`].
-const SAMPLE_LIVE_BUILD: &str = "5.0.0-LIVE.13165946";
 
 /// Where the patches come from.
 enum Source {
     /// The data folder, and erkul over the net.
     Files(Box<Paths>),
-    /// The preview: made-up patches in memory with how many items stayed the same, nothing asked.
-    Sample(Vec<(String, Vec<Change>, Option<i64>)>),
+    /// The preview: made-up stands in memory, nothing asked.
+    Sample(Arc<Sample>),
 }
 
-/// The tabs of the page: the patches and the comparison (where a patch is chosen), the overview of the chosen one
-/// (biggest changes, figures, gaps) and the list of its changes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
-    Patches,
-    Overview,
-    Changes,
+/// What stands below the head.
+#[derive(Debug)]
+enum Shown {
+    /// No patch with changes is there.
+    Empty,
+    /// The comparison is being worked out.
+    Pending,
+    Ready(View),
+    /// The comparison can be neither read nor worked out.
+    Unreadable,
 }
 
-impl Tab {
-    /// Every tab in its order: the word the setting keeps and the name of the tab.
-    pub const ALL: [(Tab, &'static str, &'static str); 3] = [
-        (Tab::Patches, "patches", "s_pa_reiter_patches"),
-        (Tab::Overview, "ueberblick", "s_pa_reiter_ueberblick"),
-        (Tab::Changes, "aenderungen", "s_pa_aenderungen_kopf"),
-    ];
-
-    /// The tab that shows the text `found` of the menu filter, by the names of the tabs and the titles of their cards.
-    pub fn showing(found: &str) -> Option<Tab> {
-        let names = |keys: &[&str]| keys.iter().any(|key| t(key) == found);
-        if names(&["s_pa_reiter_patches", "s_pa_patches_kopf", "s_pv_vergl_kopf", "s_pa_suchen", "s_pv_vergleichen"]) {
-            Some(Tab::Patches)
-        } else if names(&["s_pa_reiter_ueberblick", "s_pag_kopf", "s_pv_kennzahlen_kopf", "s_pv_warn_kopf"]) {
-            Some(Tab::Overview)
-        } else if names(&["s_pa_aenderungen_kopf", "s_pa_kategorie", "s_pv_suche_platz"]) {
-            Some(Tab::Changes)
-        } else {
-            None
-        }
-    }
-}
-
-/// What fetching brought: the versions kept anew (or why none), and what erkul offers.
+/// What erkul offers and what fetching brought.
 type Fetched = (Result<Vec<String>, Unreachable>, Option<Vec<Offered>>);
 
 /// What the page keeps.
 pub struct PatchChangesState {
-    /// The tab that stands open (the window keeps it in a setting).
-    pub tab: Tab,
     source: Source,
     /// What erkul offered at the last look; `None` before it answered.
     offered: Option<Vec<Offered>>,
+    /// The patches with changes, newest first.
     list: Vec<Patch>,
-    /// The patch files the list was built from.
+    /// The patch files and the stands the page was built from.
     stamp: Vec<(String, u64, u128)>,
-    chosen: Option<String>,
-    /// The changes of the patch chosen as the file holds them (areas of use for the player only).
-    loaded: Vec<Change>,
-    /// The plain names of the game texts: asked once, read in a thread of its own.
-    names: Names,
-    /// How many entries of the patch chosen have no plain name and are not listed.
-    unnamed: usize,
-    /// The changes of the patch chosen with their plain names, and its areas, largest first.
-    changes: Vec<Change>,
-    /// For each of `changes` the key its name has in the blueprint catalog.
-    keys: Vec<String>,
-    areas: Vec<(String, usize)>,
-    /// 0: all areas; else the area at that place of `areas` plus one.
-    area: usize,
-    /// The numbers of the patch chosen that rose most and that fell most.
-    moves: (Vec<Move>, Vec<Move>),
-    /// How many items of the patch chosen stayed the same, where its file says so.
-    unchanged: Option<i64>,
-    /// The patch chosen is kept here (its file read once per choice, not in every frame).
-    chosen_kept: bool,
-    /// What is typed in the search of the changes.
-    search: String,
-    /// What an own comparison of the patch chosen says besides erkul's form.
-    extras: Option<OwnExtras>,
-    /// 0: all kinds of change; else the kind at that place of [`ARTS`] plus one.
-    art: usize,
-    /// The stands kept, channel by channel, the newest first.
     stands: Vec<stands::Info>,
-    /// The places in `stands` of the two sides of the comparison asked for.
-    compare_from: usize,
-    compare_to: usize,
-    /// In the preview: how often "Compare" was asked; each ask shows the next state of the line beside the button.
-    sample_round: usize,
-    compare_job: Option<Receiver<Compared>>,
-    compared: Option<Compared>,
+    /// The patch chosen.
+    chosen: Option<String>,
+    /// The build it is compared with, where both stands are kept.
+    base: Option<String>,
+    shown: Shown,
+    view_job: Option<Receiver<Shown>>,
+    /// The language the cards were worked out in.
+    language: Lang,
+    /// The section chosen; `None` is the overview.
+    section: Option<SectionId>,
+    search: String,
+    /// What was opened: headings, "more" rows and lists of names.
+    open: BTreeSet<String>,
     /// The patches already looked at; `None` until the list was first seen with what the source offers.
     seen: Option<BTreeSet<String>>,
     said: Option<Said>,
@@ -194,15 +130,6 @@ pub struct PatchChangesState {
     builds: usize,
 }
 
-/// Where the plain names of the entries stand.
-enum Names {
-    NotAsked,
-    /// The texts are being read in a thread of their own.
-    Reading(Receiver<Option<change_names::Names>>),
-    /// Read: `None` where the game has no text file.
-    Ready(Option<std::sync::Arc<change_names::Names>>),
-}
-
 /// Asks erkul over the net; in the tests of this crate never.
 fn erkul_get(path: &str) -> Option<Vec<u8>> {
     if cfg!(test) {
@@ -210,6 +137,41 @@ fn erkul_get(path: &str) -> Option<Vec<u8>> {
     }
     let web = Web::new(&crate::trade::user_agent(), std::time::Duration::from_secs(ERKUL_SECONDS), ERKUL_LIMIT);
     web.get(&versekit_core::erkul_fetch::address(path)).ok()
+}
+
+/// The channel of a version (`5.0.0-live.13468618` → `LIVE`); `LIVE` without one.
+fn channel_of(version: &str) -> String {
+    let rest = version.split_once('-').map_or("", |(_, rest)| rest);
+    let word = rest.split('.').next().unwrap_or_default();
+    if word.is_empty() || !word.chars().all(|c| c.is_ascii_alphabetic()) {
+        "LIVE".to_string()
+    } else {
+        word.to_ascii_uppercase()
+    }
+}
+
+/// The version without channel and build.
+fn short_of(version: &str) -> &str {
+    version.split('-').next().unwrap_or(version)
+}
+
+/// Works out what stands below the head for `version` compared with `base`.
+fn work_out(paths: &Paths, version: &str, base: Option<&str>) -> Shown {
+    let names = change_names::Names::load(paths);
+    let all = stands::list(paths);
+    let stand = |build: &str| {
+        let info = all.iter().find(|i| patch_changes::same_version(&i.build, build))?;
+        stands::load(paths, &info.channel, &info.build)
+    };
+    if let (Some(base), Some(names)) = (base, names.as_ref())
+        && let (Some(old), Some(new)) = (stand(base), stand(version))
+    {
+        return Shown::Ready(change_view::build(&old, &new, names));
+    }
+    if patch_changes::load(paths, version).is_none() {
+        return Shown::Unreadable;
+    }
+    Shown::Ready(change_view::from_changes(&patch_changes::changes(paths, version, None), names.as_ref()))
 }
 
 impl PatchChangesState {
@@ -220,31 +182,19 @@ impl PatchChangesState {
 
     fn with_source(source: Source) -> PatchChangesState {
         let mut state = PatchChangesState {
-            tab: Tab::Patches,
             source,
             offered: None,
             list: Vec::new(),
             stamp: Vec::new(),
-            chosen: None,
-            loaded: Vec::new(),
-            names: Names::NotAsked,
-            unnamed: 0,
-            changes: Vec::new(),
-            keys: Vec::new(),
-            areas: Vec::new(),
-            area: 0,
-            moves: (Vec::new(), Vec::new()),
-            unchanged: None,
-            chosen_kept: false,
-            search: String::new(),
-            extras: None,
-            art: 0,
             stands: Vec::new(),
-            compare_from: 1,
-            compare_to: 0,
-            sample_round: 0,
-            compare_job: None,
-            compared: None,
+            chosen: None,
+            base: None,
+            shown: Shown::Empty,
+            view_job: None,
+            language: versekit_core::language::current(),
+            section: None,
+            search: String::new(),
+            open: BTreeSet::new(),
             seen: None,
             said: None,
             sync_job: None,
@@ -256,381 +206,30 @@ impl PatchChangesState {
         state
     }
 
-    /// The preview: two made-up patches, one of them no longer at the source, and two without changes.
+    /// The preview: made-up builds of two channels.
     pub fn sample() -> PatchChangesState {
-        let field = |path: &str, old: Option<f64>, new: Option<f64>| FieldChange {
-            path: path.to_string(),
-            old: old.map(versekit_core::jsonio::Value::Float),
-            new: new.map(versekit_core::jsonio::Value::Float),
-        };
-        let item = |kind: &str, fate: Fate, name: &str, size: Option<i64>, fields: Vec<FieldChange>| Change {
-            kind: kind.to_string(),
-            fate,
-            id: name.to_string(),
-            name: name.to_string(),
-            size: size.map(versekit_core::jsonio::Value::int),
-            fields,
-        };
-        let newest = vec![
-            item(
-                "ships",
-                Fate::Changed,
-                "Drake Cutter",
-                None,
-                vec![
-                    field("precomputed.fuel.hydrogenCapacity", Some(30_000.0), Some(36_000.0)),
-                    field("precomputed.fuel.burnRate.main", Some(0.00000125), Some(0.000000267)),
-                ],
-            ),
-            item("ships", Fate::New, "MISC Starlancer TAC", None, Vec::new()),
-            item(
-                "weapons",
-                Fate::Changed,
-                "Behring M5A Cannon",
-                Some(5),
-                vec![
-                    field("weapon.ammo.speed", Some(1600.0), Some(1450.0)),
-                    field("weapon.ammo.impactRadius", Some(2.5), None),
-                ],
-            ),
-        ];
-        let older = vec![item("weapons", Fate::Gone, "Klaus & Werner Lumin V", Some(1), Vec::new())];
-        // A made-up comparison of a test channel: it shows the covered card in the streamer mode and the note of a
-        // reader that changed. Nothing in it is real.
-        let test_channel = vec![item("ships", Fate::New, "Example Ship", None, Vec::new())];
-        let mut state = PatchChangesState::with_source(Source::Sample(vec![
-            ("4.10.0-LIVE.12519617".to_string(), newest, Some(9_120)),
-            ("4.9.0-LIVE.12232306".to_string(), older, None),
-            (SAMPLE_TEST_BUILD.to_string(), test_channel, Some(40)),
-        ]));
-        // The older patch (and the one of the test channel) was looked at, the newer one not yet.
-        state.seen = Some(BTreeSet::from(["4.9.0-LIVE.12232306".to_string(), SAMPLE_TEST_BUILD.to_string()]));
-        let offered = |version: &str, date: &str, added, removed, modified| Offered {
-            version: version.to_string(),
-            date: date.to_string(),
-            summary: Summary { added, removed, modified },
-            path: String::new(),
-        };
-        state.offered = Some(vec![
-            offered("4.10.2-LIVE.12700000", "2026-10-16", 0, 0, 0),
-            offered("4.10.1-LIVE.12600000", "2026-10-09", 0, 0, 0),
-            offered("4.10.0-LIVE.12519617", "2026-10-02", 1, 0, 2),
-        ]);
+        let mut state = PatchChangesState::with_source(Source::Sample(Arc::new(sample_data(true))));
+        state.seen = Some(BTreeSet::from(["4.9.0-LIVE.2".to_string()]));
         state.build();
-        state.choose("4.10.0-LIVE.12519617");
         state
     }
 
-    /// [`Self::sample`] as a released program shows it: no test channel, the patches named after the live version
-    /// of the game.
+    /// [`Self::sample`] as a released program shows it: no test channel.
     pub fn sample_released() -> PatchChangesState {
-        let mut state = Self::sample();
-        if let Source::Sample(patches) = &mut state.source {
-            patches.retain(|(version, ..)| version != SAMPLE_TEST_BUILD);
-            for (version, ..) in patches {
-                *version = match version.as_str() {
-                    "4.10.0-LIVE.12519617" => SAMPLE_LIVE_BUILD.to_string(),
-                    _ => "4.10.0-LIVE.12519617".to_string(),
-                };
-            }
-        }
-        state.seen = Some(BTreeSet::from(["4.10.0-LIVE.12519617".to_string()]));
-        if let Some(offered) = &mut state.offered {
-            let summary = Summary { added: 1, removed: 0, modified: 2 };
-            let version = SAMPLE_LIVE_BUILD.to_string();
-            offered.insert(0, Offered { version, date: "2026-12-18".into(), summary, path: String::new() });
-        }
+        let mut state = PatchChangesState::with_source(Source::Sample(Arc::new(sample_data(false))));
+        state.seen = Some(BTreeSet::from(["4.9.0-LIVE.2".to_string()]));
         state.build();
-        state.choose(SAMPLE_LIVE_BUILD);
         state
     }
 
-    /// The changes of an own comparison told by text keys, with made-up names: for the picture of the page (the
-    /// keys are real kinds of keys, the names and values are not).
-    pub fn sample_keys() -> PatchChangesState {
-        let field = |old: f64, new: f64| FieldChange {
-            path: "weapon.ammo.speed".to_string(),
-            old: Some(versekit_core::jsonio::Value::Float(old)),
-            new: Some(versekit_core::jsonio::Value::Float(new)),
-        };
-        let item = |kind: &str, fate: Fate, key: &str| Change {
-            kind: kind.to_string(),
-            fate,
-            id: key.to_string(),
-            name: key.to_string(),
-            size: None,
-            fields: vec![field(1600.0, 1450.0)],
-        };
-        let changes = vec![
-            item("katalog.werte", Fate::Changed, "item_Name_rrs_specialist_heavy_core_01_05_01"),
-            item("werte.items", Fate::Changed, "item_Name_rrs_specialist_heavy_core_01_05_01"),
-            item("katalog.werte", Fate::Changed, "item_Name_ksar_pistol_energy_01_lr03"),
-            item("katalog.werte", Fate::New, "item_Name_made_up_01"),
-            item("katalog.werte", Fate::Changed, "item_Name_no_text_01"),
-            item("katalog.werte", Fate::Changed, "item_Name_no_text_02"),
-            item("wikelo.angebote", Fate::New, "item_Name_wikelo_made_up_01"),
-        ];
-        let texts = "item_Name_rrs_specialist_heavy_core_01_05_01=Morozov-SH First Legion\n\
-                     item_Name_ksar_pistol_energy_01_lr03=LR-3 Pistol\n\
-                     item_Name_made_up_01=Example Item\n\
-                     item_Name_wikelo_made_up_01=Example Favor\n";
-        let mut state =
-            PatchChangesState::with_source(Source::Sample(vec![("5.12.0-PTU.1".to_string(), changes, Some(9_120))]));
-        state.names = Names::Ready(Some(std::sync::Arc::new(change_names::Names::parse(texts))));
-        state.tab = Tab::Changes;
-        state.build();
-        state.choose("5.12.0-PTU.1");
-        state
-    }
-
-    /// The own comparison of the preview: numbers, a scale that was rebuilt, a gap that grew and a change that
-    /// many entries share.
-    fn sample_extras() -> OwnExtras {
-        let area = |area: &str, old, new, added, removed, changed| patch_changes::AreaNumbers {
-            area: area.to_string(),
-            old,
-            new,
-            added,
-            removed,
-            changed,
-        };
-        let mut rows = std::collections::BTreeMap::new();
-        rows.insert(
-            ("ships".to_string(), '~', "Drake Cutter".to_string()),
-            RowExtra {
-                count: 1892,
-                examples: vec!["DRAK_Cutter".into(), "DRAK_Cutter_Rn".into(), "DRAK_Cutter_Scout".into()],
-                reader_note: false,
-                respelled: false,
-                kinds: vec![
-                    ("precomputed.fuel.hydrogenCapacity".into(), "wert".into()),
-                    ("precomputed.fuel.burnRate.main".into(), "wert".into()),
-                ],
-            },
-        );
-        rows.insert(
-            ("weapons".to_string(), '~', "Behring M5A Cannon".to_string()),
-            RowExtra {
-                count: 1,
-                examples: Vec::new(),
-                reader_note: false,
-                respelled: false,
-                kinds: vec![
-                    ("weapon.ammo.speed".into(), "wert".into()),
-                    ("weapon.ammo.impactRadius".into(), "form".into()),
-                ],
-            },
-        );
-        OwnExtras {
-            from: "4.9.0-LIVE.12232306".into(),
-            channel: "LIVE".into(),
-            reader_changed: false,
-            confidential: false,
-            counts: vec![
-                area("katalog.bauplaene", 1619, 1640, 21, 0, 12),
-                area("katalog.missionen", 357, 360, 3, 0, 40),
-                area("rufstufen.stufen", 89, 12, 0, 77, 3),
-            ],
-            scales: vec![patch_changes::ScaleNumbers {
-                area: "rufstufen.stufen".into(),
-                old: Some((89, Some(250_000))),
-                new: Some((12, Some(50_000))),
-            }],
-            warnings: vec![
-                patch_changes::GapWarning {
-                    name: stand_diff::FIELDS_GONE.into(),
-                    old: 0,
-                    new: 3,
-                    class: "bricht".into(),
-                },
-                patch_changes::GapWarning {
-                    name: "platzhalter".into(),
-                    old: 2,
-                    new: 7,
-                    class: "sieht_anders_aus".into(),
-                },
-            ],
-            rows,
-        }
-    }
-
-    /// The own comparison of a test channel in the preview: a reader that changed, a gap of every class and a scale
-    /// that stayed.
-    fn sample_test_extras() -> OwnExtras {
-        let mut rows = std::collections::BTreeMap::new();
-        rows.insert(
-            ("ships".to_string(), '+', "Example Ship".to_string()),
-            RowExtra { count: 1, examples: Vec::new(), reader_note: true, respelled: false, kinds: Vec::new() },
-        );
-        OwnExtras {
-            from: "4.10.0-LIVE.12519617".into(),
-            channel: "PTU".into(),
-            reader_changed: true,
-            confidential: true,
-            counts: vec![patch_changes::AreaNumbers {
-                area: "katalog.bauplaene".into(),
-                old: 1640,
-                new: 1641,
-                added: 1,
-                removed: 0,
-                changed: 0,
-            }],
-            scales: vec![patch_changes::ScaleNumbers {
-                area: "rufstufen.stufen".into(),
-                old: Some((89, None)),
-                new: Some((89, None)),
-            }],
-            warnings: vec![
-                patch_changes::GapWarning { name: "failed".into(), old: 0, new: 2, class: "bricht".into() },
-                patch_changes::GapWarning {
-                    name: "ohne_wert".into(),
-                    old: 8_340,
-                    new: 9_001,
-                    class: "sieht_anders_aus".into(),
-                },
-                patch_changes::GapWarning {
-                    name: "leere_texte".into(),
-                    old: 4,
-                    new: 9,
-                    class: "neu_oder_geaendert".into(),
-                },
-            ],
-            rows,
-        }
-    }
-
-    /// The own comparison of `version`: from the file, or in the preview the ones made up.
-    fn load_extras(&self, version: &str) -> Option<OwnExtras> {
-        match &self.source {
-            Source::Files(paths) => patch_changes::own_extras(paths, version),
-            Source::Sample(_) => match version {
-                SAMPLE_LIVE_BUILD => {
-                    Some(OwnExtras { from: "4.10.0-LIVE.12519617".into(), ..PatchChangesState::sample_extras() })
-                }
-                "4.10.0-LIVE.12519617" => Some(PatchChangesState::sample_extras()),
-                SAMPLE_TEST_BUILD => Some(PatchChangesState::sample_test_extras()),
-                _ => None,
-            },
-        }
-    }
-
-    /// In the preview: chooses the comparison of the test channel, to see the page of a patch that is covered in the
-    /// streamer mode and shows the note of a reader that changed. Whether the preview has it.
+    /// In the preview: chooses the comparison of the test channel, which the streamer mode covers. Whether the
+    /// preview has it.
     pub fn choose_test_comparison(&mut self) -> bool {
-        let there = self.list.iter().any(|p| p.version == SAMPLE_TEST_BUILD);
-        if there {
-            self.choose(SAMPLE_TEST_BUILD);
+        let found = self.list.iter().find(|p| p.confidential).map(|p| p.version.clone());
+        if let Some(version) = &found {
+            self.choose(version);
         }
-        there
-    }
-
-    /// The stands kept; in the preview two made up.
-    fn load_stands(&self) -> Vec<stands::Info> {
-        match &self.source {
-            Source::Files(paths) => stands::list(paths),
-            Source::Sample(patches) => {
-                let released = patches.iter().any(|(version, ..)| version == SAMPLE_LIVE_BUILD);
-                let stands: &[(&str, &str)] = if released {
-                    &[("LIVE", SAMPLE_LIVE_BUILD), ("LIVE", "4.10.0-LIVE.12519617")]
-                } else {
-                    &[("LIVE", "4.10.0-LIVE.12519617"), ("LIVE", "4.9.0-LIVE.12232306"), ("PTU", SAMPLE_TEST_BUILD)]
-                };
-                stands
-                    .iter()
-                    .map(|(channel, build)| stands::Info {
-                        channel: (*channel).into(),
-                        build: (*build).into(),
-                        name: String::new(),
-                        bytes: 0,
-                    })
-                    .collect()
-            }
-        }
-    }
-
-    /// The patch chosen is the comparison of a test channel and the streamer mode hides what it holds.
-    fn hidden(&self) -> bool {
-        let confidential = self
-            .chosen
-            .as_deref()
-            .and_then(|v| self.list.iter().find(|p| p.version == v))
-            .is_some_and(|p| p.confidential);
-        confidential && streamer::active()
-    }
-
-    /// The first two stands of a channel are the ones to compare until the user picks others.
-    fn default_pair(&mut self) {
-        if self.compare_from < self.stands.len() && self.compare_to < self.stands.len() {
-            return;
-        }
-        self.compare_to = 0;
-        self.compare_from = self
-            .stands
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, s)| self.stands.first().is_some_and(|first| first.channel == s.channel))
-            .map_or(1, |(i, _)| i);
-    }
-
-    /// Compares the two stands picked, in a thread of its own, and keeps the result as the patch of the newer one.
-    fn compare(&mut self, ctx: &egui::Context) {
-        let (Some(a), Some(b)) =
-            (self.stands.get(self.compare_from).cloned(), self.stands.get(self.compare_to).cloned())
-        else {
-            return;
-        };
-        if self.compare_job.is_some() || a.channel != b.channel || a.build == b.build {
-            return;
-        }
-        let Source::Files(paths) = &self.source else {
-            // The preview compares nothing: each ask shows the next state of the line beside the button.
-            let newer = if versekit_core::patch_history::rank(&a.build) <= versekit_core::patch_history::rank(&b.build)
-            {
-                b.build
-            } else {
-                a.build
-            };
-            self.compared = Some(match self.sample_round % 4 {
-                0 => Compared::Running,
-                1 => Compared::Done(newer),
-                2 => Compared::Same,
-                _ => Compared::Failed,
-            });
-            self.sample_round += 1;
-            return;
-        };
-        let (old, new) = if versekit_core::patch_history::rank(&a.build) <= versekit_core::patch_history::rank(&b.build)
-        {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        let own = Paths::new(paths.host.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let lock = versekit_core::writeguard::state();
-        let wake = ctx.clone();
-        let started = std::thread::Builder::new().name("patch-vergleich".into()).spawn_with_language(move || {
-            versekit_core::writeguard::adopt(&lock);
-            let outcome =
-                match (stands::load(&own, &old.channel, &old.build), stands::load(&own, &new.channel, &new.build)) {
-                    (Some(before), Some(after)) => {
-                        let comparison = stand_diff::compare(&before, &after);
-                        match stand_diff::write_patch(&own, &comparison) {
-                            Ok(Some(_)) => Compared::Done(comparison.to.build.clone()),
-                            Ok(None) => Compared::Same,
-                            Err(_) => Compared::Failed,
-                        }
-                    }
-                    _ => Compared::Failed,
-                };
-            let _ = sender.send(outcome);
-            wake.request_repaint();
-        });
-        if started.is_ok() {
-            self.compare_job = Some(receiver);
-            self.compared = Some(Compared::Running);
-        }
+        found.is_some()
     }
 
     /// The patches as the list shows them.
@@ -643,121 +242,143 @@ impl PatchChangesState {
         self.builds
     }
 
-    /// The versions kept, newest first.
-    fn stored(&self) -> Vec<String> {
+    fn load_stands(&self) -> Vec<stands::Info> {
         match &self.source {
-            Source::Files(paths) => patch_changes::stored(paths),
-            Source::Sample(patches) => patches.iter().map(|(v, ..)| v.clone()).collect(),
+            Source::Files(paths) => stands::list(paths),
+            Source::Sample(sample) => sample
+                .stands
+                .iter()
+                .map(|s| stands::Info {
+                    channel: s.channel.clone(),
+                    build: s.build.clone(),
+                    name: String::new(),
+                    bytes: 0,
+                })
+                .collect(),
         }
     }
 
-    fn kept(&self, version: &str) -> bool {
+    /// The patches with changes: what is offered and what is kept.
+    fn load_list(&self) -> Vec<Patch> {
+        let offered = self.offered.clone().unwrap_or_default();
+        let mut list = match &self.source {
+            Source::Files(paths) => patch_changes::overview(paths, &offered),
+            Source::Sample(sample) => sample
+                .patches
+                .iter()
+                .map(|(version, date)| Patch {
+                    version: version.clone(),
+                    short: short_of(version).to_string(),
+                    date: date.clone(),
+                    summary: Summary { added: 1, removed: 0, modified: 1 },
+                    empty: false,
+                    at_source: false,
+                    kept: true,
+                    own: true,
+                    confidential: channel_of(version) != "LIVE",
+                })
+                .collect(),
+        };
+        list.retain(|p| !p.empty);
+        list
+    }
+
+    /// The builds `version` can be compared with: older stands of its channel, the newest first, where its own
+    /// stand is kept.
+    fn bases(&self, version: &str) -> Vec<String> {
+        if !self.stands.iter().any(|s| patch_changes::same_version(&s.build, version)) {
+            return Vec::new();
+        }
+        let rank = patch_history::rank(version);
+        let channel = channel_of(version);
+        let mut bases: Vec<String> = self
+            .stands
+            .iter()
+            .filter(|s| s.channel.eq_ignore_ascii_case(&channel) && !patch_changes::same_version(&s.build, version))
+            .filter(|s| patch_history::rank(&s.build) <= rank)
+            .map(|s| s.build.clone())
+            .collect();
+        bases.sort_by_key(|build| std::cmp::Reverse(patch_history::build_order(build)));
+        bases
+    }
+
+    /// The build the kept comparison of `version` was made against.
+    fn saved_base(&self, version: &str) -> Option<String> {
         match &self.source {
-            Source::Files(paths) => patch_changes::load(paths, version).is_some(),
-            Source::Sample(patches) => patches.iter().any(|(v, ..)| v == version),
+            Source::Files(paths) => patch_changes::own_extras(paths, version).map(|e| e.from),
+            Source::Sample(_) => None,
         }
     }
 
-    fn load_changes(&self, version: &str) -> Vec<Change> {
-        match &self.source {
-            Source::Files(paths) => patch_changes::changes(paths, version, None),
-            Source::Sample(patches) => {
-                patches.iter().find(|(v, ..)| v == version).map(|(_, c, _)| c.clone()).unwrap_or_default()
-            }
+    /// Builds the list anew; the patch chosen stays.
+    fn build(&mut self) {
+        if let Source::Files(paths) = &self.source {
+            self.stamp = patch_changes::stamp(paths);
         }
-    }
-
-    fn load_unchanged(&self, version: &str) -> Option<i64> {
-        match &self.source {
-            Source::Files(paths) => patch_changes::unchanged(paths, version),
-            Source::Sample(patches) => patches.iter().find(|(v, ..)| v == version).and_then(|(.., n)| *n),
-        }
-    }
-
-    /// Loads the changes of `version`, its areas, its biggest changes and what stayed the same.
-    fn load_chosen(&mut self, version: &str) {
-        self.loaded = self.load_changes(version);
-        // Areas that mean nothing to the player (tables of the reader) are no part of the list.
-        self.loaded.retain(|c| patch_changes::area_group(&c.kind).is_some());
-        self.ask_names();
-        self.apply_names();
-        self.unchanged = self.load_unchanged(version);
-        self.chosen_kept = self.kept(version);
-        self.extras = self.load_extras(version);
-    }
-
-    /// Starts reading the game texts once, in a thread of its own, when an entry is told by its text key. Never in
-    /// the window thread, never from the archive.
-    fn ask_names(&mut self) {
-        let Source::Files(paths) = &self.source else { return };
-        if !matches!(self.names, Names::NotAsked) || !self.loaded.iter().any(|c| change_names::is_raw(&c.kind, &c.name))
-        {
+        self.stands = self.load_stands();
+        self.list = self.load_list();
+        self.refresh_seen();
+        self.builds += 1;
+        let still = self.chosen.as_ref().is_some_and(|v| self.list.iter().any(|p| &p.version == v));
+        if still {
+            self.start();
             return;
         }
-        let paths = Paths::new(paths.host.clone());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(change_names::Names::load(&paths));
-        });
-        self.names = Names::Reading(rx);
-    }
-
-    /// Takes the texts once the thread is through.
-    fn poll_names(&mut self) {
-        let Names::Reading(job) = &self.names else { return };
-        match job.try_recv() {
-            Ok(names) => {
-                self.names = Names::Ready(names.map(std::sync::Arc::new));
-                self.apply_names();
+        // The current patch: the newest of the live game, else the newest there is.
+        let first = self.list.iter().find(|p| channel_of(&p.version) == "LIVE").or_else(|| self.list.first());
+        match first.map(|p| p.version.clone()) {
+            Some(version) => self.choose(&version),
+            None => {
+                self.chosen = None;
+                self.shown = Shown::Empty;
             }
-            Err(TryRecvError::Disconnected) => self.names = Names::Ready(None),
-            Err(TryRecvError::Empty) => {}
         }
     }
 
-    /// Works out the list shown from what was loaded: an entry told by its text key gets its plain name or, without
-    /// one, is not listed but counted; entries that stand in several tables alike are shown once.
-    fn apply_names(&mut self) {
-        let names = match &self.names {
-            Names::Ready(Some(names)) => Some(names.clone()),
-            _ => None,
-        };
-        // The area chosen is kept by its kind: the list may change its order when the names come.
-        let wanted = self.area.checked_sub(1).and_then(|i| self.areas.get(i)).map(|(kind, _)| kind.clone());
-        let mut seen = BTreeSet::new();
-        let mut seen_unnamed = BTreeSet::new();
-        self.unnamed = 0;
-        self.changes.clear();
-        for change in &self.loaded {
-            let mut shown = change.clone();
-            if change_names::is_raw(&change.kind, &change.name) {
-                match names.as_ref().and_then(|n| n.resolve(&change.name)) {
-                    Some(name) => shown.name = name.to_string(),
-                    None => {
-                        if seen_unnamed.insert(format!("{}|{:?}|{:?}", change.name, change.fate, change.fields)) {
-                            self.unnamed += 1;
-                        }
-                        continue;
-                    }
+    /// Chooses a patch with the build it is compared with at first.
+    fn choose(&mut self, version: &str) {
+        self.chosen = Some(version.to_string());
+        let bases = self.bases(version);
+        let saved = self.saved_base(version);
+        self.base = saved
+            .and_then(|from| bases.iter().find(|b| patch_changes::same_version(b, &from)).cloned())
+            .or_else(|| bases.first().cloned());
+        self.open.clear();
+        self.start();
+    }
+
+    /// Works out the cards of the two chosen: for files in a thread of its own.
+    fn start(&mut self) {
+        let Some(version) = self.chosen.clone() else { return };
+        self.language = versekit_core::language::current();
+        match &self.source {
+            Source::Sample(sample) => {
+                let stand = |build: &str| sample.stands.iter().find(|s| s.build == build);
+                self.shown = match (self.base.as_deref().and_then(stand), stand(&version)) {
+                    (Some(old), Some(new)) => Shown::Ready(change_view::build(old, new, &sample.names)),
+                    _ => Shown::Unreadable,
+                };
+            }
+            Source::Files(paths) => {
+                let own = Paths::new(paths.host.clone());
+                let base = self.base.clone();
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let lock = versekit_core::writeguard::state();
+                let started = std::thread::Builder::new().name("patch-ansicht".into()).spawn_with_language(move || {
+                    versekit_core::writeguard::adopt(&lock);
+                    let _ = sender.send(work_out(&own, &version, base.as_deref()));
+                });
+                if started.is_ok() {
+                    self.view_job = Some(receiver);
+                    self.shown = Shown::Pending;
+                } else {
+                    self.shown = Shown::Unreadable;
                 }
             }
-            if change.kind.contains('.') && !seen.insert(format!("{}|{:?}|{:?}", shown.name, shown.fate, shown.fields))
-            {
-                continue;
-            }
-            self.changes.push(shown);
         }
-        // The key a blueprint of the catalog has for each name, worked out once per choice, not in every frame.
-        self.keys = self.changes.iter().map(|c| versekit_core::paths::name_key(&c.name)).collect();
-        self.areas = patch_changes::categories(&self.changes);
-        self.area = match wanted {
-            Some(kind) => self.areas.iter().position(|(k, _)| *k == kind).map_or(0, |at| at + 1),
-            None => self.area.min(self.areas.len()),
-        };
-        self.moves = patch_changes::largest_moves(&self.changes, MOVES_SHOWN);
     }
 
-    /// The patches with changes not looked at yet, newest first.
+    /// The patches with changes not looked at yet.
     fn unread(&self) -> Vec<String> {
         self.seen.as_ref().map(|seen| patch_changes::unread(&self.list, seen)).unwrap_or_default()
     }
@@ -772,56 +393,26 @@ impl PatchChangesState {
             return;
         }
         if self.seen.is_none() && self.offered.is_some() && !patch_changes::seen_exists(paths) {
-            let all: BTreeSet<String> = self.list.iter().filter(|p| !p.empty).map(|p| p.version.clone()).collect();
+            let all: BTreeSet<String> = self.list.iter().map(|p| p.version.clone()).collect();
             keep_seen(paths, &all);
             self.seen = Some(all);
         }
     }
 
-    /// Marks `versions` as looked at and keeps that.
-    fn mark_read(&mut self, versions: &[String]) {
+    /// Marks `version` as looked at and keeps that.
+    fn mark_read(&mut self, version: &str) {
         let Some(seen) = &mut self.seen else { return };
-        let before = seen.len();
-        seen.extend(versions.iter().cloned());
-        if seen.len() != before
+        if seen.insert(version.to_string())
             && let Source::Files(paths) = &self.source
         {
             keep_seen(paths, seen);
         }
     }
 
-    /// Builds the list and the changes of the patch chosen anew.
-    fn build(&mut self) {
-        let offered = self.offered.clone().unwrap_or_default();
-        self.list = match &self.source {
-            Source::Files(paths) => {
-                self.stamp = patch_changes::stamp(paths);
-                patch_changes::overview(paths, &offered)
-            }
-            Source::Sample(patches) => sample_overview(patches, &offered),
-        };
-        if let Some(version) = self.chosen.clone() {
-            self.load_chosen(&version);
-            self.area = self.area.min(self.areas.len());
-        }
-        self.stands = self.load_stands();
-        self.default_pair();
-        self.refresh_seen();
-        self.builds += 1;
-    }
-
-    /// Chooses a patch; the largest area stands chosen, not all of them.
-    fn choose(&mut self, version: &str) {
-        self.chosen = Some(version.to_string());
-        self.load_chosen(version);
-        self.area = usize::from(!self.areas.is_empty());
-        self.art = 0;
-    }
-
     /// Fetches the new patches of erkul and what it offers, in a thread of its own.
-    fn search(&mut self, ctx: &egui::Context) {
+    fn search_new(&mut self, ctx: &egui::Context) {
         let Source::Files(paths) = &self.source else { return };
-        if self.sync_job.is_some() {
+        if self.sync_job.is_some() || versekit_core::net::offline_in(&paths.host) {
             return;
         }
         let own = Paths::new(paths.host.clone());
@@ -872,9 +463,21 @@ impl PatchChangesState {
             }
             self.look_at_offer(ctx);
         }
-        self.poll_names();
-        if matches!(self.names, Names::Reading(_)) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        if versekit_core::language::current() != self.language {
+            self.start();
+        }
+        if let Some(job) = &self.view_job {
+            match job.try_recv() {
+                Ok(shown) => {
+                    self.view_job = None;
+                    self.shown = shown;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.view_job = None;
+                    self.shown = Shown::Unreadable;
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            }
         }
         if let Some(job) = &self.offer_job {
             match job.try_recv() {
@@ -886,25 +489,6 @@ impl PatchChangesState {
                     }
                 }
                 Err(TryRecvError::Disconnected) => self.offer_job = None,
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-        if let Some(job) = &self.compare_job {
-            match job.try_recv() {
-                Ok(outcome) => {
-                    self.compare_job = None;
-                    self.compared = Some(outcome.clone());
-                    if let Compared::Done(version) = outcome {
-                        self.build();
-                        let listed = self.list.iter().find(|p| patch_changes::same_version(&p.version, &version));
-                        let shown = listed.map_or(version, |p| p.version.clone());
-                        self.choose(&shown);
-                    }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.compare_job = None;
-                    self.compared = Some(Compared::Failed);
-                }
                 Err(TryRecvError::Empty) => {}
             }
         }
@@ -941,783 +525,851 @@ fn keep_seen(paths: &Paths, seen: &BTreeSet<String>) {
     }
 }
 
-/// The list of the preview: what is offered and what is kept, as `overview` puts them together.
-fn sample_overview(patches: &[(String, Vec<Change>, Option<i64>)], offered: &[Offered]) -> Vec<Patch> {
-    let mut list: Vec<Patch> = offered
-        .iter()
-        .map(|o| Patch {
-            version: o.version.clone(),
-            short: o.version.split('-').next().unwrap_or_default().to_string(),
-            date: o.date.clone(),
-            summary: o.summary.clone(),
-            empty: !o.summary.has_content(),
-            at_source: true,
-            kept: patches.iter().any(|(v, ..)| *v == o.version),
-            own: false,
-            confidential: false,
-        })
-        .collect();
-    for (version, changes, _) in patches {
-        if list.iter().any(|p| &p.version == version) {
-            continue;
+// ------------------------------------------------------------------ The preview
+
+/// Made-up builds: two of the live game and, where asked, two of a test channel.
+fn sample_data(with_test: bool) -> Sample {
+    use versekit_core::stands::{Entry, Leaf};
+    let entry = |fields: &[(&str, &str)]| -> Entry {
+        fields
+            .iter()
+            .map(|(k, v)| {
+                let leaf = v.parse::<i64>().map(Leaf::Int).ok().or_else(|| v.parse::<f64>().map(Leaf::number).ok());
+                (k.to_string(), leaf.unwrap_or_else(|| Leaf::Text(v.to_string())))
+            })
+            .collect()
+    };
+    let stand = |channel: &str, build: &str, hp: &str, newer: bool| {
+        let mut stand = Stand::new(channel, build, "2026-01-01", "sample");
+        let mut put = |area: &str, key: &str, fields: &[(&str, &str)]| {
+            stand.areas.entry(area.to_string()).or_default().entries.insert(key.to_string(), entry(fields));
+        };
+        for (i, name) in ["FR-66", "Castra", "PIN", "Rhada", "Allure"].iter().enumerate() {
+            let delay = if newer { "7.2" } else { "4.79" };
+            let fields =
+                [("art", "schild"), ("name", "@item_name_x"), ("w.schild_hp", hp), ("w.verzoegerung_treffer", delay)];
+            let key = format!("item_name_{i}");
+            let mut fields = fields;
+            fields[1].1 = &key;
+            put("katalog.werte", &format!("s{i}"), &fields);
+            put("werte.items", &format!("s{i}"), &[("name", name), ("size", "1")]);
         }
-        let count = |fate: Fate| changes.iter().filter(|c| c.fate == fate).count() as i64;
-        list.push(Patch {
-            version: version.clone(),
-            short: version.split('-').next().unwrap_or_default().to_string(),
-            date: "2026-08-01".to_string(),
-            summary: Summary { added: count(Fate::New), removed: count(Fate::Gone), modified: count(Fate::Changed) },
-            empty: false,
-            at_source: false,
-            kept: true,
-            own: version == SAMPLE_TEST_BUILD,
-            confidential: version == SAMPLE_TEST_BUILD,
-        });
+        put("schiffe.schiffe", "one", &[("id", "one"), ("name", "Drake Interplanetary Cutter"), ("werte.fracht", hp)]);
+        if newer {
+            put("katalog.bauplaene", "b1", &[("n", "Example Pistol"), ("a", "WeaponPersonal")]);
+        }
+        stand
+    };
+    let mut patches = vec![
+        ("4.10.0-LIVE.3".to_string(), "2026-10-02".to_string()),
+        ("4.9.0-LIVE.2".to_string(), "2026-08-01".to_string()),
+    ];
+    let mut stands = vec![
+        stand("LIVE", "4.10.0-LIVE.3", "3707", true),
+        stand("LIVE", "4.9.0-LIVE.2", "3168", false),
+        stand("LIVE", "4.8.0-LIVE.1", "3000", false),
+    ];
+    if with_test {
+        patches.push(("5.0.0-PTU.5".to_string(), "2026-10-10".to_string()));
+        stands.push(stand("PTU", "5.0.0-PTU.5", "4000", true));
+        stands.push(stand("PTU", "5.0.0-PTU.4", "3900", false));
     }
-    list
+    let names = change_names::Names::parse(
+        "item_name_0=FR-66\nitem_name_1=Castra\nitem_name_2=PIN\nitem_name_3=Rhada\nitem_name_4=Allure\n",
+    );
+    Sample { patches, stands, names }
 }
+
+// ------------------------------------------------------------------ Drawing
 
 fn small(ui: &mut Ui, text: &str, tone: Color) {
     widgets::reading(ui, RichText::new(text).small().color(color(tone)));
 }
 
-/// The colour of a tone of a changed field: better and worse in the blue and yellow of [`widgets::change_color`]
-/// (apart for those who tell red from green badly, never red and green), a field that came in the accent, one that
-/// went, the same value and a change without a judgement muted (gold is too close to the yellow of worse in some
-/// schemes, so a field that went says so in words and muted; the legend calls the muted colour "no verdict").
-fn tone_colour(scheme: &Scheme, tone: &Tone) -> Color {
+fn tone_colour(scheme: &Scheme, tone: Tone, plain: Color) -> Color {
     match tone {
         Tone::Better => widgets::change_color(scheme, true),
         Tone::Worse => widgets::change_color(scheme, false),
-        Tone::Up => scheme.accent,
-        Tone::Gone | Tone::Same | Tone::Plain => scheme.sub,
+        Tone::Neutral => plain,
     }
 }
 
-/// The bar of a change in the card of the biggest changes: blue for the better, yellow for the worse, muted where
-/// the field has no judgement.
-fn bar_tone(verdict: Verdict) -> RankTone {
-    match verdict {
-        Verdict::Better => RankTone::Better,
-        Verdict::Worse => RankTone::Worse,
-        Verdict::Neutral => RankTone::Muted,
-    }
+fn boxed(scheme: &Scheme, fill: Color, radius: u8) -> Frame {
+    Frame::new()
+        .fill(color(fill))
+        .stroke(Stroke::new(1.0, color(scheme.line)))
+        .corner_radius(CornerRadius::same(radius))
 }
 
-/// The line that says what the colours mean, in the two colours themselves.
-fn legend(ui: &mut Ui, scheme: &Scheme) {
-    ui.horizontal_wrapped(|row| {
-        row.spacing_mut().item_spacing.x = 4.0;
-        let part = |row: &mut Ui, text: String, tone: Color| {
-            row.add(egui::Label::new(RichText::new(text).small().color(color(tone))));
-        };
-        part(row, t("s_pag_farbe_besser"), widgets::change_color(scheme, true));
-        part(row, "·".to_string(), scheme.sub);
-        part(row, t("s_pag_farbe_schlechter"), widgets::change_color(scheme, false));
-        part(row, "·".to_string(), scheme.sub);
-        part(row, t("s_pag_farbe_offen"), scheme.sub);
-    });
-}
-
-/// What a click on the page asks of the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Action {
-    /// Open the blueprint list on the blueprint of the catalog with this name.
-    ToBlueprint(String),
-}
-
-/// Draws the page; `catalog` is the blueprint catalog, which tells the parts that have a blueprint.
-pub fn show_page(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    state: &mut PatchChangesState,
-    catalog: &CatalogCache,
-) -> Option<Action> {
+/// Draws the page.
+pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
     state.tick(ui.ctx());
-    if state.tab == Tab::Patches {
-        small(ui, &t("s_pav_lead"), scheme.sub);
-        ui.add_space(GAP);
-        patch_list(ui, scheme, state);
-        ui.add_space(GAP);
-        compare_card(ui, scheme, state);
-        ui.add_space(GAP);
-        return None;
-    }
-    if state.hidden() {
-        widgets::card(ui, scheme, |ui| {
-            ui.set_width(ui.available_width());
-            widgets::card_title(ui, scheme, &t("s_pa_aenderungen_kopf"));
-            ui.add_space(4.0);
-            small(ui, &t("s_pv_verborgen"), scheme.sub);
-        });
-        return None;
-    }
-    if state.tab == Tab::Overview {
-        let mut drawn = false;
-        for card in [biggest, figures, gaps] {
-            if card(ui, scheme, state) {
-                ui.add_space(GAP);
-                drawn = true;
-            }
-        }
-        // Nothing to sum up before a patch kept here is chosen: the way to one, in the tab before.
-        if !drawn {
-            widgets::empty_state(ui, scheme, "clock", &t("s_pa_ueberblick_leer"));
-        }
-        return None;
-    }
-    area_choice(ui, scheme, state);
-    ui.add_space(GAP);
-    items(ui, scheme, state, catalog)
-}
-
-/// The label of a stand in the lists of the comparison.
-fn stand_label(info: &stands::Info) -> String {
-    // In the streamer mode a stand of a test channel is told by nothing: no channel, no build.
-    if streamer::active() && stands::is_confidential(&info.channel) {
-        return t("s_pv_testkanal_stand");
-    }
-    format!("{} {}", info.channel, info.build)
-}
-
-/// The width of a list of the stands: the longest label with the room of the arrow, but not more than the room a pair
-/// of the word and its list has in the card, so that the label is not shortened with "…" and the list does not stand
-/// over the edge of the card.
-fn combo_width(ui: &Ui, labels: &[String]) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let longest = labels
-        .iter()
-        .map(|label| ui.painter().layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x)
-        .fold(0.0_f32, f32::max);
-    // Not tied to the room that is left: a width that follows the room makes the page narrower with every frame.
-    longest + ui.spacing().button_padding.x * 2.0 + ui.spacing().icon_width + ui.spacing().icon_spacing
-}
-
-/// The card of the comparison: two lists of the stands kept, "from" and "to", and the button that compares them.
-/// Only stands kept are read, never an archive: a new stand is kept when the catalog is built again after a patch.
-fn compare_card(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
-    let labels: Vec<String> = state.stands.iter().map(stand_label).collect();
-    let mut ask = false;
-    widgets::card(ui, scheme, |ui| {
+    head(ui, scheme, state);
+    ui.add_space(12.0);
+    boxed(scheme, scheme.surface, 12).inner_margin(Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pv_vergl_kopf"));
-        ui.add_space(4.0);
-        small(ui, &t("s_pv_vergl_hinweis"), scheme.sub);
-        if labels.len() < 2 {
-            ui.add_space(4.0);
-            small(ui, &t("s_pv_vergl_leer"), scheme.sub);
+        // A comparison of a test channel shows nothing in the streamer mode.
+        let hidden = streamer::active()
+            && state.chosen.as_deref().is_some_and(|v| state.list.iter().any(|p| p.version == v && p.confidential));
+        if hidden {
+            small(ui, &t("s_pv_verborgen"), scheme.sub);
             return;
         }
-        ui.add_space(6.0);
-        let (mut from, mut to) = (state.compare_from, state.compare_to);
-        let width = combo_width(ui, &labels);
-        // One below the other, each the word and its list: they never part, and the card keeps the width of the page.
-        for (salt, key, at) in [("pv-von", "s_pv_von", &mut from), ("pv-nach", "s_pv_nach", &mut to)] {
-            ui.horizontal(|pair| {
-                pair.label(t(key));
-                let shown = labels.get(*at).cloned().unwrap_or_default();
-                let combo =
-                    egui::ComboBox::from_id_salt(salt).width(width).selected_text(&shown).show_ui(pair, |list| {
-                        for (i, label) in labels.iter().enumerate() {
-                            list.selectable_value(at, i, label);
-                        }
-                    });
-                widgets::name_combo(&combo.response, &t(key), &shown);
-            });
-        }
-        state.compare_from = from;
-        state.compare_to = to;
-        let (a, b) = (state.stands.get(from), state.stands.get(to));
-        let problem = match (a, b) {
-            (Some(a), Some(b)) if a.channel != b.channel => Some("s_pv_vergl_kanal"),
-            (Some(a), Some(b)) if a.build == b.build => Some("s_pv_vergl_selbst"),
-            _ => None,
-        };
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|row| {
-            let word = t("s_pv_vergleichen");
-            let ready = problem.is_none() && state.compare_job.is_none();
-            let reason = match (problem, state.compare_job.is_some()) {
-                (Some(key), _) => Some(t(key)),
-                (None, true) => Some(t("s_pv_vergl_laeuft")),
-                (None, false) => None,
-            };
-            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
-                .icon("arrow-left-right")
-                .blocked(reason.as_deref());
-            ask = row.add(button).clicked() && ready;
-            let said = match (&state.compared, problem) {
-                (_, Some(key)) => Some(t(key)),
-                (Some(Compared::Running), _) => Some(t("s_pv_vergl_laeuft")),
-                (Some(Compared::Done(version)), _) => {
-                    // The version of a comparison of a test channel stays unsaid in the streamer mode.
-                    let secret = streamer::active()
-                        && (state.list.iter().any(|p| p.version == *version && p.confidential)
-                            || state.stands.iter().any(|s| s.build == *version && stands::is_confidential(&s.channel)));
-                    Some(if secret {
-                        t("s_pv_vergl_fertig_still")
-                    } else {
-                        tf("s_pv_vergl_fertig", &[("version", Arg::from(version.as_str()))])
-                    })
-                }
-                (Some(Compared::Same), _) => Some(t("s_pv_vergl_gleich")),
-                (Some(Compared::Failed), _) => Some(t("s_pv_vergl_fehler")),
-                (None, None) => None,
-            };
-            if let Some(said) = said {
-                row.add(egui::Label::new(RichText::new(said).small().color(color(scheme.sub))).wrap());
-            }
-        });
-    });
-    if ask {
-        state.compare(ui.ctx());
-    }
-}
-
-/// The numbers of the areas of an own comparison and the scales that were rebuilt, in a card of their own. Whether
-/// it was drawn.
-fn figures(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) -> bool {
-    let Some(extras) = state.extras.as_ref().filter(|e| !e.counts.is_empty() || !e.scales.is_empty()) else {
-        return false;
-    };
-    widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pv_kennzahlen_kopf"));
-        ui.add_space(4.0);
-        for count in &patch_changes::grouped_numbers(&extras.counts) {
-            ui.horizontal_wrapped(|row| {
-                row.add(egui::Label::new(RichText::new(patch_changes::area_text(&count.area)).small().strong()).wrap());
-                let line = tf(
-                    "s_pv_kennzahl_zeile",
-                    &[
-                        ("alt", Arg::from(count.old)),
-                        ("neu", Arg::from(count.new)),
-                        ("plus", Arg::from(count.added)),
-                        ("minus", Arg::from(count.removed)),
-                        ("tilde", Arg::from(count.changed)),
-                    ],
-                );
-                row.add(egui::Label::new(RichText::new(line).small().color(color(scheme.sub))).wrap());
-            });
-        }
-        if !extras.scales.is_empty() {
-            ui.add_space(GAP / 2.0);
-            ui.label(RichText::new(t("s_pv_skalen")).strong());
-            ui.add_space(2.0);
-            let scale = |scale: Option<(i64, Option<i64>)>| match scale {
-                Some((levels, Some(ceiling))) => {
-                    tf("s_pv_skala", &[("stufen", Arg::from(levels)), ("decke", Arg::from(ceiling.to_string()))])
-                }
-                Some((levels, None)) => tf("s_pv_skala_ohne", &[("stufen", Arg::from(levels))]),
-                None => t("s_pv_skala_fehlt"),
-            };
-            for row_scale in &extras.scales {
-                // A table that means nothing to the player has no line.
-                let Some(group) = patch_changes::area_group(&row_scale.area) else { continue };
-                let tone = if row_scale.old == row_scale.new { scheme.sub } else { scheme.accent };
-                ui.horizontal_wrapped(|row| {
-                    row.add(egui::Label::new(RichText::new(patch_changes::area_text(&group)).small().strong()).wrap());
-                    let line = tf(
-                        "s_pv_skala_zeile",
-                        &[("alt", Arg::from(scale(row_scale.old))), ("neu", Arg::from(scale(row_scale.new)))],
-                    );
-                    row.add(egui::Label::new(RichText::new(line).small().color(color(tone))).wrap());
+        match &state.shown {
+            Shown::Empty => small(ui, &t("s_cv_leer"), scheme.sub),
+            Shown::Unreadable => small(ui, &t("s_cv_unlesbar"), scheme.sub),
+            Shown::Pending => {
+                ui.horizontal(|row| {
+                    row.add(egui::Spinner::new().size(16.0));
+                    small(row, &t("s_cv_rechnet"), scheme.sub);
                 });
             }
-        }
-    });
-    true
-}
-
-/// The name of a counter of the reading probe, readable.
-fn gap_label(name: &str) -> String {
-    match name {
-        "failed" => t("s_pv_zaehler_failed"),
-        "platzhalter" => t("s_pv_zaehler_platzhalter"),
-        "leere_texte" => t("s_pv_zaehler_leere_texte"),
-        "ohne_wert" => t("s_pv_zaehler_ohne_wert"),
-        "texte_nicht_gefunden" => t("s_pv_zaehler_texte_nicht_gefunden"),
-        "texte_ohne_deutsch" => t("s_pv_zaehler_texte_ohne_deutsch"),
-        stand_diff::FIELDS_GONE => t("s_pv_zaehler_form_weg"),
-        other => other.to_string(),
-    }
-}
-
-/// The card of the gaps: the counters of the reading probe that grew, by class, and the note that the reader
-/// changed. Whether it was drawn (only for an own comparison).
-fn gaps(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) -> bool {
-    let Some(extras) = state.extras.as_ref() else { return false };
-    widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pv_warn_kopf"));
-        ui.add_space(4.0);
-        if extras.reader_changed {
-            small(ui, &t("s_pv_leser_geaendert"), scheme.accent);
-            ui.add_space(2.0);
-        }
-        if extras.warnings.is_empty() {
-            small(ui, &t("s_pv_warn_keine"), scheme.sub);
-            return;
-        }
-        for (class, key) in CLASSES {
-            let of_class: Vec<_> = extras.warnings.iter().filter(|w| w.class == class).collect();
-            if of_class.is_empty() {
-                continue;
-            }
-            ui.add_space(GAP / 2.0);
-            ui.label(RichText::new(t(key)).strong());
-            for warning in of_class {
-                let line = tf(
-                    "s_pv_warn_zeile",
-                    &[
-                        ("name", Arg::from(gap_label(&warning.name))),
-                        ("alt", Arg::from(warning.old)),
-                        ("neu", Arg::from(warning.new)),
-                    ],
+            Shown::Ready(view) => {
+                // The search and the row of sections stay; what stands below them scrolls.
+                let mut narrowing = (&mut state.search, &mut state.section, &mut state.open);
+                scrolling::pinned_head(
+                    ui,
+                    scheme,
+                    "spielwerte",
+                    scheme.surface,
+                    &mut narrowing,
+                    |head, parts| {
+                        let width = head.available_width();
+                        widgets::search_field(head, parts.0, &t("s_cv_suchen"), scheme, width);
+                        head.add_space(10.0);
+                        chips(head, scheme, view, parts.1);
+                    },
+                    |body, parts, ()| sections(body, scheme, view, *parts.1, parts.0, parts.2),
                 );
-                let tone = if class == "bricht" { widgets::change_color(scheme, false) } else { scheme.sub };
-                small(ui, &line, tone);
             }
         }
     });
-    true
 }
 
-/// The kind of change of an item: new and gone by its fate, a changed one by the worst kind of its fields (the
-/// form, then the text, then the value); erkul's items, which say none, count as values.
-fn art_of(change: &Change, extra: Option<&RowExtra>) -> &'static str {
-    match change.fate {
-        Fate::New => "neu",
-        Fate::Gone => "weg",
-        Fate::Changed if extra.is_some_and(|e| e.respelled) => "text",
-        Fate::Changed => {
-            let kinds = extra.map(|e| e.kinds.as_slice()).unwrap_or_default();
-            ["form", "text"].into_iter().find(|k| kinds.iter().any(|(_, art)| art == k)).unwrap_or("wert")
-        }
-    }
-}
-
-/// The extra of an item of an own comparison.
-fn extra_of<'a>(extras: Option<&'a OwnExtras>, change: &Change) -> Option<&'a RowExtra> {
-    let mark = match change.fate {
-        Fate::New => '+',
-        Fate::Gone => '-',
-        Fate::Changed => '~',
-    };
-    extras?.rows.get(&(change.kind.clone(), mark, change.id.clone()))
-}
-
-/// The card of the patches: the collection, the button for new patches with its line, the patches with changes in
-/// a list of its own height, the empty ones counted below it.
-fn patch_list(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
-    let shown: Vec<Patch> = state.list.iter().filter(|p| !p.empty).cloned().collect();
-    let left_out = state.list.len() - shown.len();
-    // A row of the list is two lines: the patch and its badges.
-    let row_height = 2.0 * (ui.spacing().interact_size.y + ui.spacing().item_spacing.y) + 6.0;
-    let unread = state.unread();
-    let mut picked = None;
-    let mut all_read = false;
-    widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pa_patches_kopf"));
-        ui.add_space(4.0);
-        small(ui, &t("s_pav_sammlung"), scheme.sub);
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|row| {
-            let word = t("s_pa_suchen");
-            let busy = state.sync_job.is_some();
-            if row.add_enabled(!busy, widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
-                state.search(row.ctx());
-            }
-            let said = match &state.said {
-                None => None,
-                Some(Said::Running) => Some(t("s_pa_laeuft")),
-                Some(Said::New(n)) => Some(tf("s_pa_neu", &[("n", Arg::from(*n))])),
-                Some(Said::Nothing) => Some(t("s_pav_keine_neuen")),
-                Some(Said::NoNet) => Some(t("s_pa_kein_netz")),
+/// "What is new in … compared with …", with the two choices and what the colours mean.
+fn head(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
+    let size = vec2(ui.available_width(), HEAD_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        row.set_min_height(HEAD_HEIGHT);
+        row.spacing_mut().item_spacing.x = 11.0;
+        row.label(RichText::new(t("s_cv_was_ist_neu")).text_style(egui::TextStyle::Heading));
+        patch_choice(row, scheme, state);
+        row.label(RichText::new(t("s_cv_verglichen")).text_style(egui::TextStyle::Heading));
+        base_choice(row, scheme, state);
+        row.with_layout(Layout::right_to_left(Align::Center), |right| {
+            right.spacing_mut().item_spacing.x = 4.0;
+            let part = |ui: &mut Ui, text: String, tone: Color| {
+                ui.label(RichText::new(text).small().strong().color(color(tone)));
             };
-            if let Some(said) = said {
-                row.add(egui::Label::new(RichText::new(said).small().color(color(scheme.sub))).wrap());
-            }
+            part(right, t("s_cv_schlechter"), widgets::change_color(scheme, false));
+            part(right, "·".into(), scheme.sub);
+            part(right, t("s_cv_besser"), widgets::change_color(scheme, true));
         });
-        // What came since the last visit, with the way to take it as read.
-        if !unread.is_empty() {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|row| {
-                let line = tf("s_pag_seit_besuch", &[("n", Arg::from(unread.len()))]);
-                row.add(egui::Label::new(RichText::new(line).small().color(color(scheme.accent))).wrap());
-                let word = t("s_pag_alle_gelesen");
-                let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("check-check");
-                all_read = row.add(button).clicked();
-            });
-        }
-        if !shown.is_empty() {
-            ui.add_space(6.0);
-            let area = ScrollArea::vertical()
-                .id_salt("patch-liste")
-                .max_height(LIST_ROWS * row_height)
-                .min_scrolled_height(LIST_ROWS * row_height)
-                .auto_shrink([false, true]);
-            widgets::scroll_area(ui, scheme, area, |ui| {
-                for patch in &shown {
-                    let on = state.chosen.as_deref() == Some(patch.version.as_str());
-                    // A comparison of a test channel shows neither its version nor its date nor its counts in the
-                    // streamer mode, only that it is there.
-                    let covered = patch.confidential && streamer::active();
-                    ui.horizontal_wrapped(|row| {
-                        let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
-                        let name = if covered { t("s_pv_testkanal") } else { patch.version.clone() };
-                        if row.add(widgets::Button::new(&name, kind, scheme)).clicked() {
-                            picked = Some(patch.version.clone());
-                        }
-                        if !patch.date.is_empty() && !covered {
-                            let date =
-                                versekit_core::formats::stamp_shown(versekit_core::language::current(), &patch.date);
-                            row.add(egui::Label::new(RichText::new(date).small().color(color(scheme.sub))));
-                        }
-                        if !covered {
-                            row.add(egui::Label::new(
-                                RichText::new(patch_changes::counter_text(&patch.summary)).small(),
-                            ));
-                        }
-                    });
-                    // The badges stand in a line of their own: in the wrapping line above a badge would get only the
-                    // room that is left at its end and break a word in the middle.
-                    ui.horizontal(|row| {
-                        let source = match (patch.own, patch.at_source) {
-                            (true, true) => "s_pv_quelle_beide",
-                            (true, false) => "s_pv_quelle_eigen",
-                            (false, _) => "s_pv_quelle_erkul",
-                        };
-                        if patch.confidential {
-                            widgets::badge(row, scheme, scheme.gold, &t("s_pv_vertraulich"))
-                                .on_hover_text(t("s_pv_vertraulich_h"));
-                        }
-                        // At most two badges are written out, the rest stands in a "+n" with all on hover: a row of
-                        // four badges does not fit the narrowest window and would break a word in the middle.
-                        let (source, only_here, unread_mark) = (t(source), t("s_pa_nur_hier"), t("s_pag_ungelesen"));
-                        let mut marks: Vec<(&str, Color)> = Vec::new();
-                        if unread.contains(&patch.version) {
-                            marks.push((&unread_mark, scheme.gold));
-                        }
-                        marks.push((&source, scheme.sub));
-                        if !patch.at_source {
-                            marks.push((&only_here, scheme.accent));
-                        }
-                        widgets::badges(row, scheme, &marks);
-                    });
+    });
+}
+
+/// A field of the head: the version large, what it is beside it, and the arrow where it can be opened.
+fn field(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    version: &str,
+    note: &str,
+    primary: bool,
+    open: bool,
+    label: &str,
+) -> egui::Response {
+    let edge = if primary { scheme.accent } else { scheme.line };
+    let shown = Frame::new()
+        .fill(color(scheme.field))
+        .stroke(Stroke::new(1.0, color(edge)))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(13, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|row| {
+                row.spacing_mut().item_spacing.x = 10.0;
+                let tone = if primary { scheme.accent } else { scheme.fg };
+                let word = widgets::bold(row, version, egui::TextStyle::Heading).color(color(tone));
+                row.add(egui::Label::new(word).selectable(false));
+                row.add(egui::Label::new(RichText::new(note).small().color(color(scheme.sub))).selectable(false));
+                if open && let Some(image) = crate::icons::image("chevron-down", tone, 16.0) {
+                    row.add(image);
                 }
             });
+        })
+        .response;
+    let sense = if open { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(shown.rect, ui.scope_id().with(("spielwerte-feld", label)), sense);
+    widgets::name_combo(&response, label, &format!("{version} {note}"));
+    if open { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// One row of a list of patches or builds: version, date, what it is, and the mark of what is new.
+fn choice_row(ui: &mut Ui, scheme: &Scheme, on: bool, columns: [&str; 3], fresh: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let painter = ui.painter();
+    if on {
+        painter.rect(
+            rect,
+            6.0,
+            color(scheme.accent_dark),
+            Stroke::new(1.0, color(scheme.accent)),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, 6.0, color(scheme.field));
+    }
+    let [version, date, note] = columns;
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let tiny = egui::TextStyle::Small.resolve(ui.style());
+    let at = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
+    let strong = color(if on { scheme.accent } else { scheme.fg });
+    painter.text(at(12.0), egui::Align2::LEFT_CENTER, version, body, strong);
+    painter.text(at(210.0), egui::Align2::LEFT_CENTER, date, tiny.clone(), color(scheme.sub));
+    painter.text(at(338.0), egui::Align2::LEFT_CENTER, note, tiny.clone(), color(scheme.sub));
+    if fresh {
+        let galley = painter.layout_no_wrap(t("s_cv_neu_fuer_dich"), tiny, color(scheme.bg));
+        let size = galley.size() + vec2(12.0, 4.0);
+        let mark =
+            egui::Rect::from_min_size(egui::pos2(rect.right() - 12.0 - size.x, rect.center().y - size.y / 2.0), size);
+        painter.rect_filled(mark, 4.0, color(scheme.yellow));
+        painter.galley(mark.min + vec2(6.0, 2.0), galley, color(scheme.bg));
+    }
+    let said = format!("{version}: {date} {note}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, said.clone()));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn date_shown(date: &str) -> String {
+    versekit_core::formats::stamp_shown(versekit_core::language::current(), date)
+}
+
+/// The list a field opens: framed in the accent, as wide as the picture of the page has it.
+fn popup(response: &egui::Response, scheme: &Scheme, width: f32) -> egui::Popup<'static> {
+    let frame = Frame::new()
+        .fill(color(scheme.surface))
+        .stroke(Stroke::new(1.0, color(scheme.accent)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(8));
+    egui::Popup::menu(response).frame(frame).width(width).gap(6.0)
+}
+
+/// The first field and its list: the patches of the live game and of the test servers.
+fn patch_choice(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
+    let chosen = state.chosen.clone().and_then(|v| state.list.iter().find(|p| p.version == v).cloned());
+    let (version, note) = match &chosen {
+        None => ("—".to_string(), String::new()),
+        Some(p) if p.confidential && streamer::active() => (t("s_pv_testkanal"), String::new()),
+        Some(p) => {
+            let channel = channel_of(&p.version);
+            let date = date_shown(&p.date);
+            let note = if date.is_empty() { channel } else { format!("{channel}, {date}") };
+            (p.short.clone(), note)
         }
-        if left_out > 0 {
-            ui.add_space(4.0);
-            small(ui, &tf("s_pav_leere_weg", &[("n", Arg::from(left_out))]), scheme.sub);
+    };
+    let response = field(ui, scheme, &version, &note, true, true, &t("s_cv_was_ist_neu"));
+    let unread = state.unread();
+    let mut picked = None;
+    let mut look = false;
+    popup(&response, scheme, 620.0).show(|ui| {
+        ui.set_width(620.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let mut channels: Vec<String> = vec!["LIVE".into()];
+        for patch in &state.list {
+            let channel = channel_of(&patch.version);
+            if !channels.contains(&channel) {
+                channels.push(channel);
+            }
         }
+        crate::widgets::scroll_area(
+            ui,
+            scheme,
+            egui::ScrollArea::vertical().max_height(520.0).min_scrolled_height(520.0),
+            |ui| {
+                for channel in &channels {
+                    let of: Vec<&Patch> = state.list.iter().filter(|p| &channel_of(&p.version) == channel).collect();
+                    if of.is_empty() {
+                        continue;
+                    }
+                    let title = if channel == "LIVE" {
+                        t("s_cv_live")
+                    } else {
+                        tf("s_cv_testserver", &[("kanal", Arg::from(channel.as_str()))])
+                    };
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(title).small().strong().color(color(scheme.accent)));
+                    for (i, patch) in of.iter().enumerate() {
+                        let covered = patch.confidential && streamer::active();
+                        let older_same = of.get(i + 1).is_some_and(|o| o.short == patch.short);
+                        let what = match (channel.as_str(), i) {
+                            ("LIVE", 0) => t("s_cv_aktuell"),
+                            ("LIVE", _) if older_same => t("s_cv_nachbesserung"),
+                            ("LIVE", _) => String::new(),
+                            (_, 0) => t("s_cv_letzter_test"),
+                            (_, i) if i + 1 == of.len() => t("s_cv_erster_test"),
+                            _ => String::new(),
+                        };
+                        let (shown, date) = if covered {
+                            (t("s_pv_testkanal"), String::new())
+                        } else if channel == "LIVE" {
+                            (patch.short.clone(), date_shown(&patch.date))
+                        } else {
+                            (format!("{} {channel}", patch.short), date_shown(&patch.date))
+                        };
+                        let on = state.chosen.as_deref() == Some(patch.version.as_str());
+                        let mut row =
+                            choice_row(ui, scheme, on, [&shown, &date, &what], unread.contains(&patch.version));
+                        if !covered {
+                            row = row.on_hover_text(where_from(patch, state.offered.is_some()));
+                        }
+                        if row.clicked() {
+                            picked = Some(patch.version.clone());
+                        }
+                    }
+                }
+            },
+        );
+        ui.separator();
+        ui.horizontal(|row| {
+            let said = match &state.said {
+                None => t("s_cv_von_selbst"),
+                Some(Said::Running) => t("s_pa_laeuft"),
+                Some(Said::New(n)) => tf("s_pa_neu", &[("n", Arg::from(*n))]),
+                Some(Said::Nothing) => t("s_pav_keine_neuen"),
+                Some(Said::NoNet) => t("s_pa_kein_netz"),
+            };
+            row.label(RichText::new(said).small().color(color(scheme.sub)));
+            row.with_layout(Layout::right_to_left(Align::Center), |right| {
+                let word = RichText::new(t("s_cv_nachsehen")).small().color(color(scheme.accent));
+                let link = right.add_enabled(state.sync_job.is_none(), egui::Button::new(word).frame(false));
+                look = link.clicked();
+            });
+        });
     });
-    if all_read {
-        state.mark_read(&unread);
+    if look {
+        state.search_new(ui.ctx());
     }
     if let Some(version) = picked {
         state.choose(&version);
-        // A patch not fetched yet shows no values: it stays unread until it can be looked at.
-        if state.chosen_kept {
-            state.mark_read(std::slice::from_ref(&version));
-        }
+        state.mark_read(&version);
     }
 }
 
-/// The card of the biggest changes of the patch chosen: its counter with what stayed the same, the numbers that
-/// rose most and those that fell most, each as a bar measured at the largest of its kind. Drawn only for a patch
-/// kept here; returns whether it was drawn.
-fn biggest(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) -> bool {
-    let Some(version) = state.chosen.as_deref() else { return false };
-    if !state.chosen_kept {
-        return false;
-    }
-    let summary = state.list.iter().find(|p| p.version == version).map(|p| p.summary.clone()).unwrap_or_default();
-    let counter = match state.unchanged {
-        Some(same) => tf(
-            "s_pag_zaehler",
-            &[
-                ("plus", Arg::from(summary.added)),
-                ("minus", Arg::from(summary.removed)),
-                ("tilde", Arg::from(summary.modified)),
-                ("gleich", Arg::from(same)),
-            ],
-        ),
-        None => patch_changes::counter_text(&summary),
+/// What stands only under the pointer: the build and where the values come from.
+fn where_from(patch: &Patch, asked: bool) -> String {
+    let source = match (patch.own, patch.at_source) {
+        (true, true) => "s_pv_quelle_beide",
+        (true, false) => "s_pv_quelle_eigen",
+        (false, _) => "s_pv_quelle_erkul",
     };
-    let (rises, falls) = &state.moves;
-    widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pag_kopf"));
-        ui.add_space(4.0);
-        small(ui, &counter, scheme.sub);
-        if rises.is_empty() && falls.is_empty() {
-            ui.add_space(4.0);
-            small(ui, &t("s_pag_keine_zahl"), scheme.sub);
-            return;
-        }
-        ui.add_space(2.0);
-        legend(ui, scheme);
-        let groups = [("s_pag_gestiegen", rises), ("s_pag_gefallen", falls)];
-        for (key, moves) in groups {
-            if moves.is_empty() {
-                continue;
-            }
-            ui.add_space(GAP / 2.0);
-            ui.label(RichText::new(t(key)).strong());
-            ui.add_space(2.0);
-            let largest = moves.iter().map(|m| m.share.abs()).fold(0.0, f64::max).max(f64::MIN_POSITIVE);
-            for change in moves {
-                let name = format!("{} · {}", change.name, pa_field(&change.path));
-                let (before, after) = patch_changes::pair(Some(&change.old), Some(&change.new));
-                let share = patch_changes::share_text(Some(&change.old), Some(&change.new));
-                let number = format!("{before} → {after}  {share}");
-                let share = (change.share.abs() / largest) as f32;
-                widgets::ranking_row_tone(ui, scheme, &name, &number, share, bar_tone(change.verdict));
-                ui.add_space(2.0);
-            }
-        }
-    });
-    true
+    let mut lines = vec![patch.version.clone(), t(source)];
+    if asked && !patch.at_source {
+        lines.push(t("s_pa_nur_hier"));
+    }
+    if patch.confidential {
+        lines.push(t("s_pv_vertraulich_h"));
+    }
+    lines.join("\n")
 }
 
-/// The areas of the patch chosen with their counts, all of them first, in a card of their own.
-fn area_choice(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
-    if state.chosen.is_none() || state.areas.is_empty() {
+/// The second field: the builds the patch can be compared with; fixed where there is no choice.
+fn base_choice(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
+    let Some(version) = state.chosen.clone() else { return };
+    let bases = state.bases(&version);
+    // Without two stands the list of changes was made against the version before: its own, else the one listed.
+    let fixed = || {
+        state.saved_base(&version).or_else(|| {
+            let channel = channel_of(&version);
+            let at = state.list.iter().position(|p| p.version == version)?;
+            state.list[at + 1..].iter().find(|p| channel_of(&p.version) == channel).map(|p| p.version.clone())
+        })
+    };
+    let current = state.base.clone().or_else(fixed);
+    let covered = streamer::active() && state.list.iter().any(|p| p.version == version && p.confidential);
+    let (short, channel) = match &current {
+        None => ("—".to_string(), String::new()),
+        Some(_) if covered => (t("s_pv_testkanal_stand"), String::new()),
+        Some(build) => (short_of(build).to_string(), channel_of(build)),
+    };
+    let open = bases.len() > 1;
+    let response = field(ui, scheme, &short, &channel, false, open, &t("s_cv_verglichen"));
+    if let Some(build) = &current
+        && !covered
+    {
+        response.clone().on_hover_text(build);
+    }
+    if !open {
         return;
     }
-    let all_word = t("s_pa_alle");
-    let total = state.changes.len();
-    let names: Vec<String> = state.areas.iter().map(|(group, _)| patch_changes::area_text(group)).collect();
-    let mut choices: Vec<(&str, usize)> = vec![(all_word.as_str(), total)];
-    choices.extend(names.iter().map(String::as_str).zip(state.areas.iter().map(|(_, n)| *n)));
-    let mut chosen = state.area;
-    let changed = widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pa_kategorie"));
-        ui.add_space(4.0);
-        widgets::count_toggles(ui, scheme, &choices, &mut chosen)
-    })
-    .inner;
-    if changed {
-        state.area = chosen;
+    let mut picked = None;
+    popup(&response, scheme, 440.0).show(|ui| {
+        ui.set_width(440.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (i, build) in bases.iter().enumerate() {
+            let date = state
+                .list
+                .iter()
+                .find(|p| patch_changes::same_version(&p.version, build))
+                .map_or_else(String::new, |p| date_shown(&p.date));
+            let what = if i == 0 { t("s_cv_davor") } else { t("s_cv_aelter") };
+            let shown = if covered { t("s_pv_testkanal_stand") } else { short_of(build).to_string() };
+            let on = state.base.as_deref() == Some(build.as_str());
+            let mut row = choice_row(ui, scheme, on, [&shown, &date, &what], false);
+            if !covered {
+                row = row.on_hover_text(build);
+            }
+            if row.clicked() {
+                picked = Some(build.clone());
+            }
+        }
+        ui.separator();
+        small(ui, &t("s_cv_sofort"), scheme.sub);
+    });
+    if let Some(build) = picked {
+        state.base = Some(build);
+        state.open.clear();
+        state.start();
     }
 }
 
-/// The card of the changes: the items of the area chosen, at most [`SHOWN_AT_MOST`], the rest counted; or the line
-/// that says why there are none.
-fn items(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState, catalog: &CatalogCache) -> Option<Action> {
-    let mut action = None;
-    widgets::card(ui, scheme, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::card_title(ui, scheme, &t("s_pa_aenderungen_kopf"));
-        ui.add_space(4.0);
-        let Some(version) = state.chosen.as_deref() else {
-            let knopf = t("s_pa_suchen");
-            let text = if state.stored().is_empty() {
-                tf("s_pav_erst_holen", &[("knopf", Arg::from(knopf))])
-            } else {
-                t("s_pav_waehlen")
-            };
-            small(ui, &text, scheme.sub);
-            return;
+/// The row of the sections: the overview and one button with its number for each.
+fn chips(ui: &mut Ui, scheme: &Scheme, view: &View, chosen: &mut Option<SectionId>) {
+    ui.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let mut chip = |ui: &mut Ui, id: Option<SectionId>, word: String, total: Option<usize>| {
+            let on = *chosen == id;
+            let tone = color(if on { scheme.accent } else { scheme.fg });
+            let mut job = egui::text::LayoutJob::default();
+            let body = egui::TextStyle::Button.resolve(ui.style());
+            job.append(&word, 0.0, egui::TextFormat::simple(body, tone));
+            if let Some(total) = total {
+                let tiny = egui::TextStyle::Small.resolve(ui.style());
+                job.append(&format!(" {total}"), 2.0, egui::TextFormat::simple(tiny, color(scheme.sub)));
+            }
+            let edge = if on { scheme.accent } else { scheme.line };
+            let button = egui::Button::new(job)
+                .fill(color(scheme.field))
+                .stroke(Stroke::new(1.0, color(edge)))
+                .corner_radius(CornerRadius::same(6))
+                .min_size(vec2(0.0, 32.0));
+            if ui.add(button).clicked() {
+                *chosen = id;
+            }
         };
-        if !state.chosen_kept {
-            let entry = state.list.iter().find(|p| p.version == version);
-            let text = match entry {
-                Some(patch) if !patch.empty => tf(
-                    "s_pav_nicht_geholt",
-                    &[
-                        ("plus", Arg::from(patch.summary.added)),
-                        ("minus", Arg::from(patch.summary.removed)),
-                        ("tilde", Arg::from(patch.summary.modified)),
-                        ("knopf", Arg::from(t("s_pa_suchen"))),
-                    ],
-                ),
-                _ => t("s_pav_leer_klick"),
-            };
-            small(ui, &text, scheme.sub);
-            return;
+        chip(row, None, t("s_cv_uebersicht"), None);
+        for section in &view.sections {
+            chip(row, Some(section.id), section.title.clone(), Some(section.total));
         }
-        let wanted = state.area.checked_sub(1).and_then(|i| state.areas.get(i)).map(|(kind, _)| kind.as_str());
-        let in_area: Vec<(usize, &Change)> = state
-            .changes
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| wanted.is_none_or(|w| patch_changes::area_group(&c.kind).as_deref() == Some(w)))
-            .collect();
-        if in_area.is_empty() {
-            small(ui, &t("s_pa_nichts_hier"), scheme.sub);
-            unnamed_line(ui, scheme, state);
-            return;
-        }
-        // The search runs inside the area chosen, like the areas of the other pages narrow their search.
-        let width = ui.available_width();
-        widgets::search_field(ui, &mut state.search, &t("s_pv_suche_platz"), scheme, width);
-        ui.add_space(4.0);
-        // The kinds of change are only told by an own comparison.
-        let extras = state.extras.as_ref();
-        let mut art = state.art;
-        if extras.is_some() {
-            let mut numbers = [0_usize; ARTS.len()];
-            for (_, change) in &in_area {
-                let at = ARTS.iter().position(|(key, _)| *key == art_of(change, extra_of(extras, change)));
-                if let Some(at) = at {
-                    numbers[at] += 1;
-                }
-            }
-            let words: Vec<String> = ARTS.iter().map(|(_, key)| t(key)).collect();
-            let all_word = t("s_pa_alle");
-            let mut choices: Vec<(&str, usize)> = vec![(all_word.as_str(), in_area.len())];
-            choices.extend(words.iter().map(String::as_str).zip(numbers));
-            ui.label(RichText::new(t("s_pv_art_kopf")).small().color(color(scheme.sub)));
-            widgets::count_toggles(ui, scheme, &choices, &mut art);
-            ui.add_space(4.0);
-        }
-        state.art = art;
-        let wanted_art = art.checked_sub(1).and_then(|i| ARTS.get(i)).map(|(key, _)| *key);
-        let shown: Vec<(usize, &Change)> = in_area
-            .into_iter()
-            .filter(|(_, c)| patch_changes::matches(c, &state.search))
-            .filter(|(_, c)| wanted_art.is_none_or(|w| art_of(c, extra_of(extras, c)) == w))
-            .collect();
-        if shown.is_empty() {
-            small(ui, &tf("s_pag_suche_nichts", &[("suche", Arg::from(state.search.trim()))]), scheme.sub);
-            return;
-        }
-        legend(ui, scheme);
-        ui.add_space(4.0);
-        widgets::list_frame(ui, scheme, |list| {
-            list.set_width(list.available_width());
-            for (k, (at, change)) in shown.iter().take(SHOWN_AT_MOST).enumerate() {
-                if k > 0 {
-                    list.separator();
-                }
-                // The chip only for what is new or changed: a part that is gone is no news for a blueprint.
-                let blueprint = (change.fate != Fate::Gone)
-                    .then(|| state.keys.get(*at).and_then(|key| catalog.blueprints.iter().find(|b| &b.key == key)))
-                    .flatten();
-                let extra = extra_of(extras, change);
-                if item(list, scheme, change, extra, blueprint.map(|b| b.name.as_str())) {
-                    action = blueprint.map(|b| Action::ToBlueprint(b.name.clone()));
-                }
-            }
-        });
-        if shown.len() > SHOWN_AT_MOST {
-            ui.add_space(4.0);
-            small(ui, &tf("s_pa_mehr", &[("n", Arg::from(shown.len() - SHOWN_AT_MOST))]), scheme.sub);
-        }
-        unnamed_line(ui, scheme, state);
     });
-    action
 }
 
-/// The line under the list for the entries that are not listed because the game has no plain name for them (or
-/// its texts are missing or still being read): their number, never their keys.
-fn unnamed_line(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) {
-    if state.unnamed == 0 {
+fn found(search: &str, parts: &[&str]) -> bool {
+    search.is_empty() || parts.iter().any(|p| p.to_lowercase().contains(search))
+}
+
+fn card_found(card: &Card, search: &str) -> bool {
+    found(search, &[&card.title, &card.sub, &card.hidden])
+        || card.lines.iter().any(|l| found(search, &[&l.label, &l.note, &l.new, &l.old]))
+}
+
+/// Whether anything of a part matches the search.
+fn part_found(part: &Part, search: &str) -> bool {
+    part.cards.iter().any(|c| card_found(c, search))
+        || part.names.iter().any(|l| l.names.iter().any(|n| found(search, &[n])))
+        || part.common.iter().any(|c| c.names.iter().any(|n| found(search, &[n, &c.stat])))
+}
+
+fn sections(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    view: &View,
+    chosen: Option<SectionId>,
+    search: &str,
+    open: &mut BTreeSet<String>,
+) {
+    let typed = search.trim();
+    let search = typed.to_lowercase();
+    if view.sections.is_empty() {
+        ui.add_space(12.0);
+        small(ui, &t("s_cv_nichts_anders"), scheme.sub);
         return;
     }
-    let key = match &state.names {
-        Names::Ready(Some(_)) => "s_pa_ohne_namen",
-        Names::Ready(None) => "s_pa_ohne_texte",
-        _ => "s_pa_namen_lesen",
-    };
-    ui.add_space(4.0);
-    small(ui, &tf(key, &[("n", Arg::from(state.unnamed))]), scheme.sub);
+    let mut drawn = 0;
+    for section in &view.sections {
+        let wanted = match chosen {
+            Some(id) => section.id == id,
+            // A search looks everywhere.
+            None => section.id.in_overview() || !search.is_empty(),
+        };
+        if !wanted {
+            continue;
+        }
+        if search.is_empty() || section.parts.iter().any(|p| part_found(p, &search)) {
+            drawn += 1;
+            one_section(ui, scheme, section, &search, open);
+        }
+    }
+    if drawn == 0 {
+        ui.add_space(12.0);
+        small(ui, &tf("s_pag_suche_nichts", &[("suche", Arg::from(typed))]), scheme.sub);
+    }
 }
 
-/// One item, an entry of the list in the card of the changes: what happened to it, its name and size, the chip to
-/// its blueprint where `blueprint` names one of the catalog, and each changed field. Whether the chip was clicked.
-fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>, blueprint: Option<&str>) -> bool {
-    let mut jump = false;
-    ui.vertical(|ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|row| {
-            let (word, tone) = match change.fate {
-                Fate::New => (t("s_pa_zustand_neu"), scheme.accent),
-                Fate::Gone => (t("s_pa_zustand_weg"), scheme.gold),
-                Fate::Changed => (t("s_pa_zustand_geae"), scheme.sub),
-            };
-            widgets::badge(row, scheme, tone, &word);
-            let shown = widgets::bold(row, change.name.clone(), egui::TextStyle::Body);
-            let name = crate::links::name_link_text(
-                row,
-                &[crate::links::Kind::Ore, crate::links::Kind::Item],
-                &change.name,
-                shown,
-                None,
-            );
-            // The text key of the game stands only under the pointer.
-            if change.id != change.name && change_names::is_raw(&change.kind, &change.id) {
-                name.on_hover_text(&change.id);
+fn one_section(ui: &mut Ui, scheme: &Scheme, section: &Section, search: &str, open: &mut BTreeSet<String>) {
+    ui.add_space(16.0);
+    ui.horizontal(|row| {
+        row.label(widgets::bold(row, &section.title, egui::TextStyle::Heading).color(color(scheme.accent)));
+        row.label(RichText::new(&section.counts).small().color(color(scheme.sub)));
+    });
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, 0.0, color(scheme.line));
+    let mut closed = false;
+    for (at, part) in section.parts.iter().enumerate() {
+        let key = format!("{:?}-{at}", section.id);
+        if !part.title.is_empty() {
+            // A heading stands for its part and those without a title that follow.
+            let group = std::iter::once(part).chain(section.parts[at + 1..].iter().take_while(|p| p.title.is_empty()));
+            closed = !search.is_empty() && !group.into_iter().any(|p| part_found(p, search));
+            if !closed {
+                closed = heading(ui, scheme, part, &key, search, open);
             }
-            if let Some(size) = &change.size {
-                let size = patch_changes::number_text(Some(size), 4);
-                row.add(egui::Label::new(
-                    RichText::new(tf("s_pa_groesse", &[("n", Arg::from(size))])).small().color(color(scheme.sub)),
-                ));
+        }
+        if !closed {
+            one_part(ui, scheme, section.id, part, &key, search, open);
+        }
+    }
+}
+
+/// The heading of a part; whether the part stands closed.
+fn heading(ui: &mut Ui, scheme: &Scheme, part: &Part, key: &str, search: &str, open: &mut BTreeSet<String>) -> bool {
+    ui.add_space(12.0);
+    let closed = part.folded && search.is_empty() && !open.contains(key);
+    ui.horizontal(|row| {
+        let title = widgets::bold(row, &part.title, egui::TextStyle::Body).color(color(scheme.fg));
+        if part.folded {
+            let arrow = if closed { "chevron-right" } else { "chevron-down" };
+            if let Some(image) = crate::icons::image(arrow, scheme.accent, 14.0) {
+                row.add(image);
             }
-            // The way to the blueprint list, with the blueprint as search and open.
-            if let Some(name) = blueprint {
-                let word = t("s_pag_bauplan");
-                let chip = row.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("clipboard-list"));
-                jump = chip.on_hover_text(tf("s_pag_bauplan_h", &[("name", Arg::from(name))])).clicked();
+            if row.add(egui::Button::new(title.color(color(scheme.accent))).frame(false)).clicked() && !open.remove(key)
+            {
+                open.insert(key.to_string());
+            }
+        } else {
+            row.label(title);
+        }
+        row.label(RichText::new(&part.counts).small().color(color(scheme.sub)));
+    });
+    ui.add_space(4.0);
+    closed
+}
+
+/// The number of columns and the width of each.
+fn columns(width: f32) -> (usize, f32) {
+    let n = (((width + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as usize).max(1);
+    (n, ((width - CARD_GAP * (n as f32 - 1.0)) / n as f32).floor())
+}
+
+/// How many of `all` cards stand open: full rows, and never a single card left behind the button.
+fn open_count(all: usize, wanted: usize, columns: usize) -> usize {
+    let rows = wanted.div_ceil(columns) * columns;
+    if rows + 1 >= all { all } else { rows }
+}
+
+/// `wanted` of `all`, and never a single one left behind the button.
+fn first_count(all: usize, wanted: usize) -> usize {
+    if wanted == 0 || wanted + 1 >= all { all } else { wanted }
+}
+
+fn grid<T>(ui: &mut Ui, items: &[T], mut one: impl FnMut(&mut Ui, &T)) {
+    let (n, width) = columns(ui.available_width());
+    for row in items.chunks(n) {
+        ui.horizontal_top(|line| {
+            line.spacing_mut().item_spacing.x = CARD_GAP;
+            for item in row {
+                line.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(width);
+                    one(ui, item);
+                });
             }
         });
-        // What an own comparison adds: how many entries share the change, three of them, and a reader that changed.
-        if let Some(extra) = extra {
-            if extra.count > 1 {
-                ui.horizontal_wrapped(|row| {
-                    row.add_space(12.0);
-                    let line = tf("s_pv_anzahl", &[("n", Arg::from(extra.count))]);
-                    row.add(egui::Label::new(RichText::new(line).small().strong().color(color(scheme.accent))).wrap());
-                    if !extra.examples.is_empty() {
-                        let list = extra.examples.join(", ");
-                        let line = tf("s_pv_beispiele", &[("liste", Arg::from(list))]);
-                        row.add(egui::Label::new(RichText::new(line).small().color(color(scheme.sub))).wrap());
-                    }
-                });
-            }
-            let note = if extra.respelled {
-                Some("s_pv_nur_schreibweise")
-            } else {
-                extra.reader_note.then_some("s_pv_leser_geaendert")
-            };
-            if let Some(note) = note {
-                ui.horizontal_wrapped(|row| {
-                    row.add_space(12.0);
-                    row.add(egui::Label::new(RichText::new(t(note)).small().color(color(scheme.gold))).wrap());
-                });
-            }
+        ui.add_space(CARD_GAP);
+    }
+}
+
+fn one_part(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    section: SectionId,
+    part: &Part,
+    key: &str,
+    search: &str,
+    open: &mut BTreeSet<String>,
+) {
+    let common: Vec<&Common> =
+        part.common.iter().filter(|c| c.names.iter().any(|n| found(search, &[n, &c.stat]))).collect();
+    if !common.is_empty() {
+        let (n, _) = columns(ui.available_width());
+        let shown = (COMMON_SHOWN.div_ceil(n) * n).min(common.len());
+        grid(ui, &common[..shown], |ui, c| common_box(ui, scheme, c));
+    }
+    for (i, list) in part.names.iter().enumerate() {
+        name_list(ui, scheme, section, list, &format!("{key}-n{i}"), search, open);
+    }
+    let cards: Vec<&Card> = part.cards.iter().filter(|c| card_found(c, search)).collect();
+    if cards.is_empty() {
+        return;
+    }
+    let (n, _) = columns(ui.available_width());
+    let all = !search.is_empty() || open.contains(key) || part.shown == 0 && part.folded;
+    let shown = if all || part.folded {
+        cards.len()
+    } else if part.exact {
+        first_count(cards.len(), part.shown)
+    } else {
+        open_count(cards.len(), part.shown, n)
+    };
+    grid(ui, &cards[..shown], |ui, card| one_card(ui, scheme, section, card, key, search, open));
+    let rest = cards.len() - shown;
+    let word = if rest > 0 {
+        Some(tf(&part.more, &[("n", Arg::from(rest))]))
+    } else {
+        (search.is_empty() && open.contains(key) && !part.folded).then(|| t("s_cv_weniger"))
+    };
+    if let Some(word) = word {
+        more_button(ui, scheme, word, rest > 0, key, open);
+    }
+}
+
+/// The button that opens or closes what `key` names.
+fn more_button(ui: &mut Ui, scheme: &Scheme, word: String, closed: bool, key: &str, open: &mut BTreeSet<String>) {
+    ui.horizontal(|row| {
+        let arrow = if closed { "chevron-right" } else { "chevron-down" };
+        if let Some(image) = crate::icons::image(arrow, scheme.accent, 14.0) {
+            row.add(image);
         }
-        // A field with no readable name is not shown with its path: it is only counted.
-        let mut unnamed = 0_usize;
-        for field in &change.fields {
-            let name = pa_field(&field.path);
-            // Only for an own comparison: erkul's paths are the only name its fields have.
-            if name == field.path && change.kind.contains('.') {
-                unnamed += 1;
-                continue;
-            }
-            let (text, tone) = patch_changes::field_text(field);
-            ui.horizontal_wrapped(|row| {
-                row.add_space(12.0);
-                row.add(egui::Label::new(RichText::new(name).small().color(color(scheme.sub))).wrap());
-                row.add(egui::Label::new(RichText::new(text).small().color(color(tone_colour(scheme, &tone)))).wrap());
-            });
-        }
-        if unnamed > 0 {
-            ui.horizontal_wrapped(|row| {
-                row.add_space(12.0);
-                let line = tf("s_pa_felder_ohne_namen", &[("n", Arg::from(unnamed))]);
-                row.add(egui::Label::new(RichText::new(line).small().color(color(scheme.sub))).wrap());
-            });
+        let button = egui::Button::new(RichText::new(word).color(color(scheme.accent))).frame(false);
+        if row.add(button).clicked() && !open.remove(key) {
+            open.insert(key.to_string());
         }
     });
-    jump
+}
+
+/// The width of the label column beside long values: the widest label, within bounds.
+fn wrap_width(ui: &Ui, lines: &[Line]) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = lines
+        .iter()
+        .filter(|l| l.wrap)
+        .map(|l| ui.painter().layout_no_wrap(l.label.clone(), font.clone(), egui::Color32::WHITE).size().x)
+        .fold(0.0, f32::max);
+    (widest.ceil() + 2.0).min(ui.available_width() * 0.55).max(90.0)
+}
+
+/// A change many things share: a box with a bar in the accent at its left.
+fn common_box(ui: &mut Ui, scheme: &Scheme, common: &Common) {
+    let shown = Frame::new()
+        .fill(color(scheme.field))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin { left: 13, right: 10, top: 6, bottom: 8 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|row| {
+                row.spacing_mut().item_spacing.x = 4.0;
+                row.label(widgets::bold(row, &common.head, egui::TextStyle::Body).color(color(scheme.fg)));
+                row.add(egui::Label::new(format!("· {}", common.stat)).truncate());
+                row.with_layout(Layout::right_to_left(Align::Center), |right| {
+                    let tone = tone_colour(scheme, common.tone, scheme.fg);
+                    right.label(widgets::bold(right, &common.value, egui::TextStyle::Body).color(color(tone)));
+                });
+            });
+            small(ui, &change_view::short(&common.names, 5), scheme.sub);
+        })
+        .response
+        .rect;
+    let bar = egui::Rect::from_min_size(shown.min, vec2(3.0, shown.height()));
+    ui.painter().rect_filled(bar, 1.0, color(scheme.accent));
+}
+
+/// The kinds of pages a name of this section leads to.
+fn link_kinds(section: SectionId) -> &'static [Kind] {
+    match section {
+        SectionId::Blueprints => &[Kind::Blueprint, Kind::Item],
+        SectionId::Ships => &[Kind::Ship],
+        SectionId::Items | SectionId::Crafting => &[Kind::Item, Kind::Ore],
+        _ => &[],
+    }
+}
+
+/// Ends the line of a wrapping row where `text` no longer fits it.
+fn fit(row: &mut Ui, text: &str) {
+    let font = egui::TextStyle::Body.resolve(row.style());
+    let width = row.painter().layout_no_wrap(text.to_string(), font, egui::Color32::WHITE).size().x;
+    if row.available_size_before_wrap().x < width {
+        row.end_row();
+    }
+}
+
+fn name_list(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    section: SectionId,
+    list: &NameList,
+    key: &str,
+    search: &str,
+    open: &mut BTreeSet<String>,
+) {
+    let names: Vec<&String> = list.names.iter().filter(|n| found(search, &[n])).collect();
+    if names.is_empty() {
+        return;
+    }
+    let all = !search.is_empty() || open.contains(key);
+    let shown = if all { names.len() } else { list.shown.min(names.len()) };
+    ui.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing.x = 0.0;
+        // A name never breaks inside the row: it moves to the next line as a whole.
+        row.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        row.label(RichText::new(format!("{}: ", list.label)).strong().color(color(scheme.accent)));
+        for (i, name) in names.iter().take(shown).enumerate() {
+            let tail = if i + 1 < shown { ", " } else { "" };
+            fit(row, &format!("{name}{tail}"));
+            links::name_link_text(row, link_kinds(section), name, RichText::new(name.as_str()), None);
+            row.label(tail);
+        }
+        if names.len() > shown {
+            let rest = tf("s_cv_und_weitere", &[("liste", Arg::from("")), ("n", Arg::from(names.len() - shown))]);
+            fit(row, &rest);
+            row.label(rest);
+        }
+    });
+    if search.is_empty() && names.len() > list.shown {
+        let word = if all { t("s_cv_weniger") } else { tf("s_cv_alle_namen", &[("n", Arg::from(names.len()))]) };
+        let button = egui::Button::new(RichText::new(word).small().color(color(scheme.accent))).frame(false);
+        if ui.add(button).clicked() && !open.remove(key) {
+            open.insert(key.to_string());
+        }
+    }
+    ui.add_space(6.0);
+}
+
+fn one_card(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    section: SectionId,
+    card: &Card,
+    key: &str,
+    search: &str,
+    open: &mut BTreeSet<String>,
+) {
+    boxed(scheme, scheme.bar, 8).inner_margin(Margin::symmetric(10, 9)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal(|row| {
+            row.spacing_mut().item_spacing.x = 7.0;
+            if !card.badge.is_empty() {
+                Frame::new()
+                    .fill(color(scheme.accent))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(5, 0))
+                    .show(row, |ui| {
+                        ui.label(RichText::new(&card.badge).small().strong().color(color(scheme.bg)));
+                    });
+            }
+            let title = widgets::bold(row, card.title.clone(), egui::TextStyle::Body);
+            if card.named {
+                links::name_link_text(row, link_kinds(section), &card.title, title, None);
+            } else {
+                row.add(egui::Label::new(title).wrap());
+            }
+            if !card.aside.is_empty() {
+                row.with_layout(Layout::right_to_left(Align::Center), |right| {
+                    small(right, &card.aside, scheme.sub);
+                });
+            }
+        });
+        if !card.sub.is_empty() {
+            small(ui, &card.sub, scheme.sub);
+        }
+        if !card.lines.is_empty() {
+            ui.add_space(3.0);
+        }
+        let key = format!("{key}-{}", card.title);
+        // A search shows every line.
+        let all = !search.is_empty() || open.contains(&key);
+        let shown = if all { card.lines.len() } else { first_count(card.lines.len(), card.shown_lines) };
+        let labels = wrap_width(ui, &card.lines);
+        for line in &card.lines[..shown] {
+            let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(rule, 0.0, color(scheme.line));
+            one_line(ui, scheme, section, line, labels);
+        }
+        let rest = card.lines.len() - shown;
+        let word = if rest > 0 {
+            Some(tf("s_cv_mehr_zeilen", &[("n", Arg::from(rest))]))
+        } else {
+            (search.is_empty() && open.contains(&key)).then(|| t("s_cv_weniger"))
+        };
+        if let Some(word) = word {
+            more_button(ui, scheme, word, rest > 0, &key, open);
+        }
+    });
+}
+
+fn one_line(ui: &mut Ui, scheme: &Scheme, section: SectionId, line: &Line, labels: f32) {
+    // A long value stands beside its short label and wraps.
+    if line.wrap {
+        ui.horizontal_top(|row| {
+            row.allocate_ui_with_layout(vec2(labels, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(labels);
+                ui.label(RichText::new(&line.label).color(color(scheme.sub)));
+            });
+            let (text, tone) = if line.new.is_empty() {
+                (&line.old, scheme.sub)
+            } else {
+                (&line.new, tone_colour(scheme, line.tone, scheme.fg))
+            };
+            row.with_layout(Layout::top_down(Align::Max), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).strong().color(color(tone))).wrap());
+            });
+        });
+        return;
+    }
+    // A name with a note under it: a contract or a blueprint.
+    if line.old.is_empty() && line.new.is_empty() {
+        let title = RichText::new(&line.label);
+        if section == SectionId::Blueprints {
+            links::name_link_text(ui, link_kinds(section), &line.label, title, None);
+        } else {
+            ui.add(egui::Label::new(title).wrap());
+        }
+        if !line.note.is_empty() {
+            small(ui, &line.note, scheme.sub);
+        }
+        return;
+    }
+    ui.horizontal(|row| {
+        row.spacing_mut().item_spacing.x = 6.0;
+        let room = row.available_width();
+        row.with_layout(Layout::right_to_left(Align::Center), |right| {
+            if !line.delta.is_empty() {
+                let tone = tone_colour(scheme, line.tone, scheme.fg);
+                let height = right.text_style_height(&egui::TextStyle::Body);
+                right.allocate_ui_with_layout(vec2(66.0, height), Layout::right_to_left(Align::Center), |ui| {
+                    ui.set_min_width(66.0);
+                    ui.label(widgets::bold(ui, &line.delta, egui::TextStyle::Body).color(color(tone)));
+                });
+            }
+            let tone = tone_colour(scheme, line.tone, scheme.fg);
+            right.label(widgets::bold(right, &line.new, egui::TextStyle::Body).color(color(tone)));
+            if !line.old.is_empty() {
+                right.label(RichText::new("→").color(color(scheme.sub)));
+                right.label(RichText::new(&line.old).color(color(scheme.sub)));
+            }
+            right.with_layout(Layout::left_to_right(Align::Center), |left| {
+                left.set_max_width(room);
+                left.add(egui::Label::new(&line.label).truncate());
+            });
+        });
+    });
 }
 
 #[cfg(test)]

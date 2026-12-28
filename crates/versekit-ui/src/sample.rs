@@ -22,6 +22,7 @@
 //!
 //! Every text comes from the language file, in both languages.
 
+use crate::game_look::{self, AskProcess, GAME_LOOK_SECONDS, GameLook, GameState, Look};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -49,6 +50,8 @@ mod backup_flow;
 #[cfg(test)]
 mod basetool_secrets;
 #[cfg(test)]
+mod blueprint_numbers;
+#[cfg(test)]
 mod card_width;
 mod catch_up;
 mod channel;
@@ -71,6 +74,8 @@ pub(crate) mod glance_tiles;
 #[cfg(test)]
 mod handle_tabs;
 mod layout_probe;
+#[cfg(test)]
+mod long_pages_tests;
 #[cfg(test)]
 mod look_switches;
 #[cfg(test)]
@@ -107,6 +112,8 @@ mod streamer_mode;
 #[cfg(test)]
 mod trade_pages;
 #[cfg(test)]
+mod trade_routes_sizes;
+#[cfg(test)]
 mod update_ui;
 
 use crate::layout::{self, GAP};
@@ -128,26 +135,10 @@ const SAMPLE_UPDATE: &str = "9.9";
 pub fn page_shown_for(key: &'static str) -> &'static str {
     SamplePage::successor_of(key).unwrap_or(key)
 }
-/// How often the foot bar looks at the process list and the game log on real data (seconds).
-const GAME_LOOK_SECONDS: f64 = 2.0;
-
 /// How long the spinner of a start handed over stays in place of the button (seconds): about as long as the launcher
 /// needs to show its window.
 const START_SHOWN: f64 = 6.0;
 
-/// Whether the game is in the process list (`game_start::game_process`); `None` when it cannot be read or a
-/// made-up machine of a test asks not to look (`game_start::ENV_NO_PROCESS`).
-fn game_process_of(paths: &Paths) -> Option<bool> {
-    use versekit_core::game_start;
-    if paths.host.var(game_start::ENV_NO_PROCESS).is_some() { None } else { game_start::game_process() }
-}
-
-/// What the foot bar says about the game, as the overlay and the tile „Spiel“ do (`overlay::game_running`): the
-/// process list decides, a log still written in the last moments of the end counts; without the list the log
-/// alone. Only words: what may write into the game asks `game_start::run_state`.
-fn game_running_for_foot(paths: &Paths, process: Option<bool>) -> bool {
-    versekit_core::overlay::game_running(process, versekit_core::overlay::log_age(paths))
-}
 /// The blueprints of the sample: (name, kind), both language keys.
 const BLUEPRINTS: [(&str, &str); 5] = [
     ("s_mu_n_arclight", "s_mu_art_waffe"),
@@ -416,6 +407,8 @@ pub struct SamplePage {
     channel_switch: channel_switch::ChannelSwitch,
     /// A switch of the channel whose pages are still read in a thread of their own.
     channel_job: Option<channel::ChannelJob>,
+    /// The catalog of the goods read for the channel switched to, until the new connection takes it.
+    org_catalog_read: Option<versekit_core::stock_data::StockData>,
     /// Waits for the pages of a switch right away, as the checks of this crate do.
     channel_by_hand: bool,
     /// Holds the next switch before it hands its pages over, until a check sends through it.
@@ -649,10 +642,10 @@ pub struct SamplePage {
     /// The version the update bar names: made up on the sample page, empty on real data
     /// until an embedding program names one. Empty: no bar.
     update_version: String,
-    /// Whether the game ran at the last look on real data, and when that was (seconds).
-    game_seen: Option<(f64, bool)>,
-    /// How the foot bar asks the process list for the game ([`game_process_of`]; a stand-in in tests).
-    game_process: fn(&Paths) -> Option<bool>,
+    /// The last look at the running game, asked beside the window and shared by every display.
+    game_state: Look<GameState>,
+    /// How the process list is asked ([`game_look::game_process_of`]; a stand-in in tests).
+    game_process: AskProcess,
     /// What the overview tiles and the head bar count on real data; `None` on the sample page.
     overview: Option<glance::Overview>,
     /// What loads right now in the foot bar: since, what, seconds it takes.
@@ -698,6 +691,8 @@ pub struct SamplePage {
     rescan_notice: crate::collection_tools::RescanNotice,
     /// Which groups of the menu are folded, in the order of [`GROUP_SETTINGS`].
     groups_closed: [bool; GROUP_SETTINGS.len()],
+    /// Its switch ([`JUMP_FOLDS_SETTING`]): a jump to a page folds the group of that page.
+    jump_folds: bool,
     /// Which page of each group was opened last and how often: where a click on a group head leads.
     visits: versekit_core::navigation::Visits,
     /// The page the window starts with (a page key); empty is the overview.
@@ -747,6 +742,8 @@ pub struct SamplePage {
     translation_memo: glance_tiles::TileMemo<(Vec<glance_tiles::Stamp>, versekit_core::language::Lang), glance::Glance>,
     /// The hangar file as read, by its stamp, for the tiles of the pages made of it.
     hangar_memo: glance_tiles::TileMemo<Vec<glance_tiles::Stamp>, std::sync::Arc<Option<versekit_core::jsonio::Map>>>,
+    /// What the shopping list still has to get, by the stamps of the hangar, the basket and the slot data.
+    to_get_memo: glance_tiles::TileMemo<Vec<glance_tiles::Stamp>, shopping_page::ToGet>,
     /// The farm tile, by the stamps of its files, the language and the game values it was worked out with.
     farm_memo: glance_tiles::TileMemo<(Vec<glance_tiles::Stamp>, versekit_core::language::Lang, usize), glance::Glance>,
     /// The pages whose area carries the mark "NEU" (`controls::NEW_SINCE`, gone once the page was open).
@@ -1659,6 +1656,7 @@ impl SamplePage {
             channel_question: channel_question::ChannelQuestion::default(),
             channel_switch: channel_switch::ChannelSwitch::default(),
             channel_job: None,
+            org_catalog_read: None,
             channel_by_hand: cfg!(test),
             #[cfg(test)]
             channel_gate: None,
@@ -1795,8 +1793,8 @@ impl SamplePage {
             mine_first: false,
             update_loaded: false,
             update_version: SAMPLE_UPDATE.to_string(),
-            game_seen: None,
-            game_process: game_process_of,
+            game_state: Look::default(),
+            game_process: game_look::game_process_of,
             overview: None,
             loading: None,
             loading_update: false,
@@ -1819,6 +1817,7 @@ impl SamplePage {
             collection_tools: Default::default(),
             rescan_notice: Default::default(),
             groups_closed: [false; GROUP_SETTINGS.len()],
+            jump_folds: true,
             visits: Default::default(),
             start_page: String::new(),
             groups_language: None,
@@ -1859,6 +1858,7 @@ impl SamplePage {
             status_look: glance_tiles::StatusLook::default(),
             translation_memo: glance_tiles::TileMemo::default(),
             hangar_memo: glance_tiles::TileMemo::default(),
+            to_get_memo: glance_tiles::TileMemo::default(),
             farm_memo: glance_tiles::TileMemo::default(),
             new_pages: controls::sample_new_pages(),
             gallery: None,
@@ -2120,7 +2120,7 @@ impl SamplePage {
         };
         let wire = basetool_page::Wire::system(sync_paths, own, versekit_core::edition::VERSION);
         let link = wire.as_ref().map(org_stock_page::Link::from_wire);
-        self.org_stock = org_stock_page::OrgStockState::new(link, Some(paths));
+        self.org_stock = org_stock_page::OrgStockState::with_catalog(link, Some(paths), self.org_catalog_read.take());
         self.stock.connect(wire.as_ref().map(stock_share::Link::from_wire));
         self.stock.connect_unit(wire.as_ref().map(|w| {
             std::sync::Arc::new(versekit_core::stock_scan_book::org::OrgLink::new(
@@ -2133,6 +2133,7 @@ impl SamplePage {
         self.demand = demand_page::DemandState::new(wire.as_ref().map(demand_page::Link::from_wire), Some(paths));
         self.bank = bank_page::BankState::new(wire.as_ref().map(bank_page::Link::from_wire));
         self.job_orders = job_orders_page::JobOrdersState::new(wire.as_ref().map(|w| w.sync.clone()));
+        self.routes.connect(wire.as_ref().map(|w| w.sync.clone()));
         self.connection = basetool_page::ConnectionState::new(wire);
     }
 
@@ -2156,6 +2157,14 @@ impl SamplePage {
         self.connect_wire(basetool_page::Wire::preview(worker));
     }
 
+    /// Shows a part of the Basetool's trade routes, for pictures over a made-up Basetool: the first calls search,
+    /// save and fly a route there. Gives whether everything is there.
+    pub fn show_trade_routes(&mut self, part: usize) -> bool {
+        self.trade_trips = true;
+        self.go_to("hf_verkauf");
+        self.routes.basetool().fill(part)
+    }
+
     /// Wires the connection page and the unit storage to `wire`.
     pub fn connect_wire(&mut self, wire: basetool_page::Wire) {
         self.org_stock = org_stock_page::OrgStockState::new(Some(org_stock_page::Link::from_wire(&wire)), None);
@@ -2164,6 +2173,7 @@ impl SamplePage {
         self.demand = demand_page::DemandState::new(Some(demand_page::Link::from_wire(&wire)), None);
         self.bank = bank_page::BankState::new(Some(bank_page::Link::from_wire(&wire)));
         self.job_orders = job_orders_page::JobOrdersState::new(Some(wire.sync.clone()));
+        self.routes.connect(Some(wire.sync.clone()));
         self.connection = basetool_page::ConnectionState::new(Some(wire));
     }
 
@@ -2390,28 +2400,21 @@ impl SamplePage {
         let game_texts = &mut self.game_texts;
         let telemetry_sample = &mut self.telemetry_sample;
         // What the rows of the page Darstellung need.
-        let basetool_order: Vec<usize> = (0..NAV.len()).collect();
+        let default_order: Vec<usize> = (0..NAV.len()).collect();
         let same = t("s_ei_steht_schon");
-        let already = (self.group_order == basetool_order).then_some(same.as_str());
+        let already = (self.group_order == default_order).then_some(same.as_str());
         let (order, two, mine_first, size) =
             (&mut self.group_order, &mut self.overview_two, &mut self.mine_first, &mut self.size);
         let (contrast, motion) = (&mut self.high_contrast, &mut self.reduce_motion);
+        let jump_folds = &mut self.jump_folds;
         // The signature window, an editor on pictures of the game, over the whole width.
         let wide: Vec<usize> = (0..table.len()).filter(|g| table[*g].0 == "s_sg_titel").collect();
         settings::settings_page_wide(page, scheme, salt, &groups, &wide, &mut |ui, g, r| {
             let row_key = shown_table[g].1[r].0;
             if let Some((g, r)) = row_place(GENERAL, row_key) {
                 let (name, hint, choices) = GENERAL[g].1[r];
-                // The same row for every system: its name says Windows or the login.
-                let name = label(if name == "autostart_win" && !cfg!(windows) { "autostart_linux" } else { name });
-                // Without an icon next to the clock (off Windows) closing ends the window: the hint says so.
-                let hint = match hint {
-                    "s_tray_h" if !cfg!(windows) => "s_tray_h_ohne",
-                    // The message of the system is a Windows message on Windows, a desktop one elsewhere.
-                    "s_systemmeldung_h" if !cfg!(windows) => "s_systemmeldung_h_linux",
-                    other => other,
-                };
-                let hint = label(hint);
+                let name = label(key_of_this_system(name));
+                let hint = label(key_of_this_system(hint));
                 let choices: Vec<String> = choices.iter().map(|c| label(c)).collect();
                 settings::setting_row(ui, scheme, &name, &hint, false, |row| match (g, r) {
                     // Icon next to the clock, message of the system, menu entry: by system.
@@ -2592,10 +2595,13 @@ impl SamplePage {
                     }
                     // The size: slider in the column of controls, the quick choices below the row.
                     (0, _) => size_slider(row, scheme, size),
+                    (1, 1) => {
+                        row.add(widgets::Toggle::new(jump_folds, scheme));
+                    }
                     (1, _) => {
                         let button = widgets::Button::new(&choices[0], ButtonKind::Normal, scheme);
                         if row.add(button.blocked(already)).clicked() {
-                            *order = basetool_order.clone();
+                            *order = default_order.clone();
                         }
                     }
                     (2, 0) => {
@@ -3214,13 +3220,10 @@ impl SamplePage {
                 versekit_core::overlay::forget_place(&store.paths);
                 // Without the game the overlay waits hidden: brought back, it still cannot be
                 // seen, so the button says why and how to show it.
-                // The game state the foot bar looked at last, while it is fresh; else asked anew.
+                // The game state the window looked at last; nothing is claimed before the first answer.
                 let now = page.input(|i| i.time);
-                let running = match self.game_seen {
-                    Some((at, running)) if now - at < GAME_LOOK_SECONDS => running,
-                    _ => game_running_for_foot(&store.paths, (self.game_process)(&store.paths)),
-                };
-                waits_hidden = !self.overlay_always && !running;
+                let seen = self.game_look().get(now, &store.paths, Some(page.ctx()));
+                waits_hidden = !self.overlay_always && seen.is_some_and(|seen| !seen.running);
             }
             self.place_reset_at = Some(page.ctx().input(|i| i.time));
             self.place_reset_waits = waits_hidden;
@@ -3341,10 +3344,6 @@ impl SamplePage {
         match self.page.as_str() {
             "hf_spiel" if self.real() => {
                 inner_tabs(ui, scheme, &game_texts_page::Tab::ALL, &mut self.game_texts.tab);
-                return;
-            }
-            "hf_patchaenderungen" => {
-                inner_tabs(ui, scheme, &crate::patch_changes_page::Tab::ALL, &mut self.patch_changes.tab);
                 return;
             }
             "hf_danke" => {
@@ -3544,11 +3543,6 @@ impl SamplePage {
                     self.game_texts.tab = tab;
                 }
             }
-            "hf_patchaenderungen" => {
-                if let Some(tab) = crate::patch_changes_page::Tab::showing(found) {
-                    self.patch_changes.tab = tab;
-                }
-            }
             "hf_danke" => {
                 if let Some(tab) = thanks_page::Tab::showing(found) {
                     self.thanks.tab = tab;
@@ -3600,7 +3594,15 @@ impl SamplePage {
     pub fn open_page(&mut self, ctx: &egui::Context, key: &str, group: &str) {
         self.page = key.to_string();
         // The group a page stands in now, whatever group the caller named (the menu was sorted anew).
-        widgets::set_nav_section_open(ctx, &t(group_of(key).unwrap_or(group)), false);
+        self.fold_after_jump(ctx, group_of(key).unwrap_or(group));
+    }
+
+    /// What a jump to a page does to the menu: the group of the page folds, so that only the open page shows in it.
+    /// With its switch off a jump leaves every group as it is. The one place a jump folds a group.
+    fn fold_after_jump(&self, ctx: &egui::Context, group: &str) {
+        if self.jump_folds {
+            widgets::set_nav_section_open(ctx, &t(group), false);
+        }
     }
 
     /// The page now open counts as opened in its group: it is the one the group head leads to next time.
@@ -4284,7 +4286,6 @@ impl SamplePage {
     fn load_page_tabs(&mut self, paths: &Paths) {
         self.stats_tab = paths.setting(STATS_VIEW_SETTING).and_then(|word| stats_tab_of_word(&word)).unwrap_or(0);
         self.game_texts.tab = kept_tab(paths, GAME_VIEW_SETTING, &game_texts_page::Tab::ALL);
-        self.patch_changes.tab = kept_tab(paths, PATCH_VIEW_SETTING, &crate::patch_changes_page::Tab::ALL);
         self.thanks.tab = kept_tab(paths, THANKS_VIEW_SETTING, &thanks_page::Tab::ALL);
         self.contested.tab = kept_tab(paths, CONTESTED_VIEW_SETTING, &contested_page::Tab::ALL);
         self.hangar.tab = kept_tab(paths, HANGAR_VIEW_SETTING, &hangar_page::Tab::ALL);
@@ -4319,6 +4320,7 @@ impl SamplePage {
         self.play_head = paths.setting_bool(versekit_core::overview::PLAYTIME_HEAD_SETTING, false);
         self.check_interval = paths.setting_int(versekit_core::overlay::keys::INTERVAL, 3, Some(1), Some(60));
         self.groups_closed = GROUP_SETTINGS.map(|(_, key)| paths.setting_bool(key, false));
+        self.jump_folds = paths.setting_bool(JUMP_FOLDS_SETTING, true);
         self.group_order =
             group_order_from(paths.settings().iter().find(|(k, _)| k == GROUP_ORDER_SETTING).map(|(_, v)| v));
         self.groups_language = None;
@@ -4586,6 +4588,7 @@ impl SamplePage {
             GROUP_SETTINGS.iter().zip(self.groups_closed).map(|((_, key), closed)| (*key, Value::Bool(closed))),
         );
         values.push((GROUP_ORDER_SETTING, group_order_value(&self.group_order)));
+        values.push((JUMP_FOLDS_SETTING, Value::Bool(self.jump_folds)));
         values.extend(self.visits.values());
         values.push((versekit_core::navigation::START_SETTING, Value::str(&self.start_page)));
         values.extend([
@@ -4612,7 +4615,6 @@ impl SamplePage {
             (OVERVIEW_VIEW_SETTING, Value::str(if self.overview_customize { CUSTOMIZE_VIEW } else { "uebersicht" })),
             (STATS_VIEW_SETTING, Value::str(stats_word(self.stats_tab))),
             (GAME_VIEW_SETTING, Value::str(tab_word(&game_texts_page::Tab::ALL, self.game_texts.tab))),
-            (PATCH_VIEW_SETTING, Value::str(tab_word(&crate::patch_changes_page::Tab::ALL, self.patch_changes.tab))),
             (THANKS_VIEW_SETTING, Value::str(tab_word(&thanks_page::Tab::ALL, self.thanks.tab))),
             (CONTESTED_VIEW_SETTING, Value::str(tab_word(&contested_page::Tab::ALL, self.contested.tab))),
             (HANGAR_VIEW_SETTING, Value::str(tab_word(&hangar_page::Tab::ALL, self.hangar.tab))),
@@ -5164,6 +5166,7 @@ impl SamplePage {
         // data the counted one with the running session, `0 min` while nothing is counted.
         right.add_space(16.0);
         self.follow_available_tiles();
+        self.follow_game(ui.ctx());
         self.refresh_overview(ui.input(|i| i.time));
         let played = match &self.overview {
             _ if !self.play_head => None,
@@ -5416,8 +5419,9 @@ impl SamplePage {
         let version = self.updates.own_version().to_string();
         let facts = update_page::Facts {
             version: &version,
-            known: self.blueprints.catalog.blueprints.len(),
-            have: self.blueprints.have.len(),
+            known: self.blueprints.count().of(self.blueprints.catalog.blueprints.len()),
+            have: self.blueprints.held_count(),
+            account: self.blueprints.account.as_deref(),
             folder: &folder,
             stage,
         };
@@ -5475,23 +5479,31 @@ impl SamplePage {
         self.update_quit |= quit;
     }
 
+    /// The look at the running game with the way this window asks for it.
+    fn game_look(&self) -> GameLook {
+        GameLook { ask: self.game_process, look: self.game_state.clone() }
+    }
+
+    /// Keeps the look at the game going and hands it to the pages that show something of it.
+    fn follow_game(&mut self, ctx: &egui::Context) {
+        let Some(store) = &self.store else { return };
+        let look = self.game_look();
+        let _ = look.get(ctx.input(|i| i.time), &store.paths, Some(ctx));
+        self.shader.look = look.clone();
+        self.mining.game_look = look.clone();
+        self.blueprints.game_look = look;
+    }
+
     /// The left of the foot bar while nothing loads: on real data whether the
-    /// game runs ([`game_running_for_foot`]), looked at every two seconds; on the
-    /// sample page a made-up game state.
+    /// game runs (`overlay::game_running`, as the overlay and the tile „Spiel“ say it), looked at every two
+    /// seconds beside the window and left out before the first answer; on the sample page a made-up game state.
     fn foot_idle(&mut self, now: f64) -> String {
         use versekit_core::language::t;
         let Some(store) = &self.store else {
             return format!("{}  ·  {}", t("s_mu_spiel_laeuft"), t("hf_sofort"));
         };
-        let running = match self.game_seen {
-            Some((at, running)) if now - at < GAME_LOOK_SECONDS => running,
-            _ => {
-                let running = game_running_for_foot(&store.paths, (self.game_process)(&store.paths));
-                self.game_seen = Some((now, running));
-                running
-            }
-        };
-        let game = if running { t("ov_spiel_an") } else { t("ov_spiel_aus") };
+        let seen = self.game_look().get(now, &store.paths, None);
+        let game = seen.map(|seen| if seen.running { t("ov_spiel_an") } else { t("ov_spiel_aus") });
         // The graphics page keeps its changes until the button takes them: its foot says so (4.12 `FOOTER_KEYS`).
         // A write of the settings that failed is said instead, for as long as it stays so.
         let saving = if self.saving() == Some(false) {
@@ -5501,7 +5513,10 @@ impl SamplePage {
         } else {
             t("hf_sofort")
         };
-        format!("{game}  ·  {saving}")
+        match game {
+            Some(game) => format!("{game}  ·  {saving}"),
+            None => saving,
+        }
     }
 
     /// The foot bar of the window model: what loads right now (at start a
@@ -5973,7 +5988,7 @@ impl SamplePage {
                     self.contested.enter();
                 }
                 // What the crafting page or the farm list put on the notes since shows in the list.
-                if self.page == "hf_liste" {
+                if self.page == "hf_liste" || self.page == CONTRACT_FINDER_PAGE {
                     self.blueprints.reload_noted();
                     // What came since (the scanner writes the collection beside the window) shows with its time.
                     if let Some(store) = &self.store {
@@ -5983,7 +5998,7 @@ impl SamplePage {
                 self.shown_page.clone_from(&self.page);
             }
             // A find the overlay wrote into the collection shows in the open list and progress, once a second.
-            if self.store.is_some() && self.page == "hf_liste" {
+            if self.store.is_some() && (self.page == "hf_liste" || self.page == CONTRACT_FINDER_PAGE) {
                 self.blueprints.follow_collection(page.input(|i| i.time));
                 page.ctx().request_repaint_after(std::time::Duration::from_secs_f64(blueprint_list::COLLECTION_LOOK));
             }
@@ -6007,7 +6022,7 @@ impl SamplePage {
                 // in the game: the button stays grey while it runs, and says why.
                 let blocked = if self.real() && self.updates.is_busy() {
                     Some(t("up_laeuft_schon"))
-                } else if days.is_some() && self.game_seen.is_some_and(|(_, running)| running) {
+                } else if days.is_some() && self.game_state.last().is_some_and(|seen| seen.running) {
                     Some(t("ov_update_nach_spiel"))
                 } else {
                     None
@@ -7140,18 +7155,12 @@ impl SamplePage {
                             crate::serverstatus_page::show_page(page, scheme, &mut self.server_status);
                         }
                         "hf_patchaenderungen" => {
-                            let catalog = &self.blueprints.catalog;
-                            // The part of the patch that has a blueprint leads to it in the blueprint list.
-                            if let Some(crate::patch_changes_page::Action::ToBlueprint(name)) =
-                                crate::patch_changes_page::show_page(page, scheme, &mut self.patch_changes, catalog)
-                            {
-                                self.open_blueprint(&name);
-                                jump = Some(("hf_liste".to_string(), "hf_gruppe_industrie"));
-                            }
+                            crate::patch_changes_page::show_page(page, scheme, &mut self.patch_changes);
                         }
                         "hf_handlesuche" => crate::handle_page::show_page(page, scheme, &mut self.handles),
                         CONTRACT_FINDER_PAGE => {
-                            crate::contract_finder_page::show_page(page, scheme, &mut self.contract_finder);
+                            let stock = self.blueprints.stock();
+                            crate::contract_finder_page::show_page(page, scheme, &mut self.contract_finder, stock);
                         }
                         "hf_wikelo" => {
                             // Where a demand is found: goods by volume in the mining page, the rest in the shops.
@@ -7191,7 +7200,9 @@ impl SamplePage {
                         "hf_herstellung" => {
                             let shared = crafting_page::Shared {
                                 have: &self.blueprints.have,
+                                names: self.blueprints.held_names(),
                                 catalog: &self.blueprints.catalog,
+                                account: self.blueprints.account.as_deref(),
                             };
                             match crafting_page::show_page(page, scheme, &mut self.crafting, &shared) {
                                 // Where the blueprint comes from: the list, with the item as search and open.
@@ -7402,7 +7413,7 @@ impl SamplePage {
                 self.usage_route = Some(jump_route);
                 if !group.is_empty() {
                     let group = group_of(&self.page).filter(|own| !own.is_empty()).unwrap_or(group);
-                    widgets::set_nav_section_open(ui.ctx(), &t(group), false);
+                    self.fold_after_jump(ui.ctx(), group);
                 }
             }
             ui.allocate_rect(
@@ -7704,6 +7715,9 @@ impl SamplePage {
 /// The page under the overview at the top of the menu that belongs to no group, with its Lucide icon.
 const TOP_PAGE: (&str, &str) = ("hf_notizen", "sticky-note");
 
+/// Whether a jump to a page folds the group of that page in the menu (on unless switched off).
+const JUMP_FOLDS_SETTING: &str = "menue_beim_sprung_zuklappen";
+
 /// (group, [(page, Lucide icon)]), order and icons of 4.12.
 /// The setting that keeps each group of the menu folded, with the names of 4.12 (`gruppe_zu_<id>`).
 /// The order of the groups of the menu, as a list of the ids of [`GROUP_SETTINGS`] (`bauplaene`, `logistik`, …).
@@ -7778,7 +7792,6 @@ const NAV: [(&str, &[(&str, &str)]); 9] = [
         "hf_gruppe_industrie",
         &[
             ("hf_liste", "clipboard-list"),
-            ("hf_auftragslog", "notebook-pen"),
             ("hf_herstellung", "zap"),
             ("hf_bergbau", "compass"),
             ("hf_bergung", "wrench"),
@@ -7808,6 +7821,7 @@ const NAV: [(&str, &[(&str, &str)]); 9] = [
         "hf_gruppe_npcs",
         &[
             (CONTRACT_FINDER_PAGE, "target"),
+            ("hf_auftragslog", "notebook-pen"),
             ("hf_wikelo", "handshake"),
             ("hf_auftraege_bt", "clipboard-list"),
             (ORG_ORDERS_PAGE, "container"),
@@ -8086,7 +8100,13 @@ const LOOK_ALL: Groups = &[
             ("s_ei_bewegung", "s_ei_bewegung_h", &[]),
         ],
     ),
-    ("s_ei_seitenleiste", &[("s_ei_reihenfolge", "s_ei_reihenfolge_h", &["s_ei_wie_basetool"])]),
+    (
+        "s_ei_seitenleiste",
+        &[
+            ("s_ei_reihenfolge", "s_ei_reihenfolge_h", &["s_ei_gruppen_zurueck"]),
+            ("s_ei_sprung_zu", "s_ei_sprung_zu_h", &[]),
+        ],
+    ),
     (
         "hf_uebersicht",
         &[
@@ -8569,6 +8589,7 @@ const GENERAL_PAGE: Groups = &[
             ("s_ei_gpu", "s_ei_gpu_h", &[]),
             ("s_zeit", "s_zeit_h_2", &[]),
             LOOK_ALL[1].1[0],
+            LOOK_ALL[1].1[1],
             LOOK_ALL[2].1[0],
             LOOK_ALL[2].1[1],
         ],
@@ -9113,7 +9134,6 @@ fn inner_tab_names(page: &str, sample: bool) -> Vec<String> {
     let names = |all: &[&str]| all.iter().map(|name| t(name)).collect();
     match page {
         "hf_spiel" if !sample => names(&game_texts_page::Tab::ALL.map(|(_, _, name)| name)),
-        "hf_patchaenderungen" => names(&crate::patch_changes_page::Tab::ALL.map(|(_, _, name)| name)),
         "hf_danke" => names(&thanks_page::Tab::ALL.map(|(_, _, name)| name)),
         "hf_contested" => names(&contested_page::Tab::ALL.map(|(_, _, name)| name)),
         "hf_joysticks" if !sample => {
@@ -9283,6 +9303,8 @@ fn base_infos(page: &str) -> Vec<String> {
             "s_fl_quelle_scmdb",
         ]),
         "hf_bedarf" => texts(&["s_bd_rohstoffe", "s_bd_gegenstaende", "s_bd_auftraege", "s_bt_jetzt"]),
+        // The former name of the contract log, so the menu filter still finds the page by its words.
+        "hf_auftragslog" => texts(&["s_log_alt"]),
         // Reading the logs again and building the collection anew, below the accounts.
         "hf_erkennung" => texts(&["s_si_protokolle", "s_be_neu", "s_be_reset"]),
         "hf_bank" => texts(&["s_bank_konten", "s_bank_antraege", "s_bank_warteschlange", "s_bank_neu"]),
@@ -9294,7 +9316,6 @@ fn base_infos(page: &str) -> Vec<String> {
             "sd_s_einrichten",
             "sd_s_programm",
             "sd_f_pruefen",
-            "sd_s_regler_kompakt",
             "sd_s_seite_auto",
             "sd_s_tasten_anzeigen",
         ]),
@@ -9366,11 +9387,13 @@ fn base_infos(page: &str) -> Vec<String> {
         CONTRACT_FINDER_PAGE => texts(&[
             "s_af_lead",
             "s_af_nur_bauplan",
+            "s_af_nur_fehlend",
             "s_af_nur_teilbar",
-            "s_af_sp_auftraggeber",
+            "s_af_sp_ab_rang",
             "s_af_sp_ruf",
+            "s_af_sp_auec",
             "s_af_sp_wartezeit",
-            "s_af_sp_rang",
+            "s_af_sp_bauplaene",
         ]),
         _ => Vec::new(),
     }
@@ -9510,6 +9533,18 @@ fn part_of_hit<'a>(filter: &str, group: &str, page: &'a str, hit: &str, sample: 
     })
 }
 
+/// The text key of a row's name or hint on this system: the rows of the settings are the same everywhere, some
+/// words are not. Without an icon next to the clock (off Windows) closing ends the window, and the message of the
+/// system is a Windows message on Windows, a desktop one elsewhere.
+fn key_of_this_system(key: &str) -> &str {
+    match key {
+        "autostart_win" if !cfg!(windows) => "autostart_linux",
+        "s_tray_h" if !cfg!(windows) => "s_tray_h_ohne",
+        "s_systemmeldung_h" if !cfg!(windows) => "s_systemmeldung_h_linux",
+        other => other,
+    }
+}
+
 /// [`nav_hits_gated`] over the parts `parts` of `page` only.
 fn nav_hits_of_parts(
     filter: &str,
@@ -9549,9 +9584,9 @@ fn nav_hits_of_parts(
                 {
                     continue;
                 }
-                let row = label(row);
+                let row = label(key_of_this_system(row));
                 if matches(&row)
-                    || matches(&label(hint))
+                    || matches(&label(key_of_this_system(hint)))
                     || matches(&label(title))
                     || choices.iter().any(|c| matches(&label(c)))
                 {
@@ -9693,7 +9728,6 @@ const STATS_VIEW_SETTING: &str = "statistik_ansicht";
 
 /// The settings that keep the tab of the pages whose cards stand on tabs of their own.
 const GAME_VIEW_SETTING: &str = "spiel_ansicht";
-const PATCH_VIEW_SETTING: &str = "spielwerte_ansicht";
 const THANKS_VIEW_SETTING: &str = "danke_ansicht";
 const CONTESTED_VIEW_SETTING: &str = "contested_ansicht";
 const HANGAR_VIEW_SETTING: &str = "hangar_ansicht";
@@ -10324,7 +10358,7 @@ mod tests {
         assert!(page.page_hidden("hf_st_flugbuch"));
     }
 
-    /// The pages Spiel, Geänderte Spielwerte, Danke & Lizenzen and Contested Zones show their cards on tabs: the
+    /// The pages Spiel, Danke & Lizenzen, Contested Zones and Hangar show their cards on tabs: the
     /// row of tabs stands under the heading, a click chooses the tab, the tab chosen is kept in a setting of each
     /// page, and a hit of the menu filter opens the tab that shows it.
     #[test]
@@ -10344,12 +10378,9 @@ mod tests {
         page.thanks.tab = thanks_page::Tab::People;
         page.contested.tab = contested_page::Tab::Maps;
         page.hangar.tab = hangar_page::Tab::Fleet;
-        page.patch_changes.tab = crate::patch_changes_page::Tab::Overview;
         page.game_texts.tab = game_texts_page::Tab::Tools;
         for (key, value) in page.setting_values() {
-            if [GAME_VIEW_SETTING, PATCH_VIEW_SETTING, THANKS_VIEW_SETTING, CONTESTED_VIEW_SETTING, HANGAR_VIEW_SETTING]
-                .contains(&key)
-            {
+            if [GAME_VIEW_SETTING, THANKS_VIEW_SETTING, CONTESTED_VIEW_SETTING, HANGAR_VIEW_SETTING].contains(&key) {
                 assert!(paths.set_setting(key, value), "{key}");
             }
         }
@@ -10358,7 +10389,6 @@ mod tests {
         assert_eq!(again.thanks.tab, thanks_page::Tab::People);
         assert_eq!(again.contested.tab, contested_page::Tab::Maps);
         assert_eq!(again.hangar.tab, hangar_page::Tab::Fleet);
-        assert_eq!(again.patch_changes.tab, crate::patch_changes_page::Tab::Overview);
         assert_eq!(again.game_texts.tab, game_texts_page::Tab::Tools);
         // A word the setting does not know is the first tab.
         assert!(paths.set_setting(THANKS_VIEW_SETTING, Value::str("gibt-es-nicht")));
@@ -10376,8 +10406,6 @@ mod tests {
         assert_eq!(again.game_texts.tab, game_texts_page::Tab::Tools);
         again.show_tab_holding("hf_danke", &t("s_dk_leute"));
         assert_eq!(again.thanks.tab, thanks_page::Tab::People);
-        again.show_tab_holding("hf_patchaenderungen", &t("s_pag_kopf"));
-        assert_eq!(again.patch_changes.tab, crate::patch_changes_page::Tab::Overview);
         assert!(search_infos("hf_contested", true, &|_| true).contains(&t("s_cz_reiter_hangar")));
         assert!(search_infos("hf_danke", true, &|_| true).contains(&t("s_dk_reiter_danke")));
         assert!(search_infos("hf_spiel", false, &|_| true).contains(&t("s_sp_reiter_werkzeuge")));
@@ -11507,6 +11535,22 @@ mod tests {
     /// Every text a page shows (setting name, hint, group title, choice,
     /// info) leads the menu filter to that page, in any case; a setting
     /// shows as `Page › name`, so the jump lights up its row.
+    /// The contract log is found by the words of its name and of the one it had before, in both languages.
+    #[test]
+    fn the_menu_filter_finds_the_contract_log_by_its_new_and_old_words() {
+        let _language = crate::language_lock();
+        for (choice, words) in [
+            (language::Choice::De, ["Aufträge", "Protokoll", "Auftragsprotokoll"]),
+            (language::Choice::En, ["Missions", "log", "Contract log"]),
+        ] {
+            language::set_thread_language(choice);
+            for word in words {
+                assert!(!nav_hits(word, "hf_gruppe_npcs", "hf_auftragslog").is_empty(), "{word}");
+            }
+        }
+        language::set_thread_language(language::Choice::De);
+    }
+
     #[test]
     fn menu_filter_finds_everything_on_the_pages() {
         use versekit_core::language::t;
@@ -11518,12 +11562,12 @@ mod tests {
                 let mut texts: Vec<String> = vec![t(page), t(group)];
                 for (title, rows) in settings_of(page) {
                     for (row, hint, choices) in rows.iter() {
-                        let row = label(row);
+                        let row = label(key_of_this_system(row));
                         assert!(
                             nav_hits(&row.to_uppercase(), group, page).contains(&format!("{} › {row}", t(page))),
                             "{page}: setting {row} not shown as its own hit"
                         );
-                        texts.extend([label(title), row, label(hint)]);
+                        texts.extend([label(title), row, label(key_of_this_system(hint))]);
                         texts.extend(choices.iter().map(|c| label(c)));
                     }
                 }

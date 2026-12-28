@@ -32,8 +32,9 @@ use crate::jsonio::{Map, Value, map_set};
 pub const PAGE_LIMIT: usize = 500;
 /// Most references per `catalog/resolve`.
 pub const RESOLVE_MAX: usize = 500;
-/// Something not resolvable is asked again at most once an hour.
-pub const RESOLVE_AGAIN: f64 = 3600.0;
+/// Something not resolvable is asked again at most twice a day: every request of `catalog/resolve` counts against
+/// a daily limit per catalog domain (ten by default), and one domain has up to three caches that ask.
+pub const RESOLVE_AGAIN: f64 = 43_200.0;
 /// The storage locations change seldom; once an hour is enough.
 pub const LOCATIONS_AGAIN: f64 = 3600.0;
 pub const MASS_CHANGE: &str = "MASS_CHANGE_CONFIRMATION_REQUIRED";
@@ -121,12 +122,18 @@ fn number(value: Option<&Value>) -> f64 {
     }
 }
 
-/// Whether the entry found carries the name of the reference, case aside. A reference without a name has none to
-/// compare.
+/// Whether the entry found is the ship type of the reference ([`same_type_name`](crate::hangar::same_type_name)).
+/// A reference without a name has none to compare.
 fn same_name(asked: &Value, found: Option<&Value>) -> bool {
-    let name = |v: Option<&Value>| v.and_then(|v| v.get("name")).and_then(Value::as_str).map(str::to_lowercase);
-    name(Some(asked)).is_none_or(|wanted| name(found) == Some(wanted))
+    fn name(v: Option<&Value>) -> Option<&str> {
+        v.and_then(|v| v.get("name")).and_then(Value::as_str)
+    }
+    name(Some(asked))
+        .is_none_or(|wanted| name(found).is_some_and(|got| crate::hangar::same_type_name(wanted, "", got, "")))
 }
+
+/// The rule by which an answer counted as another name; an answer remembered by an older one is asked again at once.
+const NAME_RULE: i64 = 2;
 
 /// References to Basetool ids through `POST /catalog/resolve`.
 ///
@@ -189,14 +196,28 @@ fn resolve_into(
     let mut sorted: Vec<&(String, Value)> = refs.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     sorted.dedup_by(|a, b| a.0 == b.0);
-    let todo: Vec<&(String, Value)> = sorted
-        .into_iter()
-        .filter(|(key, _)| match get(cache, key) {
-            Some(Value::Str(_)) => false,
-            Some(Value::Object(entry)) => now - number(get(entry, "at")) >= RESOLVE_AGAIN,
-            _ => true,
-        })
-        .collect();
+    let mut todo: Vec<&(String, Value)> = Vec::new();
+    let mut not_yet: Vec<&(String, Value)> = Vec::new();
+    let again = conn.resolve_again();
+    for pair in sorted {
+        match get(cache, &pair.0) {
+            Some(Value::Str(_)) => {}
+            Some(Value::Object(entry))
+                if now - number(get(entry, "at")) < again
+                    && (get(entry, "status").and_then(Value::as_str) != Some("other_name")
+                        || number(get(entry, "rule")) as i64 == NAME_RULE) =>
+            {
+                not_yet.push(pair);
+            }
+            _ => todo.push(pair),
+        }
+    }
+    // A request costs the same however full it is: the misses that are not due yet ride along in the room left,
+    // so they all fall due together again instead of one request each.
+    if !todo.is_empty() {
+        let room = todo.len().next_multiple_of(RESOLVE_MAX) - todo.len();
+        todo.extend(not_yet.into_iter().take(room));
+    }
     for chunk in todo.chunks(RESOLVE_MAX) {
         let body = Value::Object(vec![
             ("kind".into(), Value::str(kind)),
@@ -216,10 +237,14 @@ fn resolve_into(
             let bt = guid.or_else(|| {
                 result.get("ref").and_then(|r| r.get("bt")).and_then(Value::as_str).filter(|b| !b.is_empty())
             });
-            // A ship type counts only under the very name asked for (case aside): `scRecord` goes before the
-            // name over there and may give a variant. Anything else is left to the member.
+            // A ship type counts only when both names mean the same type: `scRecord` goes before the name over
+            // there and may give a variant. Anything else is left to the member.
             if kind == "SHIP_TYPE" && status == Some("resolved") && !same_name(asked, result.get("ref")) {
-                let entry = vec![("status".into(), Value::str("other_name")), ("at".into(), Value::Float(now))];
+                let entry = vec![
+                    ("status".into(), Value::str("other_name")),
+                    ("at".into(), Value::Float(now)),
+                    ("rule".into(), Value::int(NAME_RULE)),
+                ];
                 map_set(cache, key, Value::Object(entry));
                 continue;
             }
@@ -279,13 +304,39 @@ pub fn resolve_now(conn: &Connection, kind: &str, refs: &[Value]) -> Result<Vec<
 
 /// Whether the catalog confirms that `old` was folded into `new`: it resolves `old` to `new`, or it no longer
 /// knows `old` at all (`unmatched`). Anything else (still itself, another entry, no answer) is no merge.
-pub fn confirms_merge(conn: &Connection, kind: &str, old: &str, new: &str) -> Result<bool, ApiError> {
-    let reference = Value::Object(vec![("bt".into(), Value::str(old))]);
-    Ok(match resolve_now(conn, kind, &[reference])?.first() {
-        Some(Resolved::Found { bt, .. }) => bt == new,
-        Some(Resolved::Not(status)) => status == "unmatched",
-        None => false,
-    })
+///
+/// `pairs` are `(old, new)`; one answer per pair, all asked in as few requests as they fit into.
+pub fn confirms_merges(conn: &Connection, kind: &str, pairs: &[(&str, &str)]) -> Result<Vec<bool>, ApiError> {
+    let ids: Vec<&str> = pairs.iter().map(|(old, _)| *old).collect();
+    let answers = resolve_ids(conn, kind, &ids)?;
+    Ok(pairs
+        .iter()
+        .zip(answers)
+        .map(|((_, new), answer)| match answer {
+            Resolved::Found { bt, .. } => bt == *new,
+            Resolved::Not(status) => status == "unmatched",
+        })
+        .collect())
+}
+
+/// [`resolve_now`] for Basetool ids, however many: one answer per id, in order.
+pub fn resolve_ids(conn: &Connection, kind: &str, ids: &[&str]) -> Result<Vec<Resolved>, ApiError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(RESOLVE_MAX) {
+        let refs: Vec<Value> = chunk.iter().map(|id| Value::Object(vec![("bt".into(), Value::str(*id))])).collect();
+        out.extend(resolve_now(conn, kind, &refs)?);
+    }
+    Ok(out)
+}
+
+/// Whether `error` is a catalog route turning the token away for a right it lacks.
+pub fn catalog_refused(error: &ApiError) -> bool {
+    error.code == "SCOPE_MISSING" && error.path.contains("/catalog/")
+}
+
+/// Whether `error` is the daily limit of `catalog/resolve`: it lasts until the next day.
+pub fn catalog_quota(error: &ApiError) -> bool {
+    error.code == "QUOTA_EXCEEDED" && error.path == "POST /catalog/resolve"
 }
 
 /// The storage locations of the Basetool, the only ones bookings may name:

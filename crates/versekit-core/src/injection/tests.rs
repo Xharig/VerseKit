@@ -608,6 +608,8 @@ fn with_terms() -> Inputs {
                 reward_base: None,
                 giver: None,
                 rank_gone: None,
+                personal: None,
+                ladder: None,
             },
         ),
         (
@@ -672,26 +674,29 @@ fn every_contract_with_known_terms_gets_a_block_and_it_goes_again() {
 }
 
 /// A blueprint contract without a payout of its own names the base value of the terms as "ca."; one with a payout
-/// keeps its own.
+/// names its own, as "ca." too where the terms list only a base value, and exact where they state a fixed one.
 #[test]
 fn a_blueprint_block_without_payout_names_the_base_value() {
-    let block = |name: &str, mission: &str| {
+    let block = |name: &str, mission: &str, term: &str| {
         let fx = Fixture::new(name, "german_(germany)", GAME);
         let mut inputs = inputs(&[]);
         inputs.missions = missions(mission);
         inputs.reputation = reputation::Table {
-            terms: missions(r#"{"bounty_title_001": {"belohnung_ca": 34000}}"#),
+            terms: missions(&format!(r#"{{"bounty_title_001": {{{term}}}}}"#)),
             terms_source: reputation::TERMS_FROM_GAME.into(),
             ..reputation::Table::default()
         };
         apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs, false);
         fx.text().lines().find(|l| l.starts_with("Bounty_desc_001=")).unwrap_or_default().to_string()
     };
-    let without = block("base-payout", &MISSIONS.replace(r#""uec": 70750, "#, ""));
+    let base = r#""belohnung_ca": 34000"#;
+    let without = block("base-payout", &MISSIONS.replace(r#""uec": 70750, "#, ""), base);
     assert!(without.contains("\\n# Belohnung: ca. 34.000 aUEC\\n"), "{without}");
-    let with = block("own-payout", MISSIONS);
-    assert!(with.contains("\\n# Belohnung: 70.750 aUEC\\n"), "{with}");
+    let with = block("own-payout", MISSIONS, base);
+    assert!(with.contains("\\n# Belohnung: ca. 70.750 aUEC\\n"), "{with}");
     assert!(!with.contains("34.000"), "{with}");
+    let fixed = block("fixed-payout", MISSIONS, r#""belohnung": 70750"#);
+    assert!(fixed.contains("\\n# Belohnung: 70.750 aUEC\\n"), "{fixed}");
 }
 
 /// Without the stored original texts, the form alone finds the contract block: it has no boxes, and it is ours.

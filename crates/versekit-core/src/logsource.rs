@@ -279,6 +279,25 @@ pub fn remembered_identities(paths: &Paths) -> Vec<Identity> {
     }
 }
 
+/// The handles the remembered logs ([`ACCOUNTS_FILE`]) name, by the file name of the log. Several channels may
+/// hold a log of the same name.
+pub fn handles_by_log(paths: &Paths) -> HashMap<String, Vec<String>> {
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    let Ok(Value::Object(logs)) = jsonio::read_json(&paths.app_file(ACCOUNTS_FILE)) else { return found };
+    for (file, entry) in &logs {
+        let Value::Array(parts) = entry else { continue };
+        let Some(handle) = parts.get(2).and_then(Value::as_str).filter(|h| !h.is_empty()) else { continue };
+        let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        found.entry(name.to_string()).or_default().push(handle.to_string());
+    }
+    found
+}
+
+/// The handles of the account stored in the settings; everything counts while none is stored. No log is read.
+pub fn stored_account(paths: &Paths) -> Option<String> {
+    paths.setting(ACCOUNT_SETTING).filter(|a| !py_strip(a).is_empty())
+}
+
 /// The account number the remembered logs give a handle, the first one found.
 pub fn remembered_id(remembered: &[Identity], handle: &str) -> Option<String> {
     remembered

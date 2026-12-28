@@ -393,7 +393,9 @@ pub fn proposals(
         for (deals, sold) in [(&session.purchases, false), (&session.sales, true)] {
             let mut seen: BTreeMap<(i64, &str, u32), usize> = BTreeMap::new();
             // Goods bought at a commodity terminal are no suggestion for the stock.
-            for deal in deals.iter().filter(|deal| sold || !deal.goods()) {
+            // A sale of goods without an amount has nothing to take out.
+            let bookable = |deal: &&Deal| (sold && (!deal.goods() || deal.quantity > 0)) || !deal.goods();
+            for deal in deals.iter().filter(bookable) {
                 let nth = seen.entry((deal.time, deal.class.as_str(), deal.quantity)).or_insert(0);
                 let key = if sold { sale_key_of(session.start, deal, *nth) } else { key_of(session.start, deal, *nth) };
                 *nth += 1;
@@ -598,6 +600,24 @@ mod tests {
         let found = proposals(&[sold(100, vec![deal])], &Decisions::default(), &items, &places(), &data());
         assert_eq!(found.list.len(), 1);
         found.list[0].clone()
+    }
+
+    #[test]
+    fn a_terminal_sale_without_an_amount_is_no_suggestion() {
+        let deal = Deal {
+            time: 200,
+            class: String::new(),
+            guid: GOLD.into(),
+            quantity: 0,
+            price_total: 14_520.0,
+            place: Some("1".into()),
+            shop: "SCShop_AdminOffice_GrimHex".into(),
+            proof: Proof::Requested,
+        };
+        let items = items().with_goods([(GOLD.to_uppercase(), "Gold".to_string())]);
+        let found = proposals(&[sold(100, vec![deal])], &Decisions::default(), &items, &places(), &data());
+        assert!(found.list.is_empty(), "{:?}", found.list);
+        assert_eq!(found.unnamed, 0);
     }
 
     /// A goods stack of the stock.

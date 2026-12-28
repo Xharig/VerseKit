@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-step.schema.json",
+  "title": "Trade-route edit steps",
+  "description": "The bodies of the edit steps. A step names a base and sends what changes; the server derives removed, inserted and moved stops. No step carries a cargo plan, a price or a figure.",
+  "$defs": {
+    "replan": {
+      "type": "object",
+      "description": "Plans the cargo of given stops.",
+      "anyOf": [
+        {
+          "required": [
+            "base"
+          ]
+        },
+        {
+          "required": [
+            "request",
+            "stops"
+          ]
+        }
+      ],
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/base",
+          "description": "The route the step starts from; without one the request and the stops are required."
+        },
+        "request": {
+          "$ref": "trade-route-request.schema.json",
+          "description": "The request that replaces the base's; left out, the base's."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/stop"
+          },
+          "description": "The whole stop sequence in flying order, a round trip without its return; left out, the base's."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/mark"
+          },
+          "description": "Every mark of the route; the list replaces the base's, left out it keeps them."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "REPLAN",
+            "KEEP"
+          ],
+          "description": "KEEP keeps the base's cargo plan and only checks it again, as after a new mark; REPLAN, the default, plans it anew. KEEP needs a base."
+        },
+        "priorCargo": {
+          "type": "string",
+          "enum": [
+            "HOLD",
+            "REPLAN"
+          ],
+          "description": "HOLD keeps what is bought before the former last stop, only when exactly one stop is appended; REPLAN, the default, plans it anew."
+        },
+        "taken": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/taken"
+          },
+          "description": "Alternatives to add to the kept plan; not together with HOLD or mode REPLAN."
+        }
+      },
+      "additionalProperties": false
+    },
+    "optimise": {
+      "type": "object",
+      "description": "Searches better stops around the pinned ones.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/base",
+          "description": "The route the step starts from."
+        },
+        "request": {
+          "$ref": "trade-route-request.schema.json",
+          "description": "The request that replaces the base's; left out, the base's."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/stop"
+          },
+          "description": "The whole stop sequence in flying order, a round trip without its return; left out, the base's."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/mark"
+          },
+          "description": "Every mark of the route; the list replaces the base's, left out it keeps them."
+        }
+      },
+      "required": [
+        "base"
+      ],
+      "additionalProperties": false
+    },
+    "candidates": {
+      "type": "object",
+      "description": "Ranks the terminals for one more stop. Without a base, a request with a start terminal and that one stop start a route built by hand.",
+      "anyOf": [
+        {
+          "required": [
+            "base"
+          ]
+        },
+        {
+          "required": [
+            "request",
+            "stops"
+          ]
+        }
+      ],
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/base",
+          "description": "The route the step starts from; without one the request and the stops are required."
+        },
+        "request": {
+          "$ref": "trade-route-request.schema.json",
+          "description": "The request that replaces the base's; left out, the base's."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/stop"
+          },
+          "description": "The whole stop sequence in flying order, a round trip without its return; left out, the base's."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/mark"
+          },
+          "description": "Every mark of the route; the list replaces the base's, left out it keeps them."
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The index the new stop would have."
+        },
+        "priorCargo": {
+          "type": "string",
+          "enum": [
+            "HOLD",
+            "REPLAN"
+          ],
+          "description": "HOLD keeps what is bought before the former last stop, only when exactly one stop is appended; REPLAN, the default, plans it anew."
+        },
+        "soldCommodity": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The commodity the stop has to buy; left out, any."
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "additionalProperties": false
+    },
+    "alternatives": {
+      "type": "object",
+      "description": "Lists what else a stop can load while the rest of the plan stays.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/base",
+          "description": "The route the step starts from."
+        },
+        "request": {
+          "$ref": "trade-route-request.schema.json",
+          "description": "The request that replaces the base's; left out, the base's."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/stop"
+          },
+          "description": "The whole stop sequence in flying order, a round trip without its return; left out, the base's."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/mark"
+          },
+          "description": "Every mark of the route; the list replaces the base's, left out it keeps them."
+        },
+        "stop": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The index of the stop to load at."
+        }
+      },
+      "required": [
+        "base",
+        "stop"
+      ],
+      "additionalProperties": false
+    },
+    "base": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A route a job found.",
+          "properties": {
+            "jobId": {
+              "type": "string",
+              "format": "uuid",
+              "description": "A job of the client that ended with a route, at most 30 minutes ago."
+            },
+            "routeIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9,
+              "description": "The index of the route in its result; 0 for a step's result."
+            }
+          },
+          "required": [
+            "jobId",
+            "routeIndex"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The route the member flies. The result is applied to the flight when the job ends.",
+          "properties": {
+            "flightId": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The running flight; also needs exchange.traderoutes.fly."
+            },
+            "routeCounter": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The routeCounter of the flight the client shows; an older one is 409 TRADE_ROUTE_BASE_NOT_USABLE."
+            }
+          },
+          "required": [
+            "flightId",
+            "routeCounter"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "stop": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "Its terminal."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether it keeps its position when the rest is optimised; left out, as in the base. A terminal the base does not have is pinned."
+        }
+      },
+      "required": [
+        "terminal"
+      ],
+      "additionalProperties": false
+    },
+    "mark": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The terminal, one of the route's stops."
+        },
+        "commodity": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The commodity."
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "PURCHASE",
+            "SALE"
+          ],
+          "description": "What the route does with it there."
+        },
+        "remainingScu": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "description": "What is left for all ships together; left out, nothing."
+        }
+      },
+      "required": [
+        "terminal",
+        "commodity",
+        "side"
+      ],
+      "additionalProperties": false
+    },
+    "taken": {
+      "type": "object",
+      "properties": {
+        "commodity": {
+          "$ref": "trade-route-request.schema.json#/$defs/ref",
+          "description": "The commodity."
+        },
+        "buyStop": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The index of the stop it is bought at."
+        },
+        "sellStop": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "The index of the later stop it is sold at."
+        },
+        "scu": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "description": "How much all ships take together."
+        }
+      },
+      "required": [
+        "commodity",
+        "buyStop",
+        "sellStop",
+        "scu"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

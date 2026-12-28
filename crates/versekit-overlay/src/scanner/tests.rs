@@ -112,7 +112,7 @@ fn on_hidden_desktop<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) 
 /// A copy of the data on a made-up computer: nothing of the shell the check runs in counts.
 fn copy_in(root: &std::path::Path) -> Paths {
     std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-    let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+    let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
     Paths::for_copy(host, &root.to_string_lossy()).expect("a copy")
 }
 
@@ -127,6 +127,33 @@ fn wait_for(scanner: &mut Scanner, scheme: &Scheme, what: impl Fn(&Scanner) -> b
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("not reached");
+}
+
+#[test]
+fn after_a_switch_of_the_channel_the_watch_gets_the_signatures_of_the_new_one() {
+    let root = testdir::fresh("scanner-kanal");
+    for channel in ["LIVE", "PTU"] {
+        std::fs::create_dir_all(root.join(channel)).expect("game folder");
+        std::fs::write(root.join(channel).join("Data.p4k"), "").expect("game");
+        std::fs::write(root.join(channel).join("Game.log"), "<2026-12-02T10:00:00.000Z> start\n").expect("log");
+    }
+    let paths = copy_in(&root);
+    let game = |channel: &str| {
+        assert!(paths.set_setting("spiel_ordner", Value::str(root.join(channel).to_string_lossy())));
+        paths.forget_channel_memos();
+    };
+    game("LIVE");
+    let mut scanner = Scanner::new(Some(&paths), false);
+    let rocks = |scanner: &Scanner| scanner.files.as_ref().expect("files").rocks.clone();
+    let of_live = rocks(&scanner);
+    game("PTU");
+    scanner.apply(true, Layout::default(), &Hint::default(), false, || {});
+    assert_eq!(paths.test_channel(), Some("PTU"));
+    assert_ne!(rocks(&scanner), of_live);
+    assert_eq!(rocks(&scanner), paths.app_file(versekit_core::mining_data::ROCK_SIGNATURES_FILE));
+    game("LIVE");
+    scanner.apply(true, Layout::default(), &Hint::default(), false, || {});
+    assert_eq!(rocks(&scanner), of_live);
 }
 
 #[test]
@@ -169,7 +196,7 @@ fn the_window_stands_above_the_pill_while_the_number_is_read_follows_the_layout_
         let window = scanner.window.as_ref().expect("window");
         assert!(window.visible());
         let text = scanner.shown.clone().expect("text");
-        assert_eq!(text.number, signature_window::with_thousands(number));
+        assert_eq!(text.number, signature_window::value_text(number));
         // Directly above the pill, inside the game window.
         let mut rect = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window.hwnd() as _, &mut rect) };

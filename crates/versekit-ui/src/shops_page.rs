@@ -46,6 +46,7 @@ use versekit_gamedata::values_store;
 use crate::color;
 use crate::hangar_page::HangarState;
 use crate::layout::{self, GAP};
+use crate::scrolling;
 use crate::trade::{self, Job, Polled};
 use crate::widgets::{self, ButtonKind};
 
@@ -738,10 +739,32 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ShopsState, hangar: &
     state.ensure_fallback(&ctx);
     trade::quiet(ui, scheme, &t("s_hd_lead_ld"));
     ui.add_space(4.0);
-    head(ui, scheme, state);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "shops",
+        scheme.bg,
+        state,
+        |top, state| {
+            head(top, scheme, state);
+            // The room of the list, which starts a gap below this head.
+            let row_height = top.text_style_height(&egui::TextStyle::Body) + 10.0;
+            let left = top.clip_rect().bottom() - top.cursor().min.y - GAP - 12.0;
+            layout::room_for_list(left, top.clip_rect().height(), row_height) - widgets::LIST_FRAME_EXTRA
+        },
+        |below, state, room| results(below, scheme, state, hangar, room),
+    )
+}
+
+/// The list below the head, `room` points high, with a scroll area of its own.
+fn results(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut ShopsState,
+    hangar: &mut HangarState,
+    room: f32,
+) -> Option<Action> {
     ui.add_space(GAP);
-    let row_height = ui.text_style_height(&egui::TextStyle::Body) + 10.0;
-    let room = layout::list_room(ui, row_height) - widgets::LIST_FRAME_EXTRA;
     let area = egui::ScrollArea::vertical()
         .id_salt(LIST_ID)
         .max_height(room)
@@ -1592,6 +1615,7 @@ mod tests {
             kind: kind.into(),
             subtype: subtype.into(),
             catalog_kind: String::new(),
+            catalog_sub: String::new(),
             tiers: 1,
             tag: String::new(),
             tags: Vec::new(),

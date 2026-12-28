@@ -38,6 +38,7 @@ use versekit_gamedata::wikelo_stock::{self, Doable, Have, Need, News, Stock};
 
 use crate::color;
 use crate::layout::GAP;
+use crate::scrolling;
 use crate::widgets::{self, ButtonKind};
 
 /// How often the files are looked at for a change, in seconds.
@@ -351,13 +352,9 @@ fn count(value: i64) -> String {
     formats::count(language::current(), value)
 }
 
-/// A quantity as the page shows it: whole where it is whole, else on one place.
+/// A quantity as the page shows it, written as the stock page writes it.
 fn amount_text(value: f64) -> String {
-    if (value - value.round()).abs() < 1e-9 {
-        count(value.round() as i64)
-    } else {
-        formats::fixed(language::current(), value, 1)
-    }
+    formats::amount(language::current(), value, "")
 }
 
 /// What an offer asks for in one line: `15× Wikelo Favor`, or `24 SCU Quantanium`.
@@ -495,7 +492,8 @@ fn offer_list(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState, places: &[u
     widgets::list_frame(ui, scheme, |ui| {
         ui.set_min_width(ui.available_width());
         let scroll = egui::ScrollArea::vertical().id_salt("wikelo_list");
-        scroll.max_height(LIST_HEIGHT).min_scrolled_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+        let scroll = scroll.max_height(LIST_HEIGHT).min_scrolled_height(LIST_HEIGHT).auto_shrink([false, true]);
+        widgets::scroll_area(ui, scheme, scroll, |ui| {
             for &at in places {
                 let Some(offer) = state.offers.get(at) else { continue };
                 let on = state.chosen.as_deref() == Some(offer.key.as_str());
@@ -667,7 +665,19 @@ fn detail(ui: &mut Ui, scheme: &Scheme, offer: &Offer, stock: &Stock, wanted: i6
 }
 
 fn offers_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) -> Option<Action> {
-    titled_card(ui, scheme, &t("s_wik_filter"), |ui| filters(ui, scheme, state));
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "wikelo-angebote",
+        scheme.bg,
+        state,
+        |head, state| titled_card(head, scheme, &t("s_wik_filter"), |ui| filters(ui, scheme, state)),
+        |body, state, ()| offer_panes(body, scheme, state),
+    )
+}
+
+/// The list of the offers and the offer chosen, below the filters.
+fn offer_panes(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) -> Option<Action> {
     ui.add_space(GAP);
     let places = state.passing();
     let shown = state.chosen.as_ref().and_then(|key| state.offers.iter().find(|offer| &offer.key == key)).cloned();

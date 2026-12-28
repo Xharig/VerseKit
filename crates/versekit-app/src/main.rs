@@ -73,6 +73,12 @@ fn on_own_data(args: &[String]) -> bool {
     data_folder(args).is_none() && !custom_home() && !args.iter().any(|a| a == "--probe")
 }
 
+/// Holds the default data folder back on a new computer ([`versekit_core::first_run::hold`]); only for a start
+/// on the player's own data. True while it is held.
+fn hold_back_if_new(args: &[String], paths: impl FnOnce(Option<&str>) -> Option<versekit_core::paths::Paths>) -> bool {
+    on_own_data(args) && paths(None).is_some_and(|p| versekit_core::first_run::hold(&p))
+}
+
 /// The hold of this build ([`versekit_core::edition::claim`]) for a start on the player's own data; `Err` with the
 /// build that runs after `tell` told the player. `live_program_runs` asks for a build players get that holds no lock
 /// file (an installed version from before the lock files): it counts as that build running, for the test build.
@@ -220,6 +226,9 @@ fn main() -> eframe::Result {
     if refuses(&args) {
         return Ok(());
     }
+    // A computer with nothing of the program yet: from here on nothing is written under Documents until the
+    // player has said in the assistant where the data lie. Before everything that may ask for a setting.
+    let fresh = hold_back_if_new(&args, run_paths);
     // The uninstaller's look at the own data and their removal: no window, no diagnostics, only the exit code.
     if let Some(at) = args.iter().position(|a| a == versekit_core::data_removal::PLACES_SWITCH) {
         std::process::exit(name_own_data(data_folder(&args), args.get(at + 1).map(String::as_str)));
@@ -251,7 +260,8 @@ fn main() -> eframe::Result {
     versekit_core::window_signal::bind(&run_key(&args, home.as_deref()));
     // The windows the overlay starts come after its backup of the first start; one started by hand gets it too.
     let windows = [MAIN_WINDOW, LEARN_WINDOW];
-    if args.iter().any(|a| windows.contains(&a.as_str())) {
+    // Nothing to back up and no place for diagnostics on a new computer.
+    if !fresh && args.iter().any(|a| windows.contains(&a.as_str())) {
         let gate = || first_backup_window::gate(data_folder(&args), versekit_core::edition::VERSION);
         let diagnose = || {
             if let Some(role) = role_of(&args) {
@@ -261,6 +271,12 @@ fn main() -> eframe::Result {
         if window_start(gate, diagnose) == Gate::Quit {
             return Ok(());
         }
+    }
+    // A window started by hand on a new computer is the assistant too.
+    if fresh && args.iter().any(|a| windows.contains(&a.as_str())) {
+        let mut own = main_window_args(data_folder(&args));
+        own.push(FIRST_START.to_string());
+        return main_window::run(&own);
     }
     if args.iter().any(|a| a == MAIN_WINDOW) {
         return main_window::run(&args);
@@ -282,6 +298,12 @@ fn main() -> eframe::Result {
     let log_to = versekit_overlay::LogTo::Data(overlay.data.as_deref());
     if overlay.probe.is_none() && versekit_overlay::already_running(by_main_window, log_to) {
         return Ok(());
+    }
+    // Straight to the assistant: everything below reads or keeps data, and there is none.
+    if fresh && overlay.probe.is_none() {
+        let mut own = main_window_args(overlay.data.as_deref());
+        own.push(FIRST_START.to_string());
+        return main_window::run(&own);
     }
     // ⚠⚠ Before anything of this program writes into the data (the diagnostics, the assistant's look whether the
     // folder can be written, the settings, the start with the system, the overlay): a backup of what the older

@@ -37,7 +37,7 @@ use versekit_core::logsource::ALL_ACCOUNTS;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::setup::{self, GameFolder, Step};
 use versekit_core::theme::{self, IconTint, Scheme};
-use versekit_core::{desktop_entry, export, first_backup, game_texts, injection, overlay, report_facts};
+use versekit_core::{desktop_entry, export, first_backup, first_run, game_texts, injection, overlay, report_facts};
 
 use super::catch_up::{self, Reading};
 use super::preview;
@@ -112,6 +112,8 @@ pub(super) struct Wizard {
     steps: Vec<Step>,
     /// The step shown and the steps confirmed.
     state: settings::WizardState,
+    /// Opened on a computer with nothing of the program yet ([`first_run::held`]).
+    fresh: bool,
     /// The game folder as typed, and what it means.
     game_text: String,
     game_seen: String,
@@ -245,6 +247,7 @@ impl SamplePage {
         }
         let flag = |key: &str, default: bool| paths.map_or(default, |p| p.setting_bool(key, default));
         self.setup = Some(Wizard {
+            fresh: paths.is_some_and(first_run::held),
             short,
             state: settings::WizardState::new(steps.len()),
             steps,
@@ -481,7 +484,14 @@ impl SamplePage {
                     },
                 );
                 if let Some(clicked) = list.inner {
-                    wizard.state.step = clicked;
+                    // On a new computer the steps after the data folder wait until it is confirmed: there is no
+                    // place yet for what they keep.
+                    let waits = self.data_folder_waits(wizard);
+                    let storage = wizard.steps.iter().position(|s| *s == Step::Storage);
+                    wizard.state.step = match storage {
+                        Some(storage) if waits => clicked.min(storage),
+                        _ => clicked,
+                    };
                 }
                 ui.add_space(GAP);
                 ui.vertical(|ui| {
@@ -583,6 +593,18 @@ impl SamplePage {
                     Self::paragraph(ui, scheme, &t("schritt_ablage_hilfe"), true);
                 }
                 ui.add_space(8.0);
+                // A switch to a folder that holds data already starts the program again: the backup of what lies
+                // there comes before anything is written into it.
+                if self.data_folder.restart_bar(ui, scheme) {
+                    if self.real() {
+                        if !self.restart_program(ui.ctx()) {
+                            self.data_folder.restart_again();
+                        }
+                    } else {
+                        let now = ui.input(|i| i.time);
+                        self.pin_notice = Some((now, t("s_pf_startet_neu")));
+                    }
+                }
                 let paths = self.store.as_ref().map(|s| &s.paths);
                 self.data_folder.show(ui, scheme, paths);
                 // Another data folder holds another collection and another game folder setting: what was read for
@@ -593,10 +615,19 @@ impl SamplePage {
                     wizard.stock = None;
                     wizard.game_confirmed = None;
                     wizard.reading.forget();
+                    wizard.storage_blocked = None;
+                    wizard.storage_at = f64::NEG_INFINITY;
+                }
+                // On a new computer nothing is tried out before the folder is confirmed: a trial file is a write.
+                let held = self.store.as_ref().is_some_and(|s| first_run::held(&s.paths));
+                if held && wizard.storage_blocked.is_none() {
+                    ui.add_space(6.0);
+                    Self::paragraph(ui, scheme, &t("einr_noch_nichts"), true);
                 }
                 // Can anything be saved there? Looked at again every moment (a trial file is written).
                 let now = ui.input(|i| i.time);
                 if let Some(store) = &self.store
+                    && !held
                     && now - wizard.storage_at > STORAGE_LOOK
                 {
                     wizard.storage_at = now;
@@ -604,7 +635,9 @@ impl SamplePage {
                     wizard.storage_protected = looked.as_ref().is_err_and(first_backup::looks_protected);
                     wizard.storage_blocked = looked.err().map(|e| e.to_string());
                 }
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STORAGE_LOOK));
+                if !held {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STORAGE_LOOK));
+                }
                 if let Some(reason) = &wizard.storage_blocked {
                     ui.add_space(6.0);
                     let said = tf("ablage_gesperrt", &[("0", Arg::from(reason.as_str()))]);
@@ -612,6 +645,20 @@ impl SamplePage {
                     if wizard.storage_protected {
                         ui.add_space(4.0);
                         Self::paragraph(ui, scheme, &t("ordnerschutz_hinweis"), false);
+                    }
+                    if held {
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|row| {
+                            if row.add(widgets::Button::new(&t("einr_erneut"), ButtonKind::Normal, scheme)).clicked() {
+                                self.confirm_data_folder(wizard);
+                            }
+                            let name = t("einr_anderer");
+                            let other = widgets::Button::new(&name, ButtonKind::Normal, scheme);
+                            if row.add(other).clicked() {
+                                let folder = self.store.as_ref().map(|s| s.paths.app_folder()).unwrap_or_default();
+                                self.data_folder.browse(row.ctx(), &folder);
+                            }
+                        });
                     }
                 } else if self.store.is_some() && wizard.storage_at.is_finite() {
                     // The trial write went through: the folder is said to be good.
@@ -1172,7 +1219,16 @@ impl SamplePage {
             // the logs: it goes on behind the assistant.
             let reading_busy = step == Step::Account && wizard.account_search.is_some();
             let still_reading = t("lese_logs");
-            let blocked = if last && wizard.state.finished() {
+            // On a new computer nothing is confirmed while the folder is being switched, and after a switch
+            // only the start again goes on: the pages still show what was read before it.
+            let choosing = step == Step::Storage && self.data_folder.choosing();
+            let restart = wizard.fresh && self.data_folder.restart_pending();
+            let (moving, again) = (t("s_pf_zieht_um"), t("s_pf_neustart"));
+            let blocked = if choosing {
+                Some(moving.as_str())
+            } else if restart {
+                Some(again.as_str())
+            } else if last && wizard.state.finished() {
                 Some(done.as_str())
             } else if last && !wizard.state.open().is_empty() {
                 Some(first_all.as_str())
@@ -1199,6 +1255,10 @@ impl SamplePage {
                 // The first confirmation of a game folder keeps the player at the step: the logs are read now, for
                 // this folder, and the second confirmation goes on.
                 let mut stays = false;
+                // On a new computer this confirmation is the first write; without it the assistant stays.
+                if step == Step::Storage && !self.confirm_data_folder(wizard) {
+                    stays = true;
+                }
                 if step == Step::Game
                     && let GameFolder::Found { folder, .. } = wizard.game_check.clone()
                     && wizard.game_confirmed.as_deref() != Some(folder.as_str())
@@ -1270,6 +1330,31 @@ impl SamplePage {
                 }
             }
         });
+    }
+
+    /// Do the steps after the data folder have to wait: on a new computer until the folder is confirmed, and
+    /// after a switch until the program has started again?
+    fn data_folder_waits(&self, wizard: &Wizard) -> bool {
+        let held = self.store.as_ref().is_some_and(|s| first_run::held(&s.paths));
+        held || (wizard.fresh && self.data_folder.restart_pending())
+    }
+
+    /// Makes the data folder of a new computer ([`first_run::confirm`]); true when there is one to write into.
+    /// Where it cannot be made, the step shows why.
+    fn confirm_data_folder(&mut self, wizard: &mut Wizard) -> bool {
+        let Some(store) = &self.store else { return true };
+        match first_run::confirm(&store.paths) {
+            Ok(()) => {
+                wizard.storage_blocked = None;
+                wizard.storage_at = f64::NEG_INFINITY;
+                true
+            }
+            Err(error) => {
+                wizard.storage_protected = first_backup::looks_protected(&error);
+                wizard.storage_blocked = Some(error.to_string());
+                false
+            }
+        }
     }
 
     /// The game folder meant is remembered: on the page and in the file.
@@ -1419,6 +1504,112 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// Draws the window as it is into a picture kept under `name` (only with `VERSEKIT_PICTURES`).
+    fn keep_picture(page: &mut SamplePage, name: &str) {
+        use egui_kittest::TestRenderer as _;
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut atlas = crate::test_picture::Atlas::default();
+        let size = egui::vec2(1300.0, 900.0);
+        let mut last = None;
+        for _ in 0..8 {
+            let input =
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                page.show(ui);
+            });
+            atlas.handle_delta(&mut output.textures_delta);
+            last = Some(output);
+        }
+        let output = last.unwrap_or_default();
+        let ground = crate::color(theme::schemes()[0].bg);
+        let image = crate::test_picture::picture(&ctx, &output, &atlas, size, 1.0, ground);
+        crate::test_picture::keep(&image, name);
+    }
+
+    /// On a computer with nothing of the program yet, nothing is made under Documents until the data folder is
+    /// confirmed; a folder that cannot be made is said, and tried again.
+    #[test]
+    fn on_a_new_computer_the_data_folder_is_asked_before_anything_is_written() {
+        use versekit_core::envvars::{ENV_BASETOOL_KEYNAME, ENV_NO_NET};
+        let _language = crate::language_lock();
+        for (short, choice) in [("de", language::Choice::De), ("en", language::Choice::En)] {
+            let dir = super::super::real_data::folder(&format!("einrichtung-neu-{short}"));
+            let documents = dir.join("Documents");
+            std::fs::create_dir_all(&documents).unwrap();
+            let home = dir.to_string_lossy().into_owned();
+            let config = dir.join("config").to_string_lossy().into_owned();
+            let host = Host::new(
+                versekit_core::pypath::Flavor::native(),
+                &[
+                    ("HOME", &home),
+                    ("USERPROFILE", &home),
+                    ("APPDATA", &config),
+                    ("XDG_CONFIG_HOME", &config),
+                    (ENV_NO_NET, "1"),
+                    (ENV_BASETOOL_KEYNAME, "VerseKit Pruefung"),
+                ],
+                &home,
+            )
+            .with_drives(&[]);
+            let paths = Paths::new(host);
+            assert!(first_run::hold(&paths));
+            let folder = std::path::PathBuf::from(paths.default_folder());
+            assert!(folder.starts_with(&dir), "never the folder of this computer: {}", folder.display());
+            theme::set_current("original");
+            language::set_thread_language(choice);
+            let mut bench = Bench::new(SamplePage::with_settings(paths));
+            assert!(bench.page.open_setup_if_needed());
+            bench.settle();
+            bench.click(&language::t("s_mlg_bestaetigen"));
+            let texts = bench.settle();
+            assert!(shows(&texts, &language::t("einr_noch_nichts")), "{texts:?}");
+            // A later step waits for the folder.
+            bench.click(&language::t("schritt_spiel"));
+            let w = bench.page.setup.as_ref().expect("open");
+            assert_eq!(w.steps[w.state.step], Step::Storage);
+            assert!(!folder.exists(), "nothing is made before the confirmation");
+            let made: Vec<_> = std::fs::read_dir(&documents).into_iter().flatten().flatten().collect();
+            assert!(made.is_empty(), "nothing under Documents: {made:?}");
+            keep_picture(&mut bench.page, &format!("129-datenordner-{short}.png"));
+
+            std::fs::write(&folder, b"").unwrap();
+            bench.click(&language::t("s_mlg_bestaetigen"));
+            let texts = bench.settle();
+            assert!(shows(&texts, &language::t("einr_erneut")), "{texts:?}");
+            assert!(shows(&texts, &language::t("einr_anderer")), "{texts:?}");
+            keep_picture(&mut bench.page, &format!("129-datenordner-gesperrt-{short}.png"));
+
+            std::fs::remove_file(&folder).unwrap();
+            bench.click(&language::t("einr_erneut"));
+            let texts = bench.settle();
+            assert!(folder.is_dir(), "made once it can be");
+            assert!(shows(&texts, &language::t("ablage_ok")), "{texts:?}");
+            drop(bench);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// While a folder is being chosen, and after a switch, nothing is confirmed on a new computer.
+    #[test]
+    fn a_new_computer_does_not_confirm_while_the_folder_is_switched() {
+        let _language = crate::language_lock();
+        let (page, dir) = page_apart("einrichtung-wechsel");
+        let mut bench = Bench::new(page);
+        bench.page.open_setup();
+        if let Some(w) = bench.page.setup.as_mut() {
+            w.fresh = true;
+            w.state.step = w.steps.iter().position(|s| *s == Step::Storage).unwrap();
+        }
+        bench.page.data_folder.restart_again();
+        bench.settle();
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.click(&language::t("schritt_spiel"));
+        let w = bench.page.setup.as_ref().expect("open");
+        assert_eq!(w.steps[w.state.step], Step::Storage);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1578,19 +1769,19 @@ mod tests {
         let _language = crate::language_lock();
         let dir = super::super::real_data::folder("einrichtung-launcher");
         let text = dir.to_string_lossy().into_owned();
+        let (logs, games) = super::super::real_data::launcher_world(&dir);
         let (mine, theirs) =
-            (dir.join("Alt").join("StarCitizen").join("LIVE"), dir.join("Neu").join("StarCitizen").join("LIVE"));
+            (dir.join("Alt").join("StarCitizen").join("LIVE"), games.join("Neu").join("StarCitizen").join("LIVE"));
         for folder in [&mine, &theirs] {
             std::fs::create_dir_all(folder).unwrap();
         }
         std::fs::write(mine.join("Game.log"), "x").unwrap();
         std::fs::write(theirs.join("Data.p4k"), "x").unwrap();
         let (mine, theirs) = (mine.to_string_lossy().into_owned(), theirs.to_string_lossy().into_owned());
-        let logs = dir.join("rsilauncher").join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         let line = format!(
             r#"{{ "t":"2026-11-13 10:00:00.000", "[main][info] ": "[Launcher::launch] Launching Star Citizen LIVE from ({})"  }},"#,
-            theirs.replace('\\', "\\\\")
+            super::super::real_data::as_the_launcher_logs(&games, &theirs)
         );
         std::fs::write(logs.join("log.log"), line).unwrap();
         let stored = Value::Object(vec![("spiel_ordner".into(), Value::str(mine.as_str()))]);
@@ -2821,6 +3012,9 @@ mod tests {
         let _language = crate::language_lock();
         let mut findings = Vec::new();
         let (mut page, dir) = page_with_game("einrichtung-mass");
+        // The game stands in the process list the whole time: by the log alone it would count as ended after some
+        // minutes, and on a loaded computer the tiles behind the assistant would change between two drawings.
+        page.game_process = |_| Some(true);
         // A build of the catalogue stands fixed, so the strip of it is measured in every step as well (and the build of
         // another test running beside this one changes nothing).
         page.show_catalog_build(

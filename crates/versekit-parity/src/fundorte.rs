@@ -286,9 +286,9 @@ fn compare(ours: &Places, theirs: &Value) -> Report {
 pub fn run(dcb: &str, ini: &str, catalog: &str, mining: &str, gegenprobe: bool) -> Result<(), String> {
     let bytes = std::fs::read(dcb).map_err(|e| format!("{dcb}: {e}"))?;
     let text = std::fs::read(ini).map_err(|e| format!("{ini}: {e}"))?;
-    let goods = places::goods_from_dataforge(&bytes, &text).map_err(|e| e.to_string())?;
+    let (goods, _) = places::read_dataforge(&bytes, &text).map_err(|e| e.to_string())?;
     let json = std::fs::read(catalog).map_err(|e| format!("{catalog}: {e}"))?;
-    let ours = places::build(&json, &goods).map_err(|e| format!("{catalog}: {e}"))?;
+    let ours = places::build(&json, &goods, &[]).map_err(|e| format!("{catalog}: {e}"))?;
     let theirs = read(mining)?;
     println!(
         "Gelesen: {} Güter, {} Orte, {} Mischungen, {} Erze",

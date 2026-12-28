@@ -27,6 +27,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::jsonio::{self, Value};
+use crate::selling::{self, Offer};
 use crate::text::{py_isspace, py_strip};
 
 pub const RECIPES_FILE: &str = crate::recipe_file::FILE;
@@ -41,8 +42,6 @@ const MINING_FORMAT: i64 = 1;
 const PLACES_FORMAT: i64 = 1;
 const SELLING_FORMAT: i64 = 5;
 const CATALOG_FORMAT: i64 = 1;
-/// One bid this many times above the second highest is dropped.
-const OUTLIER_FACTOR: f64 = 3.0;
 
 /// The material number of a good of the game the goods list does not have: it has no UEX number.
 pub const NO_NUMBER: Value = Value::Null;
@@ -129,11 +128,13 @@ pub struct StockData {
     plants: Vec<String>,
     quality_goods: Vec<(String, String)>,
     units: HashMap<String, String>,
+    /// Trade goods without a quality that are carried by hand, by [`norm_material`].
+    carried: HashSet<String>,
     plant_aliases: HashMap<String, String>,
     plant_keys: HashSet<String>,
     storable: Vec<String>,
     places: Vec<String>,
-    goods: HashMap<String, Vec<f64>>,
+    goods: HashMap<String, Vec<Offer>>,
     choices: HashMap<String, Choice>,
     item_names: Vec<String>,
     /// The items of the goods list by [`crate::paths::name_key`]: the lower-case key of the one item with that key,
@@ -142,6 +143,11 @@ pub struct StockData {
 }
 
 // ------------------------------------------------------------ helpers
+
+/// Offers that pay the given prices, from terminals that take goods.
+fn bids(prices: &[f64]) -> Vec<Offer> {
+    prices.iter().map(|price| Offer { price: *price, ..Offer::default() }).collect()
+}
 
 /// Python's truth value of a JSON value.
 pub fn truthy(v: Option<&Value>) -> bool {
@@ -410,8 +416,8 @@ impl StockData {
             pieces: HashSet::from(["hadanite".to_string()]),
             places: ["Area18", "Levski", "Orison", "Seraphim Station"].map(String::from).to_vec(),
             goods: HashMap::from([
-                ("Construction Materials".to_string(), vec![1450.0]),
-                ("Laranite".to_string(), vec![2810.0, 3020.0]),
+                ("Construction Materials".to_string(), bids(&[1450.0])),
+                ("Laranite".to_string(), bids(&[2810.0, 3020.0])),
             ]),
             ..StockData::default()
         };
@@ -594,6 +600,12 @@ impl StockData {
             self.quality_goods.push((name.to_string(), unit.to_string()));
             self.units.insert(norm_material(name), unit.to_string());
         }
+        for entry in items(goods.get("stueckwaren")) {
+            let Value::Array(parts) = entry else { continue };
+            if let Some(name) = parts.first().and_then(Value::as_str) {
+                self.carried.insert(norm_material(name));
+            }
+        }
     }
 
     fn build_aliases(&mut self) {
@@ -641,9 +653,15 @@ impl StockData {
     fn read_selling(&mut self, selling: &Value) {
         if let Some(Value::Object(goods)) = selling.get("waren") {
             for (name, rows) in goods {
-                let prices =
-                    items(Some(rows)).iter().map(|row| row.get("p").and_then(py_float_value).unwrap_or(0.0)).collect();
-                self.goods.insert(name.clone(), prices);
+                let offers = items(Some(rows))
+                    .iter()
+                    .map(|row| Offer {
+                        price: row.get("p").and_then(py_float_value).unwrap_or(0.0),
+                        level: row.get("z").and_then(crate::stock_fetch::py_int).unwrap_or(0),
+                        ..Offer::default()
+                    })
+                    .collect();
+                self.goods.insert(name.clone(), offers);
             }
         }
     }
@@ -730,6 +748,12 @@ impl StockData {
         }
         let name = self.plant_aliases.get(&key).map_or(material, String::as_str);
         self.units.get(&norm_material(name)).is_some_and(|u| u == "stueck")
+    }
+
+    /// Is this trade good counted in pieces? [`StockData::is_piece`], and the goods without a quality that are
+    /// carried by hand; those are no materials, so the stock of materials does not ask this.
+    pub fn is_piece_good(&self, good: &str) -> bool {
+        self.carried.contains(&norm_material(good)) || self.is_piece(good)
     }
 
     /// The binding spelling for the stock, or `None` (`crafting.storage_name`).
@@ -847,20 +871,9 @@ impl StockData {
             || self.choices.get(&lower(name)).is_some_and(|c| c.material.is_some() && c.name == name)
     }
 
-    /// The highest bid per SCU without one absurd outlier, or `0.0`
-    /// (`selling.best_price`).
+    /// The highest bid per SCU, or `0.0`: the price of the selling page ([`selling::best_bid`]).
     pub fn best_price(&self, name: &str) -> f64 {
-        let Some(prices) = self.goods.get(name) else { return 0.0 };
-        let mut values = prices.clone();
-        values.sort_by(f64::total_cmp);
-        let mut rows: Vec<f64> = prices.clone();
-        if values.len() >= 3 {
-            let (second, highest) = (values[values.len() - 2], values[values.len() - 1]);
-            if second > 0.0 && highest / second >= OUTLIER_FACTOR {
-                rows.retain(|p| *p < highest);
-            }
-        }
-        rows.into_iter().fold(0.0, f64::max)
+        self.goods.get(name).map_or(0.0, |rows| selling::best_bid(rows, false))
     }
 
     /// The goods list by lower-case name (`stock_catalog.choices`).
@@ -1092,11 +1105,39 @@ mod tests {
         assert_eq!(py_float(""), None);
     }
 
+    /// The stock page and the selling page give one price for a good: the one of the route, which leaves a full
+    /// terminal out.
+    #[test]
+    fn a_full_terminal_counts_nowhere_for_the_value_of_the_stock() {
+        let dir = std::env::temp_dir().join(format!("versekit-verkaufswert-{}", crate::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = format!(
+            r#"{{"format": {SELLING_FORMAT}, "waren": {{
+                "Gold": [{{"t": "1", "p": 100.0, "z": 3}}, {{"t": "2", "p": 150.0, "z": 6}}]}}}}"#
+        );
+        std::fs::write(dir.join(SELLING_FILE), list).unwrap();
+        let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let stock = StockData::load(file);
+        let selling = selling::Selling::from_value(&jsonio::loads(&file_text(&dir)).unwrap());
+        let query =
+            crate::sell_route::Query { items: vec![("Gold".to_string(), 10.0)], max_stops: 3, ..Default::default() };
+        let route = crate::sell_route::plan(&selling, &query, &Default::default());
+        assert_eq!(route.proceeds, 1000.0);
+        assert_eq!(stock.best_price("Gold") * 10.0, route.proceeds);
+        assert_eq!(selling.best_price("Gold", false) * 10.0, route.proceeds);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn file_text(dir: &std::path::Path) -> String {
+        std::fs::read_to_string(dir.join(SELLING_FILE)).unwrap()
+    }
+
     #[test]
     fn best_price_drops_one_outlier() {
         let mut data = StockData::default();
-        data.goods.insert("Gold".into(), vec![100.0, 110.0, 900.0]);
-        data.goods.insert("Iron".into(), vec![100.0, 250.0]);
+        data.goods.insert("Gold".into(), bids(&[100.0, 110.0, 900.0]));
+        data.goods.insert("Iron".into(), bids(&[100.0, 250.0]));
         assert_eq!(data.best_price("Gold"), 110.0);
         assert_eq!(data.best_price("Iron"), 250.0);
         assert_eq!(data.best_price("Nichts"), 0.0);

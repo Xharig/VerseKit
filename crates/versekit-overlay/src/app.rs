@@ -649,6 +649,8 @@ pub struct OverlayApp {
     pending_key: Option<(String, Instant)>,
     /// A second start asked for the main window, at this time: it gets the front once it shows.
     front_wanted: Option<Instant>,
+    /// What [`Self::keep_open_contracts`] wrote last.
+    open_written: Option<Vec<versekit_core::live_contracts::Open>>,
     /// The interface of the Stream Deck, once its setting was on.
     deck: Option<crate::streamdeck_host::Deck>,
     /// What the interface needs to start, until it starts.
@@ -1420,6 +1422,7 @@ impl OverlayApp {
         while self.hotkey_presses.try_recv().is_ok() {
             self.fold_by_hand(now);
         }
+        self.keep_open_contracts();
         self.follow_deck(now);
         // The hotkey of the refinery scan: one reading at a time; its notice over the game says what came of it, and
         // the main window opens on what it read.
@@ -2330,6 +2333,18 @@ impl OverlayApp {
 
     /// The interface of the Stream Deck as its setting says: started the first time it is on (only on the own data,
     /// never in the self-check), on or off afterwards; the state it shows, and what its keys asked of the overlay.
+    /// Keeps what runs, as the bar shows it, in a file for the main window; written only when it changed.
+    fn keep_open_contracts(&mut self) {
+        let open = versekit_core::live_contracts::open_of(&self.contracts);
+        if self.open_written.as_ref() == Some(&open) {
+            return;
+        }
+        if let Some(paths) = &self.paths {
+            versekit_core::live_contracts::save_open(paths, &open);
+        }
+        self.open_written = Some(open);
+    }
+
     fn follow_deck(&mut self, now: f64) {
         let wanted = deck_wanted(
             self.settings.streamdeck,
@@ -3567,6 +3582,7 @@ impl OverlayApp {
                 .and_then(|reading| reading.number())
                 .map(|share| (share * 100.0, 100.0));
             host.set_telemetry(values, versekit_core::streamdeck::health_value(health));
+            host.set_ship_weapons(&state.weapon_classes(now));
         }
         let lines = if lines_wanted { self.telemetry_lines(&state, link, Instant::now()) } else { None };
         let heading = (compass && link == versekit_core::telemetry::Link::Reading)
@@ -4255,6 +4271,7 @@ impl OverlayApp {
             pending_page: None,
             pending_key: None,
             front_wanted: None,
+            open_written: None,
             deck: None,
             deck_parts: p.deck,
             deck_snapshot: Arc::default(),
@@ -6078,7 +6095,8 @@ mod tests {
         let data = format!("{games}/data");
         std::fs::create_dir_all(&data).expect("folder");
         let vars = [(versekit_core::envvars::ENV_HOME, data.as_str()), ("HOME", games.as_str())];
-        let paths = Paths::new(Host::new(versekit_core::pypath::Flavor::native(), &vars, &games));
+        // No real drives: an installed game would be found too, and a running one would pass for the one played.
+        let paths = Paths::new(Host::new(versekit_core::pypath::Flavor::native(), &vars, &games).with_drives(&[]));
         assert!(paths.set_setting("spiel_ordner", Value::str(format!("{games}/LIVE"))));
         paths.forget_channel_memos();
         let ctx = egui::Context::default();
@@ -6089,7 +6107,8 @@ mod tests {
         let look = |app: &mut OverlayApp, process: bool| {
             let paths = app.paths.as_ref().expect("data");
             let look = Look::of(paths, Some(process));
-            app.channel.take(paths, look);
+            app.channel.take(paths, look.clone());
+            look
         };
         let followed = |app: &OverlayApp| {
             let paths = app.paths.as_ref().expect("data");
@@ -6102,8 +6121,12 @@ mod tests {
         assert!(app.channel_buttons.is_empty(), "no game: no question");
 
         played("PTU", std::time::SystemTime::now());
-        look(app, true);
-        look(app, true);
+        let looks = [look(app, true), look(app, true)];
+        for seen in &looks {
+            assert_eq!(seen.installed.len(), 2, "{looks:?}");
+            assert_eq!(seen.current.as_deref(), Some("LIVE"), "{looks:?}");
+            assert_eq!(seen.running.as_deref(), Some("PTU"), "{looks:?}");
+        }
         let sections = app.settings.sections;
         app.settings.sections = sections.with(Section::Channel, false);
         run_frame(app, &ctx);
@@ -6111,7 +6134,7 @@ mod tests {
         app.settings.sections = sections.with(Section::Channel, true);
         run_frame(app, &ctx);
         run_frame(app, &ctx);
-        assert_eq!(app.channel_buttons.len(), 2, "switch and do not ask again");
+        assert_eq!(app.channel_buttons.len(), 2, "switch and do not ask again: {:?}", app.channel.offer());
         assert_eq!(followed(app), None, "asking switches nothing");
 
         app.settings.click_through = true;
@@ -6751,7 +6774,7 @@ mod tests {
         let root = scratch("remembered");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
         // A made-up computer: nothing of the shell the check runs in counts.
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         assert!(overlay::save_place(&paths, Rect::new(40, 50, 410, 330)));
         let mut bench = bench(Args::default(), false, Some(paths));
@@ -6899,7 +6922,7 @@ mod tests {
         versekit_ui::install(&ctx);
         let root = scratch("mitte");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let main_window = Paths::for_copy(host.clone(), &root.to_string_lossy()).expect("a copy");
         assert!(overlay::save_place(&main_window, Rect::new(1500, 900, 600, 400)));
         let args = || Args { game: true, counter: Some("im_bildfaden".into()), ..Args::default() };
@@ -6937,7 +6960,7 @@ mod tests {
         versekit_ui::install(&ctx);
         let root = scratch("suche-einst");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let copy = || Paths::for_copy(host.clone(), &root.to_string_lossy()).expect("a copy");
         let main_window = copy();
         assert!(main_window.set_setting(KEY_AFFILIATIONS, Value::int(1)));
@@ -6965,7 +6988,7 @@ mod tests {
     fn the_overlay_starts_as_the_player_left_it_by_hand() {
         let root = scratch("eingeklappt");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         assert!(paths.set_setting(keys::FOLDED, Value::Bool(true)));
         let reading = Paths::new(paths.host.clone());
@@ -6980,7 +7003,7 @@ mod tests {
         // Nothing written: it follows the game.
         let fresh = scratch("eingeklappt-nie");
         std::fs::create_dir_all(fresh.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &fresh.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &fresh.to_string_lossy()).with_drives(&[]);
         let mut open = bench(Args::default(), true, Paths::for_copy(host, &fresh.to_string_lossy()));
         let now = open.app.now();
         assert_eq!(open.app.vis.shown(now), Shown::Open, "with the game, as without a remembered state");
@@ -6994,7 +7017,7 @@ mod tests {
     fn the_switch_brings_the_line_earned_today_back_also_without_a_booking() {
         let root = scratch("heute-verdient-zurueck");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         let settings_window = Paths::for_copy(paths.host.clone(), &root.to_string_lossy()).expect("a copy");
         let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
@@ -7035,14 +7058,14 @@ mod tests {
     fn earned_today_and_the_balance_of_the_log_stand_without_telemetry_and_the_live_balance_wins() {
         let root = scratch("geld-ohne-telemetrie");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
         let mut bench = bench(args, true, Some(paths));
         let app = &mut bench.app;
         let now = Instant::now();
         app.settings.sections = app.settings.sections.with(Section::Balance, true);
-        app.earned.shown = Some(versekit_ui::earned_today::Earned { net: 1_000, posts: Vec::new() });
+        app.earned.shown = Some(versekit_ui::earned_today::Earned { net: 1_000, ..Default::default() });
         // Worked out just now: no new working out replaces the made-up values below.
         app.earned.asked = Some(now);
         let line = |balance: f64| versekit_ui::earned_today::account_line(balance, language::current(), false);
@@ -7489,7 +7512,7 @@ mod tests {
     fn showing_and_hiding_the_sticky_notes_is_kept_in_the_file_for_the_next_start() {
         let root = scratch("haft-gemerkt");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         let reading = Paths::new(paths.host.clone());
         let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };

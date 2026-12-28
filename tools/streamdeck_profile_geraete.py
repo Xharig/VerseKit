@@ -91,6 +91,8 @@ class DeviceBuilder(neu.Builder):
         rows, immer = page["rows"][:4], self.layout["immer"]
         mode = self.spec["mode"]
         if mode == "wide":
+            rows = neu.rows_with_back(page)
+        if mode == "wide":
             first = {}
             for r in range(3):
                 for c, token in enumerate(rows[r]):
@@ -125,6 +127,8 @@ class DeviceBuilder(neu.Builder):
                 three[(c + 1, 1)] = token
             for c, token in enumerate(immer):
                 three[(c + 1, 2)] = token
+            assert (4, 1) not in three
+            three[(4, 1)] = neu.BACK
             return [("", one), ("2", two), ("3", three)]
         # strip: the places in reading order after the first key
         places = self.spec["places"]
@@ -141,7 +145,9 @@ class DeviceBuilder(neu.Builder):
                 self.report.append(f"{page['name']} row {index + 1}: not on the {self.device}: " + ", ".join(
                     t.split("|")[0] for t in row[places:]))
             pages.append((str(index + 1) if index else "", cells))
-        pages.append(("5", {grid[i]: token for i, token in enumerate(immer)}))
+        # The keys that stay, and the back key on the last place of the device.
+        assert len(immer) < places
+        pages.append(("5", {**{grid[i]: token for i, token in enumerate(immer)}, grid[places - 1]: neu.BACK}))
         pages.append(("6", {}))  # the menu: filled when the numbers of the pages are known
         if lost:
             pages.append(("7", {grid[i]: token for i, token in enumerate(lost)}))
@@ -194,9 +200,6 @@ class DeviceBuilder(neu.Builder):
                     }
                     if inside:
                         settings["aktiv"] = True
-                    # The way back hangs on the key of the area VerseKit; MK.2 has none, its pages follow Zu Fuß.
-                    if g == "VerseKit" or (spec["mode"] == "mk2" and g == "Zu Fuß"):
-                        settings["zurueck_lang"] = True
                     action = base_action("seitenwechsel", settings, shown_group, f"{context}/side{row}")
                     action["States"][0]["TitleColor"] = "#9ce430"
                     keypad[f"0,{row}"] = action
@@ -261,8 +264,6 @@ class DeviceBuilder(neu.Builder):
             }
             if g["name"] == group:
                 settings["aktiv"] = True
-            if g["name"] == "VerseKit":
-                settings["zurueck_lang"] = True
             cells[grid[at]] = base_action("seitenwechsel", settings, shown_group, f"menu/{name}/{g['name']}")
         names = group_pages[group]
         following = names[(names.index(name) + 1) % len(names)]
@@ -325,6 +326,35 @@ RENAMED = {
 }
 
 
+# What a device without dials gets as keys on top: (German name, action). The other plugin of the game has them there.
+_SALVAGE_AND_SCAN = [
+    ("Modul links", "v_salvage_cycle_modifiers_left"), ("Modul rechts", "v_salvage_cycle_modifiers_right"),
+    ("Modul Rumpf", "v_salvage_cycle_modifiers_structural"), ("Scan-Fokus +", "v_inc_scan_focus_level"),
+    ("Scan-Fokus −", "v_dec_scan_focus_level"),
+]
+_SPACING = [("Abstand −", "v_salvage_decrease_beam_spacing"), ("Abstand +", "v_salvage_increase_beam_spacing")]
+EXTRA = {
+    "MK2": _SALVAGE_AND_SCAN + _SPACING,
+    "Neo": _SALVAGE_AND_SCAN + _SPACING,
+    "Mini": _SALVAGE_AND_SCAN + [
+        ("Gimbal mittig", "v_salvage_reset_gimbal"), ("Rührt euch", "emote_atease"), ("Wütend", "emote_angry"),
+    ],
+    "XL": [
+        ("Traktor näher", "tractor_beam_vehicle_decrease_distance"),
+        ("Traktor weiter", "tractor_beam_vehicle_increase_distance"),
+    ],
+}
+EXTRA["Mobile"] = EXTRA["XL"]
+
+# Values that stand in a tab of a dial: the devices without dials show them on keys, (German name, value).
+EXTRA_VALUES = {
+    "XL": [("Rolle", "rolle"), ("Haltung", "fortbewegung")],
+    "Mobile": [("Haltung", "fortbewegung")],
+    "MK2": [("Haltung", "fortbewegung")],
+    "Neo": [("Haltung", "fortbewegung")],
+}
+
+
 def with_rest(device, lang):
     """The builder of a device with the pages "Weitere": what the profile of edition 5 of this device has and the new
     layout has not, so no action of today's profile is lost."""
@@ -343,9 +373,11 @@ def with_rest(device, lang):
         plugin_tokens.append("Konto|v|konto")
     if "version" in tails_old and "version" not in tails_new:
         plugin_tokens.append("Version|v|version")
-    builder.rest = missing + plugin_tokens
-    if missing or plugin_tokens:
-        tokens = list(plugin_tokens)
+    extra = [(name, action) for name, action in EXTRA.get(device, []) if action not in have and action not in missing]
+    values = [f"{name}|v|{key}" for name, key in EXTRA_VALUES.get(device, [])]
+    builder.rest = missing + [action for _name, action in extra] + plugin_tokens + values
+    if builder.rest:
+        tokens = list(plugin_tokens) + [f"{name}|a|{action}" for name, action in extra] + values
         for action in missing:
             label, symbol = old_named.get(action, (action, ""))
             label = (label or action).replace("|", " ")
@@ -383,9 +415,10 @@ def main():
             if lang == "DE" and "--report" in sys.argv:
                 for line in builder.report:
                     print("   ", line)
-    if not check:
-        for (device, lang), data in built.items():
-            (PROFILES / f"VerseKit-StreamDeck-{device}-{lang}.streamDeckProfile").write_bytes(data)
+    neu.finish(
+        {PROFILES / f"VerseKit-StreamDeck-{device}-{lang}.streamDeckProfile": data
+         for (device, lang), data in built.items()},
+        check)
 
 
 if __name__ == "__main__":

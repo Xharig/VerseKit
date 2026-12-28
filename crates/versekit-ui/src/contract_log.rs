@@ -26,6 +26,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::text::LayoutJob;
 use egui::{Align, Layout, RichText, Sense, TextFormat, Ui, UiBuilder, Vec2};
@@ -37,6 +38,7 @@ use versekit_core::errors;
 use versekit_core::issue_council::{self, Search};
 use versekit_core::jsonio::Map;
 use versekit_core::language::{Arg, t, tf};
+use versekit_core::live_contracts::{self, Open, OpenReader};
 use versekit_core::logsource::{LogMemory, LogSource};
 use versekit_core::logtime;
 use versekit_core::mission_log::{self as log, ContractBlueprints, Mission};
@@ -44,11 +46,12 @@ use versekit_core::mission_scan::{MissionScan, ScanMemory};
 use versekit_core::paths::Paths;
 use versekit_core::text::py_strip;
 use versekit_core::theme::{Color, IconTint, Scheme};
+use versekit_core::window_signal;
 
 use crate::blueprint_list::ListJump;
 use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
-use crate::{color, icons};
+use crate::{color, icons, scrolling};
 
 /// The state toggles in the order of the outcome: all, running, done, what
 /// went wrong, the uncertain last.
@@ -84,10 +87,49 @@ enum ScanSlot {
     Done(Vec<Map>),
 }
 
+/// How often it is looked whether what runs has changed.
+const OPEN_EVERY: Duration = Duration::from_secs(2);
+/// The least time between two readings of the Game.log while no overlay runs.
+const LOG_EVERY: Duration = Duration::from_secs(30);
+
+/// Where the main window stands with what runs: what the overlay wrote, or without one the Game.log.
+struct OpenWatch {
+    looked: Option<Instant>,
+    /// Size and time of the Game.log read last.
+    signature: Option<(u64, SystemTime)>,
+    read: Option<Instant>,
+    /// A reading in the background, and what it found once it is done.
+    reading: Arc<AtomicBool>,
+    /// What the readings of the Game.log keep, so that a later one reads only what is new.
+    reader: Arc<Mutex<OpenReader>>,
+    found: Arc<Mutex<Option<Vec<Open>>>>,
+    overlay_runs: fn() -> bool,
+}
+
+impl Default for OpenWatch {
+    fn default() -> OpenWatch {
+        OpenWatch {
+            looked: None,
+            signature: None,
+            read: None,
+            reading: Arc::default(),
+            reader: Arc::default(),
+            found: Arc::default(),
+            overlay_runs: || window_signal::find(window_signal::Role::Overlay).is_some(),
+        }
+    }
+}
+
 /// Everything the page shows, read once, and refreshed when the logs have
 /// been read again.
 pub struct LogData {
+    /// The entries as shown: of those without an end only the ones that run count as running.
     pub entries: Vec<Map>,
+    /// The entries as the file holds them.
+    loaded: Vec<Map>,
+    /// What runs; `None` while not yet known.
+    open: Option<Vec<Open>>,
+    watch: OpenWatch,
     pub missions: Vec<Mission>,
     /// Name → (played, completed).
     pub played: HashMap<String, (usize, usize)>,
@@ -114,7 +156,10 @@ impl LogData {
         LogData {
             missions: entries.iter().map(Mission::of).collect(),
             played: log::summarize(&entries).into_iter().collect(),
+            loaded: entries.clone(),
             entries,
+            open: None,
+            watch: OpenWatch::default(),
             sample: false,
             revision: 0,
             paths,
@@ -161,7 +206,7 @@ impl LogData {
             let src = LogSource::with_memory(&paths, LogSource::sources_of(&paths), log_memory);
             let scan = MissionScan::with_memory(&src, scan_memory);
             release.1 = match scan.scan_backlog() {
-                Ok(_) => Some(ScanSlot::Done(log::load(&paths))),
+                Ok(_) => Some(ScanSlot::Done(log::load_own(&paths))),
                 Err(e) => {
                     errors::record("pages.auftragslog_nachlese", &e);
                     None
@@ -192,20 +237,87 @@ impl LogData {
             }
         };
         let ScanSlot::Done(entries) = done else { return false };
-        if entries == self.entries {
+        if entries == self.loaded {
             return false;
         }
-        self.missions = entries.iter().map(Mission::of).collect();
-        self.played = log::summarize(&entries).into_iter().collect();
-        self.entries = entries;
+        self.loaded = entries;
+        self.settle();
+        true
+    }
+
+    /// Works out what is shown from the entries of the file and what runs.
+    fn settle(&mut self) {
+        self.entries = match &self.open {
+            Some(open) => log::settle_open(self.loaded.clone(), open),
+            None => self.loaded.clone(),
+        };
+        self.missions = self.entries.iter().map(Mission::of).collect();
+        self.played = log::summarize(&self.entries).into_iter().collect();
         self.revision += 1;
+    }
+
+    /// The test says whether an overlay runs, and the next look happens at once.
+    #[cfg(test)]
+    pub(crate) fn set_overlay_runs(&mut self, runs: fn() -> bool) {
+        self.watch.overlay_runs = runs;
+        self.watch.looked = None;
+    }
+
+    /// The number of running contracts, the one the overlay says; `None` while not yet known.
+    pub fn running_count(&self) -> Option<usize> {
+        self.open.as_deref().map(live_contracts::count)
+    }
+
+    /// Follows what runs: the file of the overlay while one runs, else the Game.log, read in the background and only
+    /// when it has grown. Cheap to call every frame: it looks at most every [`OPEN_EVERY`]. True when what is shown
+    /// changed.
+    pub fn follow_open(&mut self, ctx: Option<&egui::Context>) -> bool {
+        let Some(paths) = self.paths.as_ref().filter(|_| !self.sample) else { return false };
+        let mut found = self.watch.found.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let now = Instant::now();
+        if self.watch.looked.is_none_or(|at| now.duration_since(at) >= OPEN_EVERY) {
+            self.watch.looked = Some(now);
+            if (self.watch.overlay_runs)() {
+                self.watch.signature = None;
+                found = live_contracts::load_open(paths).or(found);
+            } else {
+                let signature = paths
+                    .game_log(None)
+                    .and_then(|log| std::fs::metadata(log).ok())
+                    .and_then(|m| Some((m.len(), m.modified().ok()?)));
+                let due = self.watch.read.is_none_or(|at| now.duration_since(at) >= LOG_EVERY);
+                if signature.is_none() {
+                    found = Some(Vec::new());
+                } else if signature != self.watch.signature && due && !self.watch.reading.swap(true, Ordering::SeqCst) {
+                    self.watch.signature = signature;
+                    self.watch.read = Some(now);
+                    let (host, ctx) = (paths.host.clone(), ctx.cloned());
+                    let (reading, slot) = (Arc::clone(&self.watch.reading), Arc::clone(&self.watch.found));
+                    let reader = Arc::clone(&self.watch.reader);
+                    versekit_core::language::spawn_with_language(move || {
+                        let open = reader.lock().unwrap_or_else(|e| e.into_inner()).read(&Paths::new(host));
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(open);
+                        reading.store(false, Ordering::SeqCst);
+                        if let Some(ctx) = ctx {
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+            }
+        }
+        let Some(found) = found else { return false };
+        if self.open.as_ref() == Some(&found) {
+            return false;
+        }
+        self.open = Some(found);
+        self.settle();
         true
     }
 
     /// The saved log of the data folder. Index and English titles follow
     /// when the page is shown.
     pub fn load(paths: &Paths) -> LogData {
-        LogData::of(log::load(paths), Some(Paths::new(paths.host.clone())))
+        LogData::of(log::load_own(paths), Some(Paths::new(paths.host.clone())))
     }
 
     /// The same, with these language files instead of the installation's.
@@ -514,7 +626,8 @@ pub fn show(
     // place: an open row is found again by name and start, its jump is worked
     // out anew.
     let open_row = state.open.and_then(|i| data.missions.get(i)).map(|m| (m.name.clone(), m.when.clone()));
-    if data.poll() {
+    let read = data.poll();
+    if data.follow_open(Some(ui.ctx())) || read {
         state.open =
             open_row.and_then(|(name, when)| data.missions.iter().position(|m| m.name == name && m.when == when));
         state.jump = None;
@@ -571,6 +684,29 @@ pub fn show(
         return None;
     }
 
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "auftragslog",
+        scheme.bg,
+        state,
+        |head, state| list_head(head, scheme, data, state, running),
+        |body, state, listed| rows(body, scheme, data, catalog, state, listed),
+    )
+}
+
+/// What the head of the list hands to its rows.
+struct Listed {
+    /// The rows that pass, by their places.
+    shown: Vec<usize>,
+    /// Is the game writing its log?
+    running: bool,
+    /// The height of the scrolling list.
+    room: f32,
+}
+
+/// What stays above the rows: the search, the state toggles and how many rows pass.
+fn list_head(ui: &mut Ui, scheme: &Scheme, data: &LogData, state: &mut LogState, running: bool) -> Listed {
     let width = ui.available_width();
     if widgets::search_field(ui, &mut state.search, &t("s_pl_auftrag"), scheme, width).changed() {
         state.to_top = true;
@@ -593,7 +729,19 @@ pub fn show(
     ui.label(RichText::new(tf("s_al_anzahl", &[("0", Arg::from(shown.len()))])).small().color(color(scheme.sub)));
     state.drawn = (counts, shown.clone());
     state.counted.clear();
+    let room = crate::layout::list_room(ui, ui.text_style_height(&egui::TextStyle::Body) + 10.0);
+    Listed { shown, running, room }
+}
 
+/// The list of the rows that pass; returns a jump into the blueprint list.
+fn rows(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    data: &LogData,
+    catalog: &CatalogCache,
+    state: &mut LogState,
+    Listed { shown, running, room }: Listed,
+) -> Option<LogAction> {
     if shown.is_empty() {
         widgets::list_frame_marked(ui, scheme, |list| {
             list.set_width(list.available_width());
@@ -619,7 +767,6 @@ pub fn show(
             + 14.0
             + ui.spacing().item_spacing.x
             + 2.0;
-    let room = crate::layout::list_room(ui, ui.text_style_height(&egui::TextStyle::Body) + 10.0);
     let ready = data.lookups().is_some();
     let now = state.clock.unwrap_or_else(epoch_now);
     let counting = data.lookups().map_or_else(HashMap::new, |lookups| state.counting(data, lookups, now));
@@ -642,7 +789,7 @@ pub fn show(
         if std::mem::take(&mut state.to_top) {
             area = area.vertical_scroll_offset(0.0);
         }
-        area.show_viewport(list, |rows, viewport| {
+        crate::widgets::scroll_viewport(list, scheme, area, |rows, viewport| {
             // The height of a row follows its text: the name and the line of objectives and blueprints wrap at the
             // width they have, so nothing is cut with "…".
             let width = rows.available_width();
@@ -987,9 +1134,13 @@ fn row_detail(
     let mut click = None;
     let small = |text: String| RichText::new(text).small().color(color(scheme.sub));
     ui.add(egui::Label::new(RichText::new(&mission.name).strong()).wrap());
-    let mut facts = vec![tf("s_al_angenommen", &[("0", Arg::from(mission.when.replace('T', " ")))])];
+    // The stamps of the log are UTC; shown on the clock of the player.
+    let shown = |stamp: &str| {
+        Arg::from(versekit_core::formats::stamp_shown(versekit_core::language::current(), &log::local_stamp(stamp)))
+    };
+    let mut facts = vec![tf("s_al_angenommen", &[("0", shown(&mission.when))])];
     if !mission.until.is_empty() {
-        facts.push(tf("s_al_beendet", &[("0", Arg::from(mission.until.replace('T', " ")))]));
+        facts.push(tf("s_al_beendet", &[("0", shown(&mission.until))]));
     }
     if let Some((played, done)) = data.played.get(&mission.name) {
         facts.push(tf("s_al_oft", &[("0", Arg::from(*played)), ("1", Arg::from(*done))]));
@@ -1115,6 +1266,55 @@ mod tests {
     }
 
     const ENDED: &str = "2026-11-26T10:00:00";
+
+    /// The stamps of the game log are UTC; an open row shows them on the clock of the player.
+    #[test]
+    fn an_open_row_shows_its_times_on_the_local_clock() {
+        use versekit_core::jsonio::Value;
+        use versekit_core::language::{Choice, Lang, set_thread_language};
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let stamp = "2026-10-01T23:30:00";
+        let entry: Map = vec![
+            ("name".into(), Value::str("Late")),
+            ("wann".into(), Value::str(stamp)),
+            ("zustand".into(), Value::str(log::COMPLETED)),
+        ];
+        let mut data = LogData::sample();
+        data.entries = vec![entry];
+        data.missions = data.entries.iter().map(Mission::of).collect();
+        data.played = log::summarize(&data.entries).into_iter().collect();
+        ready(&data);
+        let catalog = ListData::sample().catalog;
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let scheme = versekit_core::theme::current();
+        let mut state = LogState { open: Some(0), ..LogState::default() };
+        let mut shown = String::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui, scheme, &mut data, &catalog, &mut state);
+            });
+            output.textures_delta.clear();
+            shown = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        let time = logtime::seconds(stamp).and_then(versekit_core::formats::local_time).expect("a stamp");
+        let local = format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            time.year, time.month, time.day, time.hour, time.minute, time.second
+        );
+        let wanted = tf("s_al_angenommen", &[("0", Arg::from(versekit_core::formats::stamp_shown(Lang::De, &local)))]);
+        assert!(shown.contains(&wanted), "{wanted}: {shown}");
+        set_thread_language(Choice::Auto);
+    }
 
     /// Contracts that all ended at [`ENDED`], with the waits of a table of the game data; kept folder of the
     /// language file with them.
@@ -1399,7 +1599,7 @@ mod tests {
         let (title, keys) = jump_for(lookups, &list.catalog, "Retake the Outpost").expect("jump");
         assert_eq!(keys, lookups.blueprints.for_contract(&list.catalog, "Retake the Outpost"));
         let mut view = ListState::default();
-        view.jump(ListJump::Contract(title, keys.clone()), "Aufträge & Protokoll: x".into());
+        view.jump(ListJump::Contract(title, keys.clone()), "Auftragsprotokoll: x".into());
         assert_eq!(crate::blueprint_list::shown_keys(&list, &view), keys);
         assert!(jump_for(lookups, &list.catalog, "Recover Vanduul Corpses").is_none());
         assert!(jump_for(lookups, &list.catalog, "  ").is_none());

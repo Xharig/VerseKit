@@ -170,6 +170,14 @@ fn candidates<'a>(selling: &'a Selling, query: &Query, items: &[(&str, f64)]) ->
     found
 }
 
+/// Whether only a place outside the narrowed list takes the good: the `full` list holds a place the query accepts
+/// for it, `stations` none at all, not even one reported full or already sold at.
+pub fn taken_outside(full: &Selling, stations: &Selling, query: &Query, good: &str) -> bool {
+    let takes = |list: &Selling, query: &Query| !candidates(list, query, &[(good, 1.0)]).is_empty();
+    let any_station = Query { blocked: Vec::new(), include_full: true, ..query.clone() };
+    takes(full, query) && !takes(stations, &any_station)
+}
+
 /// The proceeds when `chosen` terminals take the goods, each at its best price among them.
 fn proceeds_of(chosen: &[&str], found: &[Candidate<'_>], items: &[(&str, f64)]) -> f64 {
     let mut total = 0.0;

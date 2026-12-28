@@ -96,7 +96,9 @@ pub const CACHE_FILE: &str = "katalog-spieldaten.json";
 /// 15: a text the game marks as untranslated (`TRANSLATION NOT FOUND`) gives way to the English one.
 /// 16: each contract keeps its own blueprints (`vertraege`), and a contract names the further descriptions its variants
 ///     show (`texte`).
-pub const CACHE_FORMAT: i64 = 16;
+/// 17: a way whose contracts have only a base value keeps it in `uec_ca`, and the reputation gain is the share of the
+///     giver.
+pub const CACHE_FORMAT: i64 = 17;
 
 /// The lock file beside the cache file that keeps two builds of the same catalog apart, in one process and between
 /// the main window and the overlay.
@@ -788,6 +790,8 @@ impl Rebuild {
     }
 
     fn build_now(&self, paths: &Paths) -> Option<CatalogCache> {
+        // The reputation and the offers lie beside the catalog, also when the channel is switched while it is read.
+        let paths = &paths.holding_channel_of(&self.cache_file);
         // The caches still tell the build that is replaced now: a stand is made of them before they are written anew.
         let recording = self.archive.as_deref().filter(|_| crate::stand_read::recording());
         if let Some(archive) = recording {
@@ -1192,12 +1196,16 @@ fn keep_reputation(
                 version: build.to_string(),
                 contracts: read.parties,
                 regions: own_regions_first(read.regions, their_regions),
+                // The places of the game data alone: scmdb names none of them apart.
+                accept: read.accept,
                 fingerprint,
                 // A payout the game computes has no amount in its data: scmdb's base value stands in as "at least".
                 terms: versekit_core::injection::terms::with_base_rewards(read.terms, &their_terms),
                 terms_source: reputation::TERMS_FROM_GAME.to_string(),
                 tiers: read.tiers,
                 enemies: read.enemies,
+                ladders: read.ladders,
+                ladder_names: read.ladder_names,
             }
         }
         (None, Some(theirs)) => theirs,
@@ -1387,6 +1395,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
                 &contracts,
                 &catalog.shown_keys,
                 &catalog.offered,
+                &catalog.offered_at,
                 &fixes,
                 &catalog.reward_amounts,
             ));
@@ -2238,9 +2247,10 @@ pub fn mark_ranks_gone(list: &mut CatalogCache, game: &Catalog, unreachable: &Ha
     }
 }
 
-/// Gives every way of `list` without a reward the last known base value of its contract (`belohnung_ca` in `terms`,
-/// the terms of the reputation table, by the title key of the contract): the lowest of the contracts of that title
-/// and faction, and none where one of them has no such value or a fixed payout.
+/// Marks the base values of `list` by `terms`, the terms of the reputation table by the title key of the contract:
+/// an amount of a way whose contracts have only a base value (`belohnung_ca`) and no fixed payout of their own moves
+/// to `reward_base`; a way without a reward gets the lowest base value of the contracts of its title and faction, and
+/// none where one of them has no such value or a fixed payout.
 pub fn keep_base_rewards(list: &mut CatalogCache, game: &Catalog, terms: &Map) {
     let base = |source: &Source| {
         let entry = versekit_core::injection::terms::entry_for(terms, source.mission.key.as_deref()?)?;
@@ -2253,16 +2263,22 @@ pub fn keep_base_rewards(list: &mut CatalogCache, game: &Catalog, terms: &Map) {
             _ => None,
         }
     };
-    let mut known: HashMap<(String, String), Option<i64>> = HashMap::new();
+    // Per title and faction: the lowest base value, and whether a contract states a fixed payout of its own.
+    let mut known: HashMap<(String, String), (Option<i64>, bool)> = HashMap::new();
     for source in game.blueprints.iter().flat_map(|b| &b.sources).filter(|s| s.kind == SourceKind::Contract) {
-        let amount = base(source);
+        let (amount, fixed) = (base(source), source.reward_uec.is_some());
         known
             .entry((source.title.clone(), way_faction(source)))
-            .and_modify(|before| *before = before.zip(amount).map(|(a, b)| a.min(b)))
-            .or_insert(amount);
+            .and_modify(|before| *before = (before.0.zip(amount).map(|(a, b)| a.min(b)), before.1 || fixed))
+            .or_insert((amount, fixed));
     }
-    for way in list.blueprints.iter_mut().flat_map(|b| &mut b.ways).filter(|w| w.reward.is_none()) {
-        way.reward_base = known.get(&(way.contract.clone(), way.faction.clone())).copied().flatten();
+    for way in list.blueprints.iter_mut().flat_map(|b| &mut b.ways) {
+        let found = known.get(&(way.contract.clone(), way.faction.clone())).copied();
+        if way.reward.is_none() {
+            way.reward_base = found.and_then(|(amount, _)| amount);
+        } else if found.is_some_and(|(amount, fixed)| amount.is_some() && !fixed) {
+            way.reward_base = way.reward.take();
+        }
     }
 }
 
@@ -4250,8 +4266,11 @@ mod tests {
                 parties: Map::new(),
                 terms: table(r#"{"computed_title": {}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#),
                 regions: Map::new(),
+                accept: Map::new(),
                 tiers: Map::new(),
                 enemies: Map::new(),
+                ladders: Map::new(),
+                ladder_names: Map::new(),
             };
             keep_reputation(&paths, Some(Ok(own)), None, build);
             let kept = reputation::load(&paths);
@@ -4273,22 +4292,35 @@ mod tests {
             source.mission.key = Some(format!("@{title}_Title"));
             source
         };
-        let sources = vec![keyed("Computed", None), keyed("Fixed", Some(9000)), keyed("Unknown", None)];
+        let sources =
+            vec![keyed("Computed", None), keyed("Fixed", Some(9000)), keyed("Listed", None), keyed("Unknown", None)];
         let game = Catalog { blueprints: vec![blueprint("Alpha", sources, &[])], ..Catalog::default() };
-        let terms =
-            jsonio::loads(r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100}}"#)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone();
+        let terms = jsonio::loads(
+            r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100},
+                    "listed_title": {"belohnung_ca": 500}}"#,
+        )
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .clone();
         let mut list = from_game(&game, "1-live.2", None);
+        // An amount the data state no fixed payout for is scmdb's base value.
+        for way in list.blueprints.iter_mut().flat_map(|b| &mut b.ways).filter(|w| w.contract == "Listed") {
+            way.reward = Some(41_000);
+        }
         keep_base_rewards(&mut list, &game, &terms);
         let read = catalog_cache::parse(&catalog_cache::to_value(&list));
         for list in [&list, &read] {
             let mut ways: Vec<_> =
                 list.blueprints[0].ways.iter().map(|w| (w.contract.as_str(), w.reward, w.reward_base)).collect();
             ways.sort();
-            assert_eq!(ways, [("Computed", None, Some(34_000)), ("Fixed", Some(9000), None), ("Unknown", None, None)]);
+            let wanted = [
+                ("Computed", None, Some(34_000)),
+                ("Fixed", Some(9000), None),
+                ("Listed", None, Some(41_000)),
+                ("Unknown", None, None),
+            ];
+            assert_eq!(ways, wanted);
         }
     }
 

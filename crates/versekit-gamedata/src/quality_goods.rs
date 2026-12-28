@@ -31,13 +31,21 @@
 //! SCU, everything else in pieces; a piece states its size in SCU where its hand item (`harvestable_…`) has
 //! `microSCU`.
 //!
+//! A good without a quality is carried (counted in pieces) where the game links a hand item to it: an item that can
+//! be picked up and whose `ResourceContainer` holds exactly this `ResourceType`. A piece is what the container is
+//! filled with (its capacity times the fill factor), which is what a commodity terminal charges for; the room the item
+//! takes in the inventory is something else. A good never counts so when it has cargo boxes, a refined version, or
+//! is the refined version of another. These goods stand apart in the file (`stueckwaren`).
+//!
 //! The list is read once per state of the `Data.p4k` (size and time) and kept as [`FILE`] in the data folder.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use p4kx_dataforge::{DataForge, Guid, RecordTree, StructValue, Value};
+use crate::ship_values::container_scu;
+use p4kx_dataforge::{DataForge, Guid, RecordTree, StructValue, TreeBuilder, Value};
 use versekit_core::jsonio::{self, Newline, Value as Json};
+use versekit_core::stock_data::norm_material;
 use versekit_core::text::{decode_ignore, py_splitlines, py_strip};
 
 use crate::Error;
@@ -50,7 +58,7 @@ const QUANT_TYPE: &str = "CraftingQualityQuantizationRecord";
 const QUANT_PREFIX_CHARS: usize = "Quantization_".len();
 const COMMODITY_PREFIX: &str = "items_commodities_";
 /// The layout of [`FILE`]; with another number the list is read again without a patch.
-pub const FORMAT: i64 = 4;
+pub const FORMAT: i64 = 5;
 /// Fewer goods mean the database was not understood: then nothing is kept.
 pub const MINIMUM: usize = 20;
 
@@ -59,6 +67,8 @@ pub const MINIMUM: usize = 20;
 pub enum Unit {
     Scu,
     Piece,
+    /// In pieces and without a quality: kept apart from the goods with a quality.
+    Carried,
 }
 
 impl Unit {
@@ -66,7 +76,7 @@ impl Unit {
     pub const fn key(self) -> &'static str {
         match self {
             Unit::Scu => "scu",
-            Unit::Piece => "stueck",
+            Unit::Piece | Unit::Carried => "stueck",
         }
     }
 }
@@ -285,6 +295,131 @@ struct ResourceType {
     refined: bool,
 }
 
+/// The first field of `name` in the list `Components` whose struct type is `kind`.
+fn component<'a, 'f>(root: &'a StructValue<'f>, kind: &str) -> Option<&'a StructValue<'f>> {
+    let Some(Value::Array(items)) = root.field("Components") else { return None };
+    items.iter().find_map(|item| match item {
+        Value::Struct(inner) if inner.type_name() == kind => Some(inner),
+        _ => None,
+    })
+}
+
+/// Whether the struct or anything inside it links to a record.
+fn has_link(value: Option<&Value<'_>>) -> bool {
+    let mut links = BTreeSet::new();
+    if let Some(value) = value {
+        links_of(value, &mut links);
+    }
+    links.iter().any(|guid| *guid != Guid::from_stored([0; 16]))
+}
+
+/// The one resource a `ResourceContainer` is filled with by default.
+fn only_content(container: &StructValue<'_>) -> Option<Guid> {
+    let Some(Value::Array(entries)) = container.field("defaultComposition") else { return None };
+    let [Value::Struct(entry)] = &entries[..] else { return None };
+    entry.field("entry").and_then(link)
+}
+
+/// What the container is filled with by default, in µSCU: its capacity times the fill factor.
+fn filled_micro(container: &StructValue<'_>) -> Option<i64> {
+    let capacity = match container.field("capacity") {
+        Some(Value::Struct(capacity)) => container_scu(Some(capacity))?,
+        _ => return None,
+    };
+    let fill = match container.field("defaultCompositionFillFactor") {
+        Some(&Value::Single(fill)) => f64::from(fill),
+        _ => 1.0,
+    };
+    let micro = (capacity * fill * 1e6).round();
+    (1.0..1e15).contains(&micro).then_some(micro as i64)
+}
+
+/// The goods without a quality that are carried by hand: name and SCU per piece (see the module), by name.
+pub fn carried_goods(forge: &DataForge<'_>, raw_ini: &[u8]) -> Vec<Good> {
+    let texts: HashMap<String, String> = parse_ini(raw_ini);
+    let mut builder = TreeBuilder::new();
+    let mut targets: HashSet<Guid> = HashSet::new();
+    let mut plain: Vec<(Guid, String)> = Vec::new();
+    // The names that stay in SCU: a good that only shares its name with one of these stays out too.
+    let mut others: HashSet<String> = HashSet::new();
+    for record in forge.records() {
+        if record.type_name().ok() != Some("ResourceType") {
+            continue;
+        }
+        let Ok(tree) = builder.build(&record) else { continue };
+        if let Some(target) = tree.field("refinedVersion").and_then(link) {
+            targets.insert(target);
+        }
+        let name = match tree.field("displayName") {
+            Some(Value::Locale(text) | Value::String(text)) => texts.get(&text.trim_start_matches('@').to_lowercase()),
+            _ => None,
+        };
+        let Some(name) = name.filter(|name| !name.is_empty() && !name.starts_with('@') && !name.starts_with('<'))
+        else {
+            continue;
+        };
+        let mut quality = BTreeSet::new();
+        links_in(tree.root(), &mut quality);
+        let has_quality = quality
+            .iter()
+            .any(|guid| forge.record_by_guid(*guid).is_some_and(|r| r.type_name().ok() == Some(QUANT_TYPE)));
+        if has_quality || is_set(tree.field("refinedVersion")) || has_link(tree.field("defaultCargoContainers")) {
+            others.insert(norm_material(name));
+        } else {
+            plain.push((record.guid(), name.clone()));
+        }
+    }
+    others.extend(plain.iter().filter(|(guid, _)| targets.contains(guid)).map(|(_, name)| norm_material(name)));
+    let candidates: HashMap<Guid, String> =
+        plain.into_iter().filter(|(_, name)| !others.contains(&norm_material(name))).collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let (Some(containers), Some(carryable)) = (
+        forge.pointer_probe("Components", "ResourceContainer"),
+        forge.pointer_probe("Components", "SEntityComponentCarryableParams"),
+    ) else {
+        return Vec::new();
+    };
+    let mut sizes: HashMap<Guid, BTreeSet<i64>> = HashMap::new();
+    for record in forge.records() {
+        if record.type_name().ok() != Some("EntityClassDefinition")
+            || !builder.holds(&containers, &record).unwrap_or(false)
+            || !builder.holds(&carryable, &record).unwrap_or(false)
+        {
+            continue;
+        }
+        let Ok(tree) = builder.build(&record) else { continue };
+        let Some(container) = component(tree.root(), "ResourceContainer") else { continue };
+        let Some(held) = only_content(container).filter(|guid| candidates.contains_key(guid)) else { continue };
+        if let Some(micro) = filled_micro(container) {
+            sizes.entry(held).or_default().insert(micro);
+        }
+    }
+    // A good is looked up without what its name says in brackets: all that share the rest count as one, and each of
+    // them needs a hand item of the same size.
+    let mut groups: BTreeMap<String, (BTreeSet<&String>, BTreeSet<i64>, bool)> = BTreeMap::new();
+    for (guid, name) in &candidates {
+        let (names, found, lacking) = groups.entry(norm_material(name)).or_default();
+        names.insert(name);
+        match sizes.get(guid) {
+            Some(own) => found.extend(own),
+            None => *lacking = true,
+        }
+    }
+    let mut result: Vec<Good> = groups
+        .into_values()
+        .filter(|(_, found, lacking)| !lacking && found.len() == 1)
+        .filter_map(|(names, found, _)| Some((names, *found.first()?)))
+        .flat_map(|(names, micro)| {
+            let size = Some(micro as f64 / 1e6);
+            names.into_iter().map(move |name| Good { name: name.clone(), unit: Unit::Carried, piece_scu: size })
+        })
+        .collect();
+    result.sort_by_cached_key(|good| good.name.to_lowercase());
+    result
+}
+
 /// The goods with a quality the DataForge `forge` holds, named from `texts` (the lines of the English
 /// `global.ini`), by name without regard to case.
 pub fn extract(forge: &DataForge<'_>, raw_ini: &[u8]) -> Vec<Good> {
@@ -394,7 +529,8 @@ fn piece_entity(stem: &str, harvestables: &[(String, Guid)]) -> Option<Guid> {
         .map(|(_, guid)| *guid)
 }
 
-/// The goods with a quality of the DataForge `bytes`, named from the English `global.ini` `ini`.
+/// The goods with a quality of the DataForge `bytes`, then the carried goods without one, named from the English
+/// `global.ini` `ini`.
 ///
 /// # Errors
 ///
@@ -402,7 +538,11 @@ fn piece_entity(stem: &str, harvestables: &[(String, Guid)]) -> Option<Guid> {
 pub fn goods_from_dataforge(bytes: &[u8], ini: &[u8]) -> Result<Vec<Good>, Error> {
     let forge = DataForge::open(bytes)
         .map_err(|source| Error::DataForge { entry: "Data\\Game2.dcb".to_string(), source: Box::new(source) })?;
-    Ok(extract(&forge, ini))
+    let mut goods = extract(&forge, ini);
+    // What the goods with a quality name already stays as they count it.
+    let named: HashSet<String> = goods.iter().map(|good| norm_material(&good.name)).collect();
+    goods.extend(carried_goods(&forge, ini).into_iter().filter(|good| !named.contains(&norm_material(&good.name))));
+    Ok(goods)
 }
 
 /// Size and modification time of the archive as `<bytes>:<nanoseconds since 1970>`; `None` without the file.
@@ -414,22 +554,22 @@ pub fn archive_stamp(archive: &Path) -> Option<String> {
 
 /// The text of [`FILE`] for the goods read from an archive with `stamp`.
 pub fn file_text(stamp: &str, goods: &[Good]) -> String {
-    let entries = goods
+    let (carried, quality): (Vec<&Good>, Vec<&Good>) = goods.iter().partition(|good| good.unit == Unit::Carried);
+    let size = |good: &Good| good.piece_scu.map_or(Json::Null, Json::Float);
+    let entries = quality
         .iter()
-        .map(|good| {
-            Json::Array(vec![
-                Json::str(&good.name),
-                Json::str(good.unit.key()),
-                good.piece_scu.map_or(Json::Null, Json::Float),
-            ])
-        })
+        .map(|good| Json::Array(vec![Json::str(&good.name), Json::str(good.unit.key()), size(good)]))
         .collect();
-    let data = Json::Object(vec![
+    let mut data = vec![
         ("format".into(), Json::int(FORMAT)),
         ("stand".into(), Json::str(stamp)),
         ("waren".into(), Json::Array(entries)),
-    ]);
-    jsonio::dumps(&data, Some(1), false)
+    ];
+    if !carried.is_empty() {
+        let entries = carried.iter().map(|good| Json::Array(vec![Json::str(&good.name), size(good)])).collect();
+        data.push(("stueckwaren".into(), Json::Array(entries)));
+    }
+    jsonio::dumps(&Json::Object(data), Some(1), false)
 }
 
 /// What keeping the list current did.
@@ -467,8 +607,10 @@ pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Resu
         Ok(goods) => goods,
         Err(error) => return Keep::Failed(error.to_string()),
     };
-    if goods.len() < MINIMUM {
-        return Keep::TooFew(goods.len());
+    // Only the goods with a quality say whether the database was understood.
+    let found = goods.iter().filter(|good| good.unit != Unit::Carried).count();
+    if found < MINIMUM {
+        return Keep::TooFew(found);
     }
     // Far fewer goods than the file holds: the reading did not understand the texts (a `global.ini` that is not the
     // English one names the goods otherwise, and most of them stay unnamed), so the list kept so far stays.
@@ -479,10 +621,8 @@ pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Resu
             _ => None,
         })
         .unwrap_or(0);
-    if before > 0
-        && versekit_core::list_guard::refuses("quality_goods.fewer", "goods with quality", goods.len(), before)
-    {
-        return Keep::Fewer { found: goods.len(), before };
+    if before > 0 && versekit_core::list_guard::refuses("quality_goods.fewer", "goods with quality", found, before) {
+        return Keep::Fewer { found, before };
     }
     match jsonio::write_text_atomic(file, &file_text(&stamp, &goods), Newline::Keep) {
         Ok(()) => Keep::Written,

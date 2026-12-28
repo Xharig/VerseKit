@@ -38,6 +38,7 @@ mod plan;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
+use versekit_core::blueprint_count::{self, BlueprintCount};
 use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::accesskit::Role;
@@ -242,7 +243,7 @@ fn spec_lines(book: &CraftBook, paths: &Paths) -> (Vec<String>, Vec<Option<i64>>
         .iter()
         .map(|item| {
             let Some(blueprint) = by_name.get(&item.basis.to_lowercase()) else { return String::new() };
-            let kind = bp::kind_id(&blueprint.kind);
+            let kind = bp::blueprint_kind(blueprint);
             let mut parts: Vec<String> = blueprint.class.iter().cloned().collect();
             if let Some(size) = blueprint.size.filter(|_| size_kinds.contains(kind)) {
                 parts.push(format!("S{size}"));
@@ -1008,8 +1009,12 @@ fn list_min(ui: &Ui) -> f32 {
 pub struct Shared<'a> {
     /// The comparable names of the blueprints one has.
     pub have: &'a HashSet<String>,
+    /// The names of the blueprints held, by key.
+    pub names: &'a HashMap<String, String>,
     /// The catalog, for class, size and grade and for whether a source is known.
     pub catalog: &'a CatalogCache,
+    /// Another account than the own one whose blueprints these are; `None`: the own ones.
+    pub account: Option<&'a str>,
 }
 
 /// How many sides stand next to each other.
@@ -1064,8 +1069,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, shared
         state.sync.wake(ui.ctx());
         state.sync.request(paths, crate::slot_sync::Trigger::BlueprintNoData);
     }
-    let (sure, all, unclear) = state.book.counts(shared.have);
-    head(ui, scheme, sure, all, unclear);
+    head(ui, scheme, &state.book, shared);
     if let Some(line) = values.crafter_limits.map(crafter_line) {
         ui.label(sub(scheme, line));
         ui.add_space(6.0);
@@ -1201,19 +1205,48 @@ fn choose_hint(ui: &mut Ui, scheme: &Scheme) {
     widgets::empty_state(ui, scheme, "hammer", &t("s_fb_waehlen"));
 }
 
-fn head(ui: &mut Ui, scheme: &Scheme, sure: usize, all: usize, unclear: usize) {
-    let of = tn("s_he_von", &[Arg::from(all)]).trim_start().to_string();
+/// The count of the blueprints held against the recipes of `book`, with their names.
+pub fn head_count(book: &CraftBook, shared: &Shared<'_>) -> BlueprintCount {
+    let items = book.items_by_name();
+    let name = |key: &str| {
+        let listed = || shared.catalog.blueprints.iter().find(|b| b.key == key).map(|b| b.name.as_str());
+        shared.names.get(key).map(String::as_str).or_else(listed)
+    };
+    let held: Vec<(&str, &str)> =
+        shared.have.iter().map(|key| (key.as_str(), name(key).unwrap_or(key.as_str()))).collect();
+    blueprint_count::count(held, None, Some(&|key| items.get(key).copied().unwrap_or(0)))
+}
+
+/// The line over the page: every blueprint held, the craftable items beside it, and what of the held ones is not
+/// one sure item, with the names on hover.
+fn head(ui: &mut Ui, scheme: &Scheme, book: &CraftBook, shared: &Shared<'_>) {
+    let count = head_count(book, shared);
+    let (held, all) = (count.total, book.items.len());
+    let key = if held == 1 { "s_he_von_1" } else { "s_he_von" };
+    let of = tn(key, &[Arg::from(all)]).trim_start().to_string();
     ui.horizontal_wrapped(|row| {
-        row.label(RichText::new(sure.to_string()).heading().color(color(scheme.accent)));
+        row.label(RichText::new(held.to_string()).heading().color(color(scheme.accent)));
         row.label(sub(scheme, of.clone()));
-        if unclear > 0 {
-            row.label(sub(scheme, tn("s_he_dazu_unklar", &[Arg::from(unclear)]).trim_start().to_string()));
+        crate::blueprint_list::account_note(row, scheme, shared.account);
+        for (names, one, several, about) in [
+            (&count.ambiguous, "s_bp_davon_unklar_1", "s_bp_davon_unklar", Some("s_he_unklar")),
+            (&count.without_recipe, "s_bp_davon_ohne_rezept_1", "s_bp_davon_ohne_rezept", None),
+        ] {
+            if names.is_empty() {
+                continue;
+            }
+            let part = tn(if names.len() == 1 { one } else { several }, &[Arg::from(names.len())]);
+            let mut hover = names.clone();
+            if let Some(about) = about {
+                hover.insert(0, t(about));
+            }
+            row.label(sub(scheme, part.trim_start().to_string())).on_hover_text(hover.join("\n"));
         }
     });
-    let fraction = sure as f32 / all.max(1) as f32;
+    let fraction = (held as f32 / all.max(1) as f32).min(1.0);
     let bar_width = ui.available_width();
-    // The bar is named as the line above it reads: "12 von 40 herstellbar, davon hast du den Bauplan".
-    widgets::progress(ui, scheme, fraction, bar_width, &format!("{sure} {of}"));
+    // The bar is named as the line above it reads: "12 Baupläne bei 40 herstellbaren Gegenständen".
+    widgets::progress(ui, scheme, fraction, bar_width, &format!("{held} {of}"));
     ui.add_space(6.0);
 }
 
@@ -2654,8 +2687,6 @@ mod tests {
             "s_bp_farm_drauf",
             "s_fl_kopf",
             "s_fl_nichts_geplant",
-            "s_kt_plan_zahl",
-            "s_kt_plan_leer",
             "s_p9_vorgemerkt",
             "s_p9_kopf_eins",
         ];
@@ -2765,7 +2796,7 @@ mod tests {
         };
         let scheme = versekit_core::theme::current();
         let mut output = ctx.run_ui(input, |ui| {
-            show_page(ui, scheme, state, &Shared { have: &have, catalog });
+            show_page(ui, scheme, state, &Shared { have: &have, names: &HashMap::new(), catalog, account: None });
         });
         output.textures_delta.clear();
         texts(&output.shapes).into_iter().map(|(text, _)| text).collect()
@@ -2775,6 +2806,19 @@ mod tests {
         let ctx = egui::Context::default();
         crate::install(&ctx);
         ctx
+    }
+
+    /// The head of the page says every blueprint held, one without a recipe included, and names those beside it.
+    #[test]
+    fn the_head_says_every_blueprint_held() {
+        let _language = crate::language_lock();
+        let ctx = context();
+        let mut state = state("kopfzahl", STOCK);
+        frame(&ctx, &mut state, &[], 1200.0);
+        let texts = frame(&ctx, &mut state, &["Frostline", "Mystery Thing"], 1200.0);
+        assert!(texts.iter().any(|x| x == "2"), "{texts:?}");
+        let without = tn("s_bp_davon_ohne_rezept_1", &[Arg::from(1)]).trim_start().to_string();
+        assert!(texts.contains(&without), "{without:?}: {texts:?}");
     }
 
     const STOCK: &str = r#"[{"material":"Iron","menge":2.0,"qualitaet":700,"ort":"Levski"},
@@ -2833,7 +2877,9 @@ mod tests {
             let mut output = self.ctx.run_ui(input, |ui| {
                 if history {
                     show_history(ui, scheme, page);
-                } else if let Some(action) = show_page(ui, scheme, page, &Shared { have, catalog }) {
+                } else if let Some(action) =
+                    show_page(ui, scheme, page, &Shared { have, names: &HashMap::new(), catalog, account: None })
+                {
                     *asked = Some(action);
                 }
             });
@@ -2933,7 +2979,7 @@ mod tests {
         set_thread_language(Choice::De);
         let mut page = state("ask", STOCK);
         let shown = frame(&context(), &mut page, &["Frostline"], 1300.0);
-        assert!(shown.iter().any(|s| s.contains("von 3 herstellbar")), "{shown:?}");
+        assert!(shown.iter().any(|s| s.contains("bei 3 herstellbaren")), "{shown:?}");
         for name in ["Frostline", "Arc Shield", "Grand Core"] {
             assert!(has(&shown, name), "{name} is in the list: {shown:?}");
         }
@@ -2961,7 +3007,12 @@ mod tests {
         let scheme = versekit_core::theme::current();
         let (have, catalog) = (HashSet::new(), CatalogCache::default());
         let mut output = context().run_ui(input, |ui| {
-            show_page(ui, scheme, page, &Shared { have: &have, catalog: &catalog });
+            show_page(
+                ui,
+                scheme,
+                page,
+                &Shared { have: &have, names: &HashMap::new(), catalog: &catalog, account: None },
+            );
         });
         output.textures_delta.clear();
         texts(&output.shapes)
@@ -3059,7 +3110,12 @@ mod tests {
                 let (have, catalog) = (HashSet::new(), CatalogCache::default());
                 let ctx = context();
                 let mut output = ctx.run_ui(input, |ui| {
-                    show_page(ui, scheme, &mut page, &Shared { have: &have, catalog: &catalog });
+                    show_page(
+                        ui,
+                        scheme,
+                        &mut page,
+                        &Shared { have: &have, names: &HashMap::new(), catalog: &catalog, account: None },
+                    );
                 });
                 output.textures_delta.clear();
                 let found = output.shapes.iter().find_map(|clipped| match &clipped.shape {
@@ -3074,6 +3130,25 @@ mod tests {
                 assert!(right <= clip.max.x + 0.5, "{language:?} {width}: {right} past {clip:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_search_tells_a_sight_from_a_magazine() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let mut page = state("sight-search", STOCK);
+        frame(&context(), &mut page, &[], 1300.0);
+        for (index, sub) in ["IronSight", "Magazine"].into_iter().enumerate() {
+            page.book.items[index].catalog_kind = "WeaponAttachment".into();
+            page.book.items[index].catalog_sub = sub.into();
+        }
+        let marks = vec![Have::No; page.book.items.len()];
+        let mut hits = |text: &str| {
+            page.search = text.into();
+            list::matching(&mut page, &marks).0
+        };
+        assert_eq!(hits("Visier"), [0]);
+        assert_eq!(hits("Magazin"), [1]);
     }
 
     #[test]
@@ -3711,7 +3786,7 @@ mod tests {
                         ui,
                         versekit_core::theme::current(),
                         &mut page,
-                        &Shared { have: &have, catalog: &catalog },
+                        &Shared { have: &have, names: &HashMap::new(), catalog: &catalog, account: None },
                     );
                 });
                 atlas.handle_delta(&mut drawn.textures_delta);

@@ -837,6 +837,48 @@ pub fn plugin_fields_now() -> Map {
     with_seen(|seen| plugin_fields(seen, uptime))
 }
 
+/// The setting that keeps what the plugins did in an earlier run: the daily report goes out at the start, before a
+/// plugin had a chance to ask.
+pub const PLUGINS_SETTING: &str = "nutzung_plugins";
+
+/// The fields of the report about the plugins with what an earlier run knew where this one knows nothing yet, kept
+/// for the next run.
+pub fn plugin_report(paths: &Paths, seen: &PluginsSeen, uptime: Duration) -> Map {
+    let now = plugin_fields(seen, uptime);
+    let kept = paths.setting(PLUGINS_SETTING).and_then(|text| jsonio::loads(&text).ok());
+    let earlier = |key: &str| match &kept {
+        Some(Value::Object(kept)) => kept.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let field = |key: &str| now.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).or_else(|| earlier(key));
+    let mut out = Map::new();
+    if let Some(connected) = field("sd_verbunden") {
+        let there = connected == Value::Bool(true);
+        out.push(("sd_verbunden".into(), connected));
+        if let Some(Value::Str(version)) = field("sd_version")
+            && there
+            && plugin_version_ok(&version)
+        {
+            out.push(("sd_version".into(), Value::Str(version)));
+        }
+    }
+    if let Some(connected) = field("tp_verbunden") {
+        out.push(("tp_verbunden".into(), connected));
+    }
+    if !out.is_empty() {
+        let text = jsonio::dumps(&Value::Object(out.clone()), None, false);
+        if paths.setting(PLUGINS_SETTING).as_deref() != Some(text.as_str()) {
+            paths.set_setting(PLUGINS_SETTING, Value::str(text));
+        }
+    }
+    out
+}
+
+fn plugin_report_now(paths: &Paths) -> Map {
+    let uptime = started().elapsed();
+    with_seen(|seen| plugin_report(paths, seen, uptime))
+}
+
 /// The fields of the report: pairs cut to the most frequent ones, every
 /// counter at most [`MAX_COUNT`], sorted as 4.12 sorts (`page_usage.outgoing`).
 pub fn outgoing(state: &Value) -> Map {
@@ -1446,9 +1488,38 @@ pub fn spawn_ping(paths: Paths, usage: std::sync::Arc<PageUsage>) {
         loop {
             let facts = facts(&paths, crate::language::current().code());
             let day = today_utc(std::time::SystemTime::now());
-            std::thread::sleep(wait_after(send_if_due(&transport, &usage, &facts, &day)));
+            let mut wait = wait_after(send_if_due(&transport, &usage, &facts, &day));
+            if enabled(&usage.paths) {
+                // Keeps what the plugins did for the next start, also on a day that sends no further report.
+                plugin_report_now(&usage.paths);
+            }
+            // The first look after the plugins had their time: what they did is kept, also in a run shorter than an hour.
+            let uptime = started().elapsed();
+            if uptime < PLUGIN_SETTLE {
+                wait = wait.min(PLUGIN_SETTLE - uptime + Duration::from_secs(1));
+            }
+            for nap in naps(wait) {
+                std::thread::sleep(nap);
+                if enabled(&usage.paths) {
+                    plugin_report_now(&usage.paths);
+                }
+            }
         }
     });
+}
+
+/// The longest stretch of a wait without keeping what the plugins did: a plugin that connects late is kept soon,
+/// also in a run that ends before the next look.
+const KEEP_EVERY: Duration = Duration::from_secs(60);
+
+/// `wait` in stretches of at most [`KEEP_EVERY`].
+fn naps(wait: Duration) -> impl Iterator<Item = Duration> {
+    let mut left = wait;
+    std::iter::from_fn(move || {
+        let nap = left.min(KEEP_EVERY);
+        left -= nap;
+        (!nap.is_zero()).then_some(nap)
+    })
 }
 
 /// Sends the report when today's has not gone out yet; the day is noted and
@@ -1480,7 +1551,7 @@ pub fn send_if_due(transport: &dyn Transport, usage: &PageUsage, facts: &Facts, 
     let base = payload(&usage.version, facts, &state);
     let mut full = base.clone();
     full.extend(new_fields(pause(paths, day), &setup_steps(paths), &state));
-    full.extend(plugin_fields_now());
+    full.extend(plugin_report_now(paths));
     let post = |report: &Map| -> Option<u16> {
         let request = Request {
             method: "POST".into(),

@@ -65,6 +65,7 @@ jobs:
           cargo clippy --release --workspace --locked -- -D warnings
           cargo test --locked -p versekit-gamedata --test no_key
           cargo test --locked -p versekit-app
+          cargo test --locked -p versekit-ui --test monitor_gone
           cargo test --locked -p versekit-core --lib -- updater update_run update_helper update_swap auto_update autostart backup provenance beta
           cargo test --locked -p versekit-streamdeck
           cargo test --locked -p versekit-touchportal

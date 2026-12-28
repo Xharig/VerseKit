@@ -64,8 +64,8 @@ fn blueprints_with_item_and_sources() {
     assert_eq!((maker.code.as_deref(), maker.name.shown()), (Some("BEH"), "Behring"));
 
     // The title fills in the fixed choice and the organisation's name and
-    // names the place the game picks; the reputation adds the faction and
-    // its affinity on success, the loss on failure stays out.
+    // names the place the game picks; the reputation is the share of the
+    // giver on success, its affinity and the loss on failure stay out.
     let contract = Source {
         kind: SourceKind::Contract,
         id: "Hunt_Easy".to_string(),
@@ -89,7 +89,7 @@ fn blueprints_with_item_and_sources() {
         max_reputation: Some(95250),
         shareable: Some(true),
         cooldown: Some(45),
-        reputation_gain: Some(200),
+        reputation_gain: Some(150),
         min_points: None,
         reward_uec: Some(12000),
         chance: Some(0.5),

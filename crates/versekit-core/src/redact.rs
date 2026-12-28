@@ -114,6 +114,42 @@ fn patterns() -> Option<&'static Patterns> {
         .as_ref()
 }
 
+/// The marks a redaction sets. A text redacted once is often redacted again (the error log, then the report):
+/// no name is looked for inside them.
+const MARKS: [&str; 12] = [
+    "<heim>",
+    "<dokumente>",
+    "<eigener-ordner>",
+    "<benutzer>",
+    "<geheim>",
+    "<meldeadresse>",
+    "<SPIELER>",
+    "<SPIELERNR>",
+    "<RECHNER>",
+    "<IP>",
+    "<MAIL>",
+    "<KENNUNG>",
+];
+
+/// `replace` applied to the stretches of `text` between the [`MARKS`], which stay as they are.
+fn outside_marks(text: &str, replace: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(at) = text[from..].find('<').map(|at| from + at) {
+        match MARKS.iter().find(|mark| text[at..].starts_with(**mark)) {
+            Some(mark) => {
+                out.push_str(&replace(&text[done..at]));
+                out.push_str(mark);
+                done = at + mark.len();
+                from = done;
+            }
+            None => from = at + 1,
+        }
+    }
+    out.push_str(&replace(&text[done..]));
+    out
+}
+
 /// A character that belongs to a name or number: `needle` does not stand alone next to it.
 fn name_char(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
@@ -337,7 +373,7 @@ impl Redactor {
             }
         }
         for (rule, mark) in self.rules()? {
-            text = rule.replace_all(&text, NoExpand(mark)).into_owned();
+            text = outside_marks(&text, |part| rule.replace_all(part, NoExpand(mark)).into_owned());
         }
         let text = self.redact_secrets(text)?;
         self.redact_personal(text)
@@ -359,10 +395,11 @@ impl Redactor {
         }
         named.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
         for name in &named {
-            text = replace_word(&text, &ignoring_case(name)?, "<SPIELER>");
+            let rule = ignoring_case(name)?;
+            text = outside_marks(&text, |part| replace_word(part, &rule, "<SPIELER>"));
         }
         for (rule, mark) in self.word_rules()? {
-            text = replace_word(&text, rule, mark);
+            text = outside_marks(&text, |part| replace_word(part, rule, mark));
         }
         let text = p.player_number.replace_all(&text, "${1}<SPIELERNR>]");
         let text = p.player_key.replace_all(&text, "${1}${2}<SPIELERNR>");
@@ -477,6 +514,22 @@ mod tests {
         let mut all = vec![("HOME", home), ("VERSEKIT_HOME", data.as_str())];
         all.extend_from_slice(vars);
         Redactor::new(&Paths::new(Host::new(Flavor::Posix, &all, "/")))
+    }
+
+    /// A user or computer named like a word of a mark (`spieler`, `kennung`) leaves the marks whole, also in the
+    /// second redaction of the same text.
+    #[test]
+    fn a_name_that_is_part_of_a_mark_leaves_the_marks_whole() {
+        for name in ["spieler", "kennung", "rechner", "benutzer", "heim", "mail"] {
+            let r = redactor(&format!("/home/{name}"), &[("HOSTNAME", name)]);
+            let once =
+                r.redact("playerId[2001234567] shopId[917340731320] a@example.com 203.0.113.7 <SPIELER> <RECHNER>");
+            assert_eq!(once, "playerId[<SPIELERNR>] shopId[<KENNUNG>] <MAIL> <IP> <SPIELER> <RECHNER>", "{name}");
+            assert_eq!(r.redact(&once), once, "{name}: again");
+            let line = format!("/home/{name}/x <heim> {name}");
+            let out = r.redact(&line);
+            assert!(out.starts_with("<heim>/x <heim> <") && !out.contains("<<"), "{name}: {out}");
+        }
     }
 
     #[test]

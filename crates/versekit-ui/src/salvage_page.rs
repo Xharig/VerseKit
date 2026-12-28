@@ -1290,7 +1290,7 @@ mod tests {
         // Another ship is fetched; without the net nothing comes and the page says why.
         state.typed = "Anvil Concept".into();
         state.look_up(&ctx);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while state.looking() && std::time::Instant::now() < end {
             state.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1307,7 +1307,7 @@ mod tests {
         state.typed = "Cutlass Black".into();
         state.shown = Shown::Nothing;
         state.job = Some(("Anvil Concept".into(), Job::spawn(&ctx, "salvage-test", || Err(Missing::Unknown))));
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while state.looking() && std::time::Instant::now() < end {
             state.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));

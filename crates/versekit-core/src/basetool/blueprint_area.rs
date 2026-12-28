@@ -304,7 +304,7 @@ impl BlueprintArea {
     }
 
     /// The link (`guid`, else `bt`) for every blueprint that has none yet, and anew for the keys in `again`, through
-    /// `catalog/resolve` (`_resolve`). What the Basetool does not know is asked again after an hour. The links that
+    /// `catalog/resolve` (`_resolve`). What the Basetool does not know is asked again later. The links that
     /// are a `guid` go into `guids`.
     fn resolve(
         conn: &crate::basetool::connection::Connection,
@@ -373,7 +373,7 @@ impl Area for BlueprintArea {
             &server,
             &checked,
             pass.now,
-            feed::RESOLVE_AGAIN,
+            conn.resolve_again(),
         );
         checked.extend(again.iter().map(|key| (key.clone(), pass.now)));
         let resolved = Self::resolve(conn, &local, pass.state, pass.now, &again, &mut guids)?;

@@ -25,7 +25,9 @@
 //! refined good a blueprint asks for by `ResourceType.refinedVersion`, so no list of names is needed.
 //!
 //! The records come from the whole Basetool catalog of p4kx (the places of the containers need the starmap and the
-//! presets together), the link to the refined good and the English names from the game database. The result is kept
+//! presets together), the link to the refined good and the English names from the game database. A preset of placed
+//! containers whose every rock is mined by ship and of one composition (the rock crackers of a station) is a place
+//! too: which rocks it holds comes from the game database, where it lies from the containers of the catalog. The result is kept
 //! as `fundorte-spieldaten.json` in the data folder, once per state of the `Data.p4k`, where the mining data read it
 //! (`versekit_core::mining_data`). Everything of the reading is in this module, so a change of the catalog (p4kx
 //! 0.5, schema 3) touches only it.
@@ -33,11 +35,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use p4kx_dataforge::{DataForge, Value};
+use p4kx_dataforge::{DataForge, Guid, RecordTree, TreeBuilder, Value};
 use serde::Deserialize;
 use versekit_core::jsonio::{self, Newline, Value as Json};
 
 use crate::Error;
+use crate::fields::{component, link, reference, structs, structure};
 use crate::quality_goods::{Keep, archive_stamp, parse_ini};
 
 /// The file in the data folder.
@@ -61,6 +64,14 @@ const JOIN: &str = " · ";
 const MOST_PARENTS: usize = 16;
 /// The type of the starmap object of a star.
 const STAR: &str = "Star";
+/// The type of the records that place different things at the points of a container.
+const MULTI_CONFIG: &str = "SubHarvestableMultiConfigRecord";
+/// The component of an entity that can be mined.
+const MINEABLE: &str = "MineableParams";
+/// The part of the record path of a composition that is mined by ship.
+const SHIP_MINED: &str = "shipmining";
+/// The way of mining of a preset of rocks.
+const SHIP_GROUP: &str = "SpaceShip_Mineables";
 
 /// A `ResourceType` of the game database: a raw material or another good.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,15 +117,89 @@ pub fn goods(forge: &DataForge<'_>, raw_ini: &[u8]) -> Vec<Good> {
     found
 }
 
-/// The goods of the DataForge `bytes`, named from the English `global.ini` `ini`.
+/// A preset of containers that holds nothing but rocks of one composition, mined by ship.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RockPreset {
+    /// The GUID of the preset in lower case.
+    pub guid: String,
+    /// The name of the record.
+    pub name: String,
+    /// The GUID of the composition in lower case.
+    pub composition: String,
+}
+
+/// The record `guid` as a tree.
+fn tree_of<'f>(forge: &'f DataForge<'_>, builder: &mut TreeBuilder<'f>, guid: Guid) -> Option<RecordTree<'f>> {
+    builder.build(&forge.record_by_guid(guid)?).ok()
+}
+
+/// The composition of every rock the preset `tree` can place; `None` as soon as one thing it places is no rock with a
+/// composition, or a link cannot be followed.
+fn compositions_of<'f>(
+    forge: &'f DataForge<'_>,
+    builder: &mut TreeBuilder<'f>,
+    tree: &RecordTree<'f>,
+) -> Option<BTreeSet<String>> {
+    let multi = structure(Some(tree.root()), "multiConfig")?;
+    let mut configs = Vec::new();
+    for tagged in structure(Some(multi), "defaultConfig").into_iter().chain(structs(Some(multi), "taggedConfigs")) {
+        let single = structure(Some(tagged), "subConfig").unwrap_or(tagged);
+        configs.push(reference(Some(single), "subConfigRef")?);
+    }
+    let mut entities = BTreeSet::new();
+    for config in configs {
+        let config = tree_of(forge, builder, config)?;
+        for slot in structs(structure(Some(config.root()), "subConfig"), "subHarvestables") {
+            let entity = slot.field("harvestableEntityClass").and_then(link)?;
+            entities.insert(entity.to_string());
+        }
+    }
+    let mut found = BTreeSet::new();
+    for entity in entities {
+        let entity = tree_of(forge, builder, entity.parse().ok()?)?;
+        let composition = reference(component(&entity, MINEABLE), "composition")?;
+        let path = forge.record_by_guid(composition)?.record_path().ok()?;
+        if !path.to_ascii_lowercase().contains(SHIP_MINED) {
+            return None;
+        }
+        found.insert(composition.to_string().to_ascii_lowercase());
+    }
+    Some(found)
+}
+
+/// The presets of the DataForge `forge` that hold nothing but ship mined rocks of one composition. A preset of
+/// several compositions states no share between them and is left out.
+pub fn rock_presets(forge: &DataForge<'_>) -> Vec<RockPreset> {
+    let mut builder = TreeBuilder::new();
+    let mut found = Vec::new();
+    for record in forge.records() {
+        if record.type_name().ok() != Some(MULTI_CONFIG) {
+            continue;
+        }
+        let Ok(tree) = builder.build(&record) else { continue };
+        let Some(compositions) = compositions_of(forge, &mut builder, &tree) else { continue };
+        let mut compositions = compositions.into_iter();
+        let (Some(composition), None) = (compositions.next(), compositions.next()) else { continue };
+        let name = tree.name();
+        found.push(RockPreset {
+            guid: record.guid().to_string().to_ascii_lowercase(),
+            name: name.split_once('.').map_or(name, |(_, rest)| rest).to_string(),
+            composition,
+        });
+    }
+    found
+}
+
+/// What the places need of the DataForge `bytes`: the goods, named from the English `global.ini` `ini`, and the
+/// presets of rocks.
 ///
 /// # Errors
 ///
 /// [`Error::DataForge`] when the bytes are no readable DataForge.
-pub fn goods_from_dataforge(bytes: &[u8], ini: &[u8]) -> Result<Vec<Good>, Error> {
+pub fn read_dataforge(bytes: &[u8], ini: &[u8]) -> Result<(Vec<Good>, Vec<RockPreset>), Error> {
     let forge = DataForge::open(bytes)
         .map_err(|source| Error::DataForge { entry: "Data\\Game2.dcb".to_string(), source: Box::new(source) })?;
-    Ok(goods(&forge, ini))
+    Ok((goods(&forge, ini), rock_presets(&forge)))
 }
 
 // ------------------------------------------------------------ the catalog
@@ -132,6 +217,19 @@ struct RawCatalog {
     harvestable_locations: Vec<RawLocation>,
     #[serde(default)]
     starmap_objects: Vec<RawObject>,
+    #[serde(default)]
+    loot_containers: Vec<RawContainer>,
+}
+
+/// A placed container with a preset of its own.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawContainer {
+    #[serde(default)]
+    multi_config_guid: String,
+    #[serde(default)]
+    system: String,
+    starmap_object_guid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -312,7 +410,7 @@ fn folded(object: &RawObject, objects: &HashMap<String, &RawObject>) -> Option<S
 
 /// The layout of the names of the points: [`is_current`] reads the archive again where a file has an older one, while
 /// the file stays readable ([`FORMAT`]).
-const NAMING: i64 = 2;
+const NAMING: i64 = 3;
 
 /// Whether `word` is a serial number as the starmap writes them: `#0YX-O7Z`, `BGR-560`, `BRK-127`.
 fn serial(word: &str) -> bool {
@@ -370,17 +468,44 @@ fn mining_groups(preset: &RawPreset) -> Vec<Group> {
     groups
 }
 
-/// Where the raw materials lie, from the Basetool catalog `catalog` (JSON) and the `goods` of the game database.
+/// Where the raw materials lie, from the Basetool catalog `catalog` (JSON) and the `goods` and the `rocks` of the
+/// game database.
 ///
 /// # Errors
 ///
 /// When the bytes are no catalog JSON.
-pub fn build(catalog: &[u8], goods: &[Good]) -> Result<Places, serde_json::Error> {
+pub fn build(catalog: &[u8], goods: &[Good], rocks: &[RockPreset]) -> Result<Places, serde_json::Error> {
     let raw: RawCatalog = serde_json::from_slice(catalog)?;
-    Ok(places_of(&raw, goods))
+    Ok(places_of(&raw, goods, rocks))
 }
 
-fn places_of(raw: &RawCatalog, goods: &[Good]) -> Places {
+/// One place per star system for the points `points` (their names by system folder) that share a preset.
+fn clusters(
+    places: &mut Vec<Place>,
+    points: BTreeMap<String, BTreeSet<String>>,
+    system_of_folder: impl Fn(&str) -> String,
+    template: &str,
+    groups: &[Group],
+) {
+    for (folder, names) in points {
+        let count = names.len();
+        let families: BTreeSet<&str> = names.iter().map(|name| family(name)).collect();
+        let mut written: Vec<String> = families.iter().take(MOST_NAMES).map(|name| (*name).to_string()).collect();
+        if families.len() > MOST_NAMES {
+            written.push(format!("… +{}", families.len() - MOST_NAMES));
+        }
+        places.push(Place {
+            name: written.join(JOIN),
+            system: system_of_folder(&folder),
+            template: template.to_string(),
+            kind: "Cluster".to_string(),
+            points: count,
+            groups: groups.to_vec(),
+        });
+    }
+}
+
+fn places_of(raw: &RawCatalog, goods: &[Good], rocks: &[RockPreset]) -> Places {
     let objects: HashMap<String, &RawObject> = raw.starmap_objects.iter().map(|o| (lower(&o.guid), o)).collect();
     let mut by_class: HashMap<String, &RawObject> = HashMap::new();
     for object in &raw.starmap_objects {
@@ -441,22 +566,23 @@ fn places_of(raw: &RawCatalog, goods: &[Good]) -> Places {
                 points.entry(row.system.clone()).or_default().insert(name);
             }
         }
-        for (folder, names) in points {
-            let count = names.len();
-            let families: BTreeSet<&str> = names.iter().map(|name| family(name)).collect();
-            let mut written: Vec<String> = families.iter().take(MOST_NAMES).map(|name| (*name).to_string()).collect();
-            if families.len() > MOST_NAMES {
-                written.push(format!("… +{}", families.len() - MOST_NAMES));
+        clusters(&mut places, points, system_of_folder, class, &groups);
+    }
+
+    // The containers of a preset of rocks: the starmap objects they hang below. The star itself is no point: it
+    // stands for the containers of the whole system.
+    for rock in rocks {
+        let mut points: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for row in raw.loot_containers.iter().filter(|row| lower(&row.multi_config_guid) == rock.guid) {
+            let object = row.starmap_object_guid.as_deref().and_then(|guid| objects.get(&lower(guid)));
+            let object = object.filter(|object| object.kind.as_deref() != Some(STAR));
+            if let Some(name) = object.and_then(|object| folded(object, &objects)) {
+                points.entry(row.system.clone()).or_default().insert(name);
             }
-            places.push(Place {
-                name: written.join(JOIN),
-                system: system_of_folder(&folder),
-                template: class.to_string(),
-                kind: "Cluster".to_string(),
-                points: count,
-                groups: groups.clone(),
-            });
         }
+        let deposits = vec![Deposit { composition: rock.composition.clone(), share: 1.0 }];
+        let group = Group { name: SHIP_GROUP.to_string(), probability: 1.0, deposits };
+        clusters(&mut places, points, system_of_folder, &rock.name, &[group]);
     }
 
     // The compositions the places use, and the raw materials in them.
@@ -628,8 +754,8 @@ pub fn keep_current(archive: &Path, file: &str) -> Keep {
     keep_current_with(archive, file, || {
         let game = crate::GameData::open_file(archive)?;
         let catalog = game.catalog_all()?;
-        let goods = goods_from_dataforge(&game.dataforge_bytes()?, &game.english_ini_bytes()?)?;
-        build(&catalog, &goods).map_err(|source| Error::Places { source: Box::new(source) })
+        let (goods, rocks) = read_dataforge(&game.dataforge_bytes()?, &game.english_ini_bytes()?)?;
+        build(&catalog, &goods, &rocks).map_err(|source| Error::Places { source: Box::new(source) })
     })
 }
 
@@ -651,7 +777,7 @@ pub fn keep(paths: &versekit_core::paths::Paths) -> Option<Keep> {
 
 #[cfg(test)]
 mod tests {
-    use p4kx_testkit::{DataForgeBuilder, TestRecord, TestStruct, TestType, TestValue};
+    use p4kx_testkit::{DataForgeBuilder, TestInstance, TestRecord, TestStruct, TestType, TestValue};
 
     use super::*;
 
@@ -698,7 +824,7 @@ mod tests {
 
     #[test]
     fn a_raw_material_leads_to_its_refined_good_by_the_link_of_the_game_database() {
-        let goods = goods_from_dataforge(&forge(), &ini()).expect("goods");
+        let goods = read_dataforge(&forge(), &ini()).expect("goods").0;
         let by_name = |name: &str| goods.iter().find(|good| good.name == name).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(goods.len(), 5, "a good without a text stays out");
         assert_eq!(by_name("Iron (Ore)").refined.as_deref(), Some(by_name("Iron").guid.as_str()));
@@ -776,11 +902,11 @@ mod tests {
     }
 
     fn goods_of_forge() -> Vec<Good> {
-        goods_from_dataforge(&forge(), &ini()).expect("goods")
+        read_dataforge(&forge(), &ini()).expect("goods").0
     }
 
     fn built() -> Places {
-        build(catalog().as_bytes(), &goods_of_forge()).expect("places")
+        build(catalog().as_bytes(), &goods_of_forge(), &[]).expect("places")
     }
 
     fn place<'a>(places: &'a Places, name: &str) -> &'a Place {
@@ -835,7 +961,7 @@ mod tests {
                  {{"groupName": "SpaceShip_Mineables", "groups": [], "harvestables": [{{"relativeProbability": 1.0, "harvestable": {{"mineableCompositionGuid": "x"}}}}]}}]}}],
                "harvestableLocations": [{rows}]}}"#
         );
-        let places = build(text.as_bytes(), &[]).unwrap();
+        let places = build(text.as_bytes(), &[], &[]).unwrap();
         let nyx = &places.places[0];
         assert_eq!(nyx.name, "Point 0 · Point 1 · Point 2 · Point 3 · Point 4 · Point 5 · … +3");
         assert_eq!(nyx.points, 9);
@@ -910,12 +1036,125 @@ mod tests {
         let catalog = catalog()
             .replace(r#""en": "MIC L4"}"#, r#""en": "Cluster ABC-123"}"#)
             .replace(r#""en": "MIC L5"}"#, r#""en": "Cluster DEF-456"}"#);
-        let places = build(catalog.as_bytes(), &goods_of_forge()).unwrap();
+        let places = build(catalog.as_bytes(), &goods_of_forge(), &[]).unwrap();
         let cluster = places.places.iter().find(|p| p.template == "HPP_Lagrange_A" && p.system == "Stanton").unwrap();
         assert_eq!(cluster.name.matches("Cluster").count(), 1, "{}", cluster.name);
     }
 
     // ---- the file and its keeping
+
+    // ---- the presets of rocks
+
+    /// A preset (0x100) of two configs, one thing each: `first` and `second` are what they place. The rocks 0x300
+    /// and 0x301 have the composition 0x400, the rock 0x302 has the composition 0x401, which lies at `path`.
+    fn rock_forge(first: u128, second: u128, path: &str) -> Vec<u8> {
+        let class = |name: &str| TestType::Class(name.to_string());
+        let config = |guid: u128, entity: u128| {
+            let slot = TestInstance::new("Slot").value("harvestableEntityClass", TestValue::Reference(entity));
+            let holder =
+                TestInstance::new("Config").value("subHarvestables", TestValue::Array(vec![TestValue::Struct(slot)]));
+            TestRecord::new(guid, "ConfigRecord", format!("ConfigRecord.c{guid}"), "libs/foundry/records/c.xml")
+                .value("subConfig", TestValue::Struct(holder))
+        };
+        let tagged = |config: u128| {
+            let single = TestInstance::new("Single").value("subConfigRef", TestValue::Reference(config));
+            TestValue::Struct(TestInstance::new("Tagged").value("subConfig", TestValue::Struct(single)))
+        };
+        let rock = |guid: u128, composition: u128| {
+            let mineable = TestInstance::new(MINEABLE).value("composition", TestValue::Reference(composition));
+            TestRecord::new(
+                guid,
+                "EntityClassDefinition",
+                format!("EntityClassDefinition.r{guid}"),
+                "libs/foundry/records/r.xml",
+            )
+            .value("Components", TestValue::Array(vec![TestValue::Struct(mineable)]))
+        };
+        let composition = |guid: u128, path: &str| {
+            TestRecord::new(guid, "Composition", format!("Composition.m{guid}"), path.to_string())
+        };
+        let multi =
+            TestInstance::new("Multi").value("taggedConfigs", TestValue::Array(vec![tagged(0x200), tagged(0x201)]));
+        DataForgeBuilder::new()
+            .version(8)
+            .structure(TestStruct::new(MULTI_CONFIG).field("multiConfig", class("Multi")))
+            .structure(TestStruct::new("Multi").array("taggedConfigs", class("Tagged")))
+            .structure(TestStruct::new("Tagged").field("subConfig", class("Single")))
+            .structure(TestStruct::new("Single").field("subConfigRef", TestType::Reference))
+            .structure(TestStruct::new("ConfigRecord").field("subConfig", class("Config")))
+            .structure(TestStruct::new("Config").array("subHarvestables", class("Slot")))
+            .structure(TestStruct::new("Slot").field("harvestableEntityClass", TestType::Reference))
+            .structure(TestStruct::new("Component"))
+            .structure(TestStruct::new(MINEABLE).parent("Component").field("composition", TestType::Reference))
+            .structure(
+                TestStruct::new("EntityClassDefinition")
+                    .array("Components", TestType::StrongPointer("Component".to_string())),
+            )
+            .structure(TestStruct::new("Composition"))
+            .record(
+                TestRecord::new(0x100, MULTI_CONFIG, format!("{MULTI_CONFIG}.Cracker"), "libs/foundry/records/p.xml")
+                    .value("multiConfig", TestValue::Struct(multi)),
+            )
+            .record(config(0x200, first))
+            .record(config(0x201, second))
+            .record(rock(0x300, 0x400))
+            .record(rock(0x301, 0x400))
+            .record(rock(0x302, 0x401))
+            .record(composition(0x400, "libs/foundry/records/mining/asteroidshipmining/a.xml"))
+            .record(composition(0x401, path))
+            .build()
+    }
+
+    #[test]
+    fn a_preset_of_nothing_but_ship_mined_rocks_of_one_composition_is_read() {
+        let read = |second: u128, path: &str| {
+            let bytes = rock_forge(0x300, second, path);
+            rock_presets(&DataForge::open(&bytes).expect("forge"))
+        };
+        let ship = "libs/foundry/records/mining/asteroidshipmining/b.xml";
+        let found = read(0x301, ship);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].name, "Cracker");
+        let bytes = rock_forge(0x300, 0x301, ship);
+        let forge = DataForge::open(&bytes).expect("forge");
+        let rock = forge.records().find(|record| record.name().ok() == Some("Composition.m1024")).expect("record");
+        assert_eq!(found[0].composition, rock.guid().to_string().to_ascii_lowercase());
+        assert!(read(0x302, ship).is_empty(), "two compositions state no share");
+        let only = |path: &str| {
+            let bytes = rock_forge(0x302, 0x302, path);
+            rock_presets(&DataForge::open(&bytes).expect("forge")).len()
+        };
+        assert_eq!(only(ship), 1);
+        assert_eq!(only("libs/foundry/records/mining/fps/b.xml"), 0, "a rock that is not ship mined");
+        assert!(read(0x200, ship).is_empty(), "something that is no rock");
+    }
+
+    #[test]
+    fn the_containers_of_a_preset_of_rocks_are_a_place_of_ship_mining() {
+        let catalog = r#"{"starmapObjects": [
+            {"guid": "s", "className": "NyxStar", "name": {"en": "Nyx"}, "type": "Star", "system": "nyx"},
+            {"guid": "a", "className": "Cracker_001", "name": {"en": "QV Breaker Station"}, "parentGuid": "s"},
+            {"guid": "b", "className": "Cracker_002", "name": {"en": "QV Breaker Station"}, "parentGuid": "s"},
+            {"guid": "d", "className": "Depot", "name": {"en": "Depot"}, "parentGuid": "s"}],
+          "lootContainers": [
+            {"multiConfigGuid": "P1", "system": "nyx", "starmapObjectGuid": "a"},
+            {"multiConfigGuid": "p1", "system": "nyx", "starmapObjectGuid": "b"},
+            {"multiConfigGuid": "p1", "system": "nyx", "starmapObjectGuid": "s"},
+            {"multiConfigGuid": "p1", "system": "nyx", "starmapObjectGuid": null},
+            {"multiConfigGuid": "p2", "system": "nyx", "starmapObjectGuid": "d"}],
+          "mineableElements": [{"guid": "e", "className": "Savrilium_Ore"}],
+          "mineableCompositions": [{"guid": "c", "className": "Rock", "parts": [
+            {"mineableElementGuid": "e", "minPercentage": 2.0, "maxPercentage": 6.0, "probability": 1.0}]}]}"#;
+        let rock = RockPreset { guid: "p1".into(), name: "Cracker".into(), composition: "c".into() };
+        let places = build(catalog.as_bytes(), &[], std::slice::from_ref(&rock)).unwrap();
+        assert_eq!(places.places.len(), 1, "{:?}", places.places);
+        let at = &places.places[0];
+        assert_eq!((at.name.as_str(), at.system.as_str(), at.points), ("QV Breaker Station", "Nyx", 1));
+        assert_eq!(at.groups.len(), 1);
+        assert_eq!(at.groups[0].name, SHIP_GROUP);
+        assert_eq!(at.groups[0].deposits, [Deposit { composition: "c".into(), share: 1.0 }]);
+        assert!(places.compositions.contains_key("c"), "the composition of the rocks is kept");
+    }
 
     fn big_catalog(places: usize) -> String {
         let objects: String = (0..places)
@@ -952,7 +1191,8 @@ mod tests {
         assert_eq!(keep_current_with(&archive, &file, || unreachable!("no archive, no reading")), Keep::NoArchive);
         std::fs::write(&archive, b"p4k").unwrap();
         let many = || {
-            build(big_catalog(MINIMUM).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) })
+            build(big_catalog(MINIMUM).as_bytes(), &goods_of_forge(), &[])
+                .map_err(|s| Error::Places { source: Box::new(s) })
         };
         assert_eq!(keep_current_with(&archive, &file, many), Keep::Written);
         let kept = jsonio::read_json(&file).expect("the file");
@@ -971,11 +1211,12 @@ mod tests {
         );
         // A patch: read again; too few places leave the file as it was; a broken catalog is a failure.
         std::fs::write(&archive, b"patched p4k").unwrap();
-        let few =
-            || build(big_catalog(3).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) });
+        let few = || {
+            build(big_catalog(3).as_bytes(), &goods_of_forge(), &[]).map_err(|s| Error::Places { source: Box::new(s) })
+        };
         assert_eq!(keep_current_with(&archive, &file, few), Keep::TooFew(3));
         assert_eq!(jsonio::read_json(&file).unwrap(), kept);
-        let broken = || build(b"{kaputt", &[]).map_err(|s| Error::Places { source: Box::new(s) });
+        let broken = || build(b"{kaputt", &[], &[]).map_err(|s| Error::Places { source: Box::new(s) });
         assert!(matches!(keep_current_with(&archive, &file, broken), Keep::Failed(_)));
         assert_eq!(jsonio::read_json(&file).unwrap(), kept, "a broken catalog leaves the file");
         assert_eq!(keep_current_with(&archive, &file, many), Keep::Written);

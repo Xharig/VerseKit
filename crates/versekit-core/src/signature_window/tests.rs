@@ -45,11 +45,11 @@ fn the_material_behind_a_signature_is_named_with_the_chunks_up_to_three() {
     let m = mining();
     // 6340 is two Quantainium and one Taranite.
     let text = describe(6340, &m);
-    assert_eq!(text.number, "6,340");
+    assert_eq!(text.number, "6.340");
     assert!(text.material.contains("2× Quantainium") && text.material.contains("1× Taranite"), "{text:?}");
     assert_eq!(text.material.split(" · ").count(), 2);
     assert!(text.known);
-    assert_eq!(text.line(), format!("6,340 → {}", text.material));
+    assert_eq!(text.line(), format!("6.340 → {}", text.material));
     // As 4.12 wrote it: a number no material has is only the number.
     let none = describe_with(1700, &m, false);
     assert_eq!(none.material, "");
@@ -77,8 +77,9 @@ fn the_ground_the_hand_mining_and_the_salvage_have_a_scan_signature_of_their_own
         with_language(lang, || {
             let ten = describe(10_000, &m);
             assert_eq!((ten.material.as_str(), ten.known), (five, true), "{ten:?}");
-            assert_eq!(ten.number, "10,000", "the number is shown all the same");
-            assert_eq!(ten.line(), format!("10,000 → {five}"));
+            let number = if lang == Lang::De { "10.000" } else { "10,000" };
+            assert_eq!(ten.number, number, "the number is shown all the same");
+            assert_eq!(ten.line(), format!("{number} → {five}"));
             assert_eq!(describe(12_000, &m).material, twelve);
             assert_eq!(describe(4_000, &m).material, four_thousand);
             assert_eq!(describe(14_000, &m).material, seven);
@@ -98,7 +99,7 @@ fn the_ground_the_hand_mining_and_the_salvage_have_a_scan_signature_of_their_own
             for number in [1_700, 32_000, 33_000] {
                 let nothing = describe(number, &m);
                 assert_eq!((nothing.material.as_str(), nothing.known), (none, false), "{nothing:?}");
-                assert_eq!(nothing.number, with_thousands(number));
+                assert_eq!(nothing.number, value_text(number));
             }
         });
     }

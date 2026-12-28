@@ -58,6 +58,119 @@ pub struct Terms {
     pub giver: Option<String>,
     /// The English name of a rank the contract asks for that is on no reputation scale any more: nobody can get it.
     pub rank_gone: Option<String>,
+    /// Whether the game data switch the personal cooldown on (`hasPersonalCooldown`); `None` where they do not say.
+    pub personal: Option<bool>,
+    /// The reputation scale of its ranks, by the id of the scale in lower case.
+    pub ladder: Option<String>,
+}
+
+/// The field of an entry that is `true` where the game data switch the personal cooldown of every contract of the
+/// title off: it has none, which is not the same as none being known.
+pub const NO_COOLDOWN: &str = "ohne_warte";
+
+/// The field of an entry with the reputation scale the ranks of every contract of the title are on.
+pub const LADDER: &str = "leiter";
+
+/// `raw` as the name of a rank a player can read: `None` for an empty one and for the record name the game data give a
+/// rank without a name of its own.
+pub fn rank_name(raw: &str) -> Option<&str> {
+    (!raw.is_empty() && !raw.starts_with("ReputationStanding_")).then_some(raw)
+}
+
+/// A rank without a name, by the reputation it starts at.
+pub fn unnamed_rank(reputation: i128, words: &Words) -> String {
+    if reputation < 0 {
+        words.rep_below.to_string()
+    } else {
+        words.rep_from.replace("{n}", &group_digits(reputation, words.separator))
+    }
+}
+
+/// A rank as a page shows it: by its name, else by the reputation it starts at; `None` where neither is known.
+pub fn rank_label(raw: &str, reputation: Option<i64>) -> Option<String> {
+    if let Some(name) = rank_name(raw) {
+        return Some(name.to_string());
+    }
+    let game_language = match crate::language::current() {
+        crate::language::Lang::De => "german_(germany)",
+        crate::language::Lang::En => "english",
+    };
+    reputation.map(|points| unnamed_rank(i128::from(points), &super::texts::words_for(game_language, true)))
+}
+
+/// How long until a contract can be taken again and whether it can, as an entry states it. The lines of the notes and
+/// the contract finder both read it from here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    /// The personal cooldown in minutes, `low` to `high`.
+    pub cooldown: Option<(i64, i64)>,
+    pub cooldown_spread: Option<i64>,
+    /// The game data switch the personal cooldown off.
+    pub none: bool,
+    /// The cooldown after abandoning it, in minutes.
+    pub abandoned: Option<(i64, i64)>,
+    pub abandoned_spread: Option<i64>,
+    /// Whether it can be taken again after abandoning it, and after failing it.
+    pub again_abandoned: Option<bool>,
+    pub again_failed: Option<bool>,
+}
+
+impl Waits {
+    /// The waits of an entry of the table part `angaben`.
+    pub fn of(entry: &Map) -> Waits {
+        let span = |name: &str| {
+            let numbers: Vec<i64> = match get(entry, name)? {
+                Value::Array(list) if !list.is_empty() => {
+                    list.iter().map(|v| number(v).and_then(|n| i64::try_from(n).ok())).collect::<Option<_>>()?
+                }
+                other => vec![i64::try_from(number(other)?).ok()?],
+            };
+            Some((numbers.iter().copied().min()?, numbers.iter().copied().max()?))
+        };
+        let spread = |name: &str| get(entry, name).and_then(number).and_then(|n| i64::try_from(n).ok());
+        Waits {
+            cooldown: span("warte"),
+            cooldown_spread: spread("warte_streuung"),
+            none: flag(entry, NO_COOLDOWN) == Some(true),
+            abandoned: span("warte_abbruch"),
+            abandoned_spread: spread("warte_abbruch_streuung"),
+            again_abandoned: flag(entry, "wieder_abbruch"),
+            again_failed: flag(entry, "wieder_fehlschlag"),
+        }
+    }
+
+    /// `45 minutes (±5)`.
+    fn time(span: (i64, i64), spread: Option<i64>, words: &Words) -> String {
+        let digits = |n: i64| group_digits(i128::from(n), words.separator);
+        let (low, high) = span;
+        let amount = if low == high { digits(high) } else { format!("{}–{}", digits(low), digits(high)) };
+        let unit = if low == 1 && high == 1 { words.minute } else { words.minutes };
+        let spread = spread.map_or_else(String::new, |s| format!(" (±{})", digits(s)));
+        format!("{amount} {unit}{spread}")
+    }
+
+    /// `Cooldown: 45 minutes`, where there is a personal cooldown.
+    pub fn cooldown_line(&self, words: &Words) -> Option<String> {
+        self.cooldown.map(|span| format!("{}: {}", words.cooldown, Self::time(span, self.cooldown_spread, words)))
+    }
+
+    /// `Cooldown after abandoning: 1 minute (±1)`.
+    pub fn abandoned_line(&self, words: &Words) -> Option<String> {
+        self.abandoned
+            .map(|span| format!("{}: {}", words.cooldown_abandoned, Self::time(span, self.abandoned_spread, words)))
+    }
+
+    /// `Again: after abandoning No, after failing No`.
+    pub fn again_line(&self, words: &Words) -> Option<String> {
+        let again: Vec<String> =
+            [(words.after_abandoning, self.again_abandoned), (words.after_failing, self.again_failed)]
+                .into_iter()
+                .filter_map(|(when, value)| {
+                    value.map(|yes| format!("{when} {}", if yes { words.yes } else { words.no }))
+                })
+                .collect();
+        (!again.is_empty()).then(|| format!("{}: {}", words.again, again.join(", ")))
+    }
 }
 
 /// The field of an entry with the faction that gives every contract of the title.
@@ -178,6 +291,14 @@ fn entry_of(list: &[&Terms]) -> Map {
     {
         entry.push((GIVER.to_string(), Value::str(first)));
     }
+    if list.iter().all(|t| t.personal == Some(false)) {
+        entry.push((NO_COOLDOWN.to_string(), Value::Bool(true)));
+    }
+    if let Some(Some(first)) = list.first().map(|t| t.ladder.as_deref())
+        && list.iter().all(|t| t.ladder.as_deref() == Some(first))
+    {
+        entry.push((LADDER.to_string(), Value::str(first)));
+    }
     let mut texts: Vec<Value> = Vec::new();
     for text in list.iter().filter_map(|t| t.description.as_deref()).map(key).filter(|t| !t.is_empty()) {
         if !texts.iter().any(|known| known.as_str() == Some(text.as_str())) {
@@ -210,11 +331,6 @@ fn amount(value: &Value, words: &Words) -> Option<String> {
         }
         other => number(other).map(|n| group_digits(n, words.separator)),
     }
-}
-
-fn minutes(value: &Value, words: &Words) -> Option<String> {
-    let unit = if matches!(number(value), Some(1)) { words.minute } else { words.minutes };
-    Some(format!("{} {unit}", amount(value, words)?))
 }
 
 fn get<'a>(entry: &'a Map, name: &str) -> Option<&'a Value> {
@@ -258,11 +374,13 @@ pub fn base_payout(entry: &Map, words: &Words) -> Vec<String> {
 pub fn lines(entry: &Map, words: &Words, skip_known: bool) -> Vec<String> {
     let mut out = Vec::new();
     let yes_no = |value: bool| if value { words.yes } else { words.no };
-    let rank = |rank_name: &str, rep_name: &str, label: &str, needs_some: bool| {
-        let rank = get(entry, rank_name).and_then(Value::as_str).filter(|r| !r.is_empty())?;
-        let rep = get(entry, rep_name).and_then(number)?;
-        (!needs_some || rep > 0)
-            .then(|| format!("<EM4># {label}: {rank} ({} XP)</EM4>", group_digits(rep, words.separator)))
+    let rank = |name_field: &str, rep_field: &str, label: &str, needs_some: bool| {
+        let rank = get(entry, name_field).and_then(Value::as_str).filter(|r| !r.is_empty())?;
+        let rep = get(entry, rep_field).and_then(number)?;
+        (!needs_some || rep > 0).then(|| match rank_name(rank) {
+            Some(rank) => format!("<EM4># {label}: {rank} ({} XP)</EM4>", group_digits(rep, words.separator)),
+            None => format!("<EM4># {label}: {}</EM4>", unnamed_rank(rep, words)),
+        })
     };
     if !skip_known {
         out.extend(rank("rang", "rep", words.rep_min, true));
@@ -270,18 +388,17 @@ pub fn lines(entry: &Map, words: &Words, skip_known: bool) -> Vec<String> {
     }
     // Also in a blueprint block, which names ranks but not that one of them is gone.
     if let Some(gone) = get(entry, RANK_GONE).and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        out.push(format!("<EM4># {}: {gone}</EM4>", words.rank_gone));
+        out.push(match rank_name(gone) {
+            Some(gone) => format!("<EM4># {}: {gone}</EM4>", words.rank_gone),
+            None => format!("<EM4># {}</EM4>", words.rank_gone),
+        });
     }
-    let spread = |name: &str| {
-        get(entry, &format!("{name}_streuung"))
-            .and_then(number)
-            .map_or_else(String::new, |s| format!(" (±{})", group_digits(s, words.separator)))
-    };
-    if !skip_known && let Some(text) = get(entry, "warte").and_then(|v| minutes(v, words)) {
-        out.push(format!("# {}: {text}{}", words.cooldown, spread("warte")));
+    let waits = Waits::of(entry);
+    if !skip_known && let Some(line) = waits.cooldown_line(words) {
+        out.push(format!("# {line}"));
     }
-    if let Some(text) = get(entry, "warte_abbruch").and_then(|v| minutes(v, words)) {
-        out.push(format!("# {}: {text}{}", words.cooldown_abandoned, spread("warte_abbruch")));
+    if let Some(line) = waits.abandoned_line(words) {
+        out.push(format!("# {line}"));
     }
     if !skip_known && let Some(text) = payout(entry, words) {
         out.push(format!("# {}: {text} aUEC", words.payout));
@@ -292,12 +409,8 @@ pub fn lines(entry: &Map, words: &Words, skip_known: bool) -> Vec<String> {
     if !skip_known && let Some(value) = flag(entry, "teilbar") {
         out.push(format!("# {}: {}", words.shareable, yes_no(value)));
     }
-    let again: Vec<String> = [(words.after_abandoning, "wieder_abbruch"), (words.after_failing, "wieder_fehlschlag")]
-        .into_iter()
-        .filter_map(|(when, name)| flag(entry, name).map(|value| format!("{when} {}", yes_no(value))))
-        .collect();
-    if !again.is_empty() {
-        out.push(format!("# {}: {}", words.again, again.join(", ")));
+    if let Some(line) = waits.again_line(words) {
+        out.push(format!("# {line}"));
     }
     out
 }
@@ -352,6 +465,8 @@ mod tests {
             reward_base: None,
             giver: None,
             rank_gone: None,
+            personal: None,
+            ladder: None,
         }
     }
 

@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-flight.schema.json",
+  "title": "Trade-route flight",
+  "description": "The trade route the member flies; there is at most one across the website and every client. Names are display text; compare by id.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The flight's id; every write to the flight names it."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "What it was started from: COMPUTED, SAVED, UNIT, SHARED or MISSION. Read a value you do not know as UNKNOWN."
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it started."
+    },
+    "lastWriteAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it was changed last, on any channel. A flight without a write for 7 days ends as EXPIRED."
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Twice the index of the stop the convoy is at; one more on the leg after that stop."
+    },
+    "stepCounter": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The counter of the steps, on and back; echo it to move the convoy."
+    },
+    "routeCounter": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The counter of stops, plan, marks and edits; echo it to edit, mark, undo, redo or end the flight."
+    },
+    "request": {
+      "$ref": "trade-route-request.schema.json",
+      "description": "The request of the route, every reference by `bt`. It can be sent again unless `frozenShipValues` is true."
+    },
+    "frozenShipValues": {
+      "type": "boolean",
+      "description": "Whether some ship counts with the hold, drive and box sizes it was shared with. `request` cannot carry them; an edit step on the flight keeps them."
+    },
+    "ships": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "trade-route-job.schema.json#/$defs/jobShip"
+      },
+      "description": "What it counts with for each ship, frozen at the start."
+    },
+    "route": {
+      "$ref": "trade-route-job.schema.json#/$defs/route",
+      "description": "The whole route: what is done as it was, the rest as planned. Its index is 0."
+    },
+    "dataVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "The data version the rest was planned with."
+    },
+    "dataAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the prices of that data were last synced; absent once other data is in force, or when nobody knows."
+    },
+    "pricesChanged": {
+      "type": "boolean",
+      "description": "Whether newer data waits; nothing is planned anew by itself."
+    },
+    "loadingJobs": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/loadingJob"
+      },
+      "description": "Every purchase and sale of a ship at a stop, in flying order."
+    },
+    "shipStates": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/shipState"
+      },
+      "description": "How each ship stands, in the order of the ships."
+    },
+    "earned": {
+      "type": "integer",
+      "description": "The margin of the ticked sales, in aUEC."
+    },
+    "planned": {
+      "type": "integer",
+      "description": "The margin of the sales still to come, in aUEC."
+    },
+    "aboardValue": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What the cargo aboard cost, in aUEC."
+    },
+    "undoSteps": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many edits since the last tick can be undone."
+    },
+    "redoSteps": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many undone edits can be repeated."
+    },
+    "change": {
+      "oneOf": [
+        {
+          "$ref": "trade-route-job.schema.json#/$defs/change"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the re-plan of this very write changed; null without one and on every read."
+    }
+  },
+  "required": [
+    "id",
+    "source",
+    "startedAt",
+    "lastWriteAt",
+    "step",
+    "stepCounter",
+    "routeCounter",
+    "request",
+    "frozenShipValues",
+    "ships",
+    "route",
+    "dataVersion",
+    "pricesChanged",
+    "loadingJobs",
+    "shipStates",
+    "earned",
+    "planned",
+    "aboardValue",
+    "undoSteps",
+    "redoSteps",
+    "change"
+  ],
+  "$defs": {
+    "loadingJob": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Its id; a tick names it."
+        },
+        "stop": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the stop."
+        },
+        "ship": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the ship."
+        },
+        "commodity": {
+          "$ref": "trade-route-job.schema.json#/$defs/named",
+          "description": "The commodity."
+        },
+        "side": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "PURCHASE or SALE. Read a value you do not know as UNKNOWN."
+        },
+        "plannedScu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The planned quantity, in SCU."
+        },
+        "plannedPrice": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The planned price of one SCU, in aUEC."
+        },
+        "actualScu": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "What was traded, in SCU; null while nobody ticked it."
+        },
+        "actualPrice": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The actual price of one SCU, in aUEC; null while nobody ticked it."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its counter; echo it to tick or untick."
+        }
+      },
+      "required": [
+        "id",
+        "stop",
+        "ship",
+        "commodity",
+        "side",
+        "plannedScu",
+        "plannedPrice",
+        "actualScu",
+        "actualPrice",
+        "version"
+      ]
+    },
+    "shipState": {
+      "type": "object",
+      "properties": {
+        "cash": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The aUEC at hand; null for unlimited cash."
+        },
+        "aboard": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/cargo"
+          },
+          "description": "Its cargo."
+        },
+        "gone": {
+          "type": "boolean",
+          "description": "Whether the member no longer has the hangar ship."
+        },
+        "valuesChanged": {
+          "type": "boolean",
+          "description": "Whether the ship has other values today than the flight counts with."
+        }
+      },
+      "required": [
+        "cash",
+        "aboard",
+        "gone",
+        "valuesChanged"
+      ]
+    },
+    "cargo": {
+      "type": "object",
+      "properties": {
+        "commodity": {
+          "$ref": "trade-route-job.schema.json#/$defs/named",
+          "description": "The commodity."
+        },
+        "scu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much, in SCU."
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "What it cost, in aUEC."
+        }
+      },
+      "required": [
+        "commodity",
+        "scu",
+        "value"
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "stopOverheads": {
+    "spaceStation": 10,
+    "city": 20,
+    "outpost": 10,
+    "other": 10
+  },
+  "convoySurcharges": {
+    "spaceStation": 2,
+    "city": 2,
+    "outpost": 2,
+    "other": 2
+  }
+}

@@ -52,7 +52,7 @@ pub fn enter(paths: &Paths, change: telemetry::Change, now: i64) -> bool {
         errors::record("finanzen.auftragslog_nachlese", &e);
     }
     let contracts = crate::statistics_page::completed_contracts(
-        &mission_log::load(paths),
+        &mission_log::load_own(paths),
         &contract_rewards::Rewards::load_kept(paths),
     );
     let mut steps = telemetry::steps(paths);

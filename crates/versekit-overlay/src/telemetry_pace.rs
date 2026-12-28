@@ -119,6 +119,7 @@ fn picture(shown: &Shown, state: &State, now: Instant) -> u64 {
             match tile.gauge {
                 Some(Gauge::Fill { share, tone }) => (1u8, (share * RING_STEPS).round() as i32, tone).hash(&mut h),
                 Some(Gauge::Range { at, .. }) => (2u8, (at * RING_STEPS).round() as i32).hash(&mut h),
+                Some(Gauge::Lamp { tone }) => (3u8, tone).hash(&mut h),
                 None => 0u8.hash(&mut h),
             }
         }

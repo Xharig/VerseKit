@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Copies of crates from crates.io with a fix that has no release yet (see [patch.crates-io]).
+exclude = ["vendor"]
 
 [workspace.package]
-version = "5.13.2"
+version = "5.14.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
@@ -111,3 +113,9 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# winit 0.30.13 unwraps what Windows says about a monitor and ends the program when the monitor is
+# gone between two calls (rust-windowing/winit#3102, no release with a fix). The copy is the one of
+# crates.io but for what vendor/winit/VERSEKIT.md lists; its licence is vendor/winit/LICENSE.
+[patch.crates-io]
+winit = { path = "vendor/winit" }

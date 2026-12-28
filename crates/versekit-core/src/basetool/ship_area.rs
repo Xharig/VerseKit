@@ -283,8 +283,11 @@ impl ShipArea {
         // A ship type the Basetool folded into another: the same ship carries the other type now. Taken over only
         // when the catalog agrees; the hangar entries resolved to the old type count for the new one.
         let mut merged_types = text_map(sub, MERGED_TYPES);
-        for (old, new) in ship_sync::type_changes(&before, &server) {
-            if feed::confirms_merge(pass.conn, "SHIP_TYPE", &old, &new)? {
+        let changes: Vec<(String, String)> = ship_sync::type_changes(&before, &server).into_iter().collect();
+        let pairs: Vec<(&str, &str)> = changes.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
+        let confirmed = feed::confirms_merges(pass.conn, "SHIP_TYPE", &pairs)?;
+        for ((old, new), confirmed) in changes.into_iter().zip(confirmed) {
+            if confirmed {
                 for target in merged_types.values_mut().filter(|t| t.to_lowercase() == old.to_lowercase()) {
                     *target = new.clone();
                 }
@@ -298,6 +301,39 @@ impl ShipArea {
                 Value::Object(merged_types.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()),
             );
         }
+        // A merged double was the linked one: the entry that stayed goes by its identifier, so the link stays as
+        // it is over there.
+        let links = ShipState::from_value(&Value::Object(sub.clone())).links;
+        let linked = |id: &str| {
+            links.get(id).is_some_and(|ship| server.contains_key(ship))
+                || server.values().any(|ship| ship.get("externalId").and_then(Value::as_str) == Some(id))
+        };
+        let mut adopted: Vec<String> = Vec::new();
+        pass.apply_local(|| {
+            let _lock = hangar::lock();
+            if let Some(mut data) = hangar::load_checked(&path)
+                && hangar::edit_ships(&mut data, |ships| {
+                    let mut changed = false;
+                    for entry in ships.iter_mut() {
+                        if linked(&ship_sync::external_id(entry)) {
+                            continue;
+                        }
+                        if let Some(id) = hangar::double_ids(entry).into_iter().find(|id| linked(id)) {
+                            map_set(entry, hangar::SYNC_ID, Value::str(id.as_str()));
+                            adopted.push(id);
+                            changed = true;
+                        }
+                    }
+                    changed
+                })
+            {
+                hangar::save(&path, &mut data);
+            }
+        });
+        // What the double last saw of the name says nothing about this entry: a name it lacks comes in.
+        let mut names_seen = take_object(sub, "baseline_name");
+        names_seen.retain(|(ext, _)| !adopted.contains(ext));
+        put_object(sub, "baseline_name", names_seen);
         // One read, no check before it: a file that cannot be read now must not count as an empty hangar.
         let Some(data) = hangar::load_checked(&path) else { return Err(store_busy("hangar unreadable")) };
         let names = own_ship_names(pass.paths, &data);
@@ -343,7 +379,14 @@ impl ShipArea {
         put_object(sub, NOT_HOLDABLE, closed);
         put_object(sub, "resolved", cache);
         let resolved: BTreeMap<String, String> = found?.into_iter().collect();
-        let state = ShipState::from_value(&Value::Object(sub.clone()));
+        let mut state = ShipState::from_value(&Value::Object(sub.clone()));
+        // The identifiers of merged doubles are no ships removed here: what hangs on them over there stays.
+        let doubles: BTreeSet<String> = hangar::ships(&data)
+            .iter()
+            .flat_map(|entry| hangar::double_ids(entry))
+            .filter(|id| !local.contains_key(id))
+            .collect();
+        state.kept.extend(doubles.iter().cloned());
         let mut result = ship_sync::plan(&local, &resolved, &server, &state);
         // No ship of a type nobody may hold is made: the Basetool would refuse it.
         let not_made: Vec<String> = result.create.iter().filter(|e| held_back.contains(*e)).cloned().collect();
@@ -464,7 +507,7 @@ impl ShipArea {
         let old_pending: BTreeSet<String> = texts(sub, "pending_removals").into_iter().collect();
         let pending: BTreeSet<String> = old_pending
             .difference(&done)
-            .filter(|ext| links.get(*ext).is_some_and(|id| server.contains_key(id)))
+            .filter(|ext| links.get(*ext).is_some_and(|id| server.contains_key(id)) && !doubles.contains(*ext))
             .cloned()
             .collect();
         let old_overrides: BTreeSet<String> = texts(sub, "overrides").into_iter().collect();
@@ -488,7 +531,7 @@ impl ShipArea {
                 && resolved.get(ext).is_some_and(|bt| held_types.contains(bt))
         };
         let removed_elsewhere: Vec<String> =
-            elsewhere.difference(&created).filter(|ext| !type_held(ext)).cloned().collect();
+            elsewhere.difference(&created).filter(|ext| !type_held(ext) && !doubles.contains(*ext)).cloned().collect();
         let overrides: BTreeSet<String> = overrides.into_iter().filter(|ext| !type_held(ext)).collect();
         let local_removed: Map = result
             .local_removed

@@ -266,9 +266,10 @@ fn missing_icons(file: &str, text: &str, known: &[String]) -> Vec<String> {
 }
 
 fn icon_set() -> Vec<String> {
-    let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("tools").join("symbol-vorlagen");
-    fs::read_dir(&set)
-        .expect("Symbolsatz")
+    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("tools");
+    ["symbol-vorlagen", "symbol-eigene"]
+        .iter()
+        .flat_map(|set| fs::read_dir(tools.join(set)).expect("Symbolsatz"))
         .filter_map(Result::ok)
         .filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned()))
         .collect()
@@ -775,16 +776,59 @@ fn reads_a_name(code: &str) -> bool {
     })
 }
 
+/// The words a list of names goes by.
+const NAME_LIST_WORDS: [&str; 9] =
+    ["names", "ships", "goods", "shops", "terminals", "materials", "contracts", "stations", "blueprints"];
+
+/// Whether `code` glues names into one text: it joins something and reads a name or a list of names.
+fn joins_names(code: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let list = NAME_LIST_WORDS.iter().any(|word| {
+        code.match_indices(word).any(|(at, _)| {
+            !code[..at].chars().next_back().is_some_and(part) && !code[at + word.len()..].starts_with(part)
+        })
+    });
+    code.contains(".join(") && (list || reads_a_name(code))
+}
+
+/// Each `let <value> = …;` of `code`, with its place and whether it glues names into one text.
+fn let_values(code: &str) -> Vec<(usize, &str, bool)> {
+    code.match_indices("let ")
+        .filter_map(|(at, _)| {
+            let statement = &code[at + 4..];
+            let statement = &statement[..statement.find(';').unwrap_or(statement.len())];
+            let (value, made) = statement.split_once('=')?;
+            let value = value.trim().trim_start_matches("mut ").split(':').next()?.trim();
+            let plain = !value.is_empty() && value.chars().all(|c| c.is_alphanumeric() || c == '_');
+            plain.then(|| (at, value, !made.contains('{') && joins_names(&without_strings(made))))
+        })
+        .collect()
+}
+
+/// Whether `code` reads `value` as a whole word.
+fn reads_value(code: &str, value: &str) -> bool {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == value)
+}
+
 /// The labels of `text` that draw a name without a link, as `file\targuments`. A name goes through
-/// `links::name_link` or `links::name_link_text`; a text put together before the label is not seen.
+/// `links::name_link` or `links::name_link_text`; names joined into one text count too, as none of them can
+/// be a link there.
 fn names_without_link(file: &str, text: &str) -> Vec<String> {
     let code: String =
         text.lines().map(|line| comment_start(line).map_or(line, |at| &line[..at])).collect::<Vec<_>>().join("\n");
     let mut found = Vec::new();
+    let values = let_values(&code);
     for call in [".label(", "Label::new("] {
         for (at, _) in code.match_indices(call) {
             let drawn = arguments(&code, at + call.len() - 1).join(", ");
-            if reads_a_name(&without_strings(&drawn)) && !drawn.contains("name_link") {
+            let bare = without_strings(&drawn);
+            // Of the values of one name the last one before the label is the one it draws.
+            let glued = |(_, value, _): &&(usize, &str, bool)| {
+                let last = values.iter().rev().find(|(place, other, _)| *place < at && other == value);
+                last.is_some_and(|(_, _, glued)| *glued) && reads_value(&bare, value)
+            };
+            let names = reads_a_name(&bare) || joins_names(&bare) || values.iter().any(|v| glued(&v));
+            if names && !drawn.contains("name_link") {
                 found.push(format!("{file}\t{}", drawn.split_whitespace().collect::<Vec<_>>().join(" ")));
             }
         }
@@ -820,6 +864,10 @@ fn the_name_scan_finds_a_name_without_link() {
         "row.label(RichText::new(&ship.name).strong());",
         "ui.add(egui::Label::new(\n    RichText::new(name),\n));",
         "head.label(widgets::bold(head, ship.ship.clone(), body));",
+        "row.label(sub(scheme, names.join(\", \")));",
+        "row.label(ships.iter().cloned().collect::<Vec<_>>().join(\" · \"));",
+        "let list = blueprints.join(\", \");\nrow.label(sub(scheme, list));",
+        "let line: String = rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(\", \");\nui.label(line);",
     ] {
         assert_eq!(names_without_link("x.rs", bare).len(), 1, "nicht gefunden: {bare}");
     }
@@ -828,6 +876,9 @@ fn the_name_scan_finds_a_name_without_link() {
         "row.label(t(\"s_wik_name\"));",
         "row.label(sub(scheme, entry.name()));",
         "row.label(shown); // the name",
+        "row.label(systems.join(\", \"));",
+        "let line = names.join(\", \");\nsave(line);\nlet line = step();\nrow.label(line);",
+        "let list = parts.join(\" · \");\nrow.label(list);",
         "row.label(versekit_core::ship::count(n));",
     ] {
         assert!(names_without_link("x.rs", fine).is_empty(), "Fehlalarm: {fine}");
@@ -848,6 +899,7 @@ fn ui_program_sources() -> Vec<(String, String)> {
                 let text = fs::read_to_string(&path).expect("Quelltext");
                 let test_only = [
                     "sample/real_data.rs",
+                    "sample/blueprint_numbers.rs",
                     "sample/english.rs",
                     "sample/trade_pages.rs",
                     "sample/ship_plan.rs",
@@ -862,6 +914,7 @@ fn ui_program_sources() -> Vec<(String, String)> {
                     "flugbuch_page/tests.rs",
                     "finance_page/tests.rs",
                     "wikelo_page/tests.rs",
+                    "mining_page/one_source_tests.rs",
                 ];
                 if test_only.contains(&name.as_str()) {
                     continue;
@@ -1391,4 +1444,171 @@ fn the_sending_scan_finds_a_network_call() {
     for fine in ["// reqwest only in a comment", "let path = paths.app_file(FILE);", "ui.ctx().copy_text(text);"] {
         assert!(sending_lines("x.rs", fine).is_empty(), "Fehlalarm: {fine}");
     }
+}
+
+/// The calls that walk the process list of the system, at once or through the game state.
+const ASKS_THE_PROCESS_LIST: [&str; 17] = [
+    "game_process",
+    "game_process_seen",
+    "game_process_of",
+    "run_state",
+    "not_quiet",
+    "check_quiet",
+    "just_ended",
+    "running_reason",
+    "may_read",
+    "may_read_installed",
+    "may_read_archive",
+    "wait_reason",
+    "app_run",
+    "app_installed",
+    "running_processes",
+    "processes_of",
+    "touchportal::installed",
+];
+
+/// Where the window may ask: in a thread of its own, at a click that writes or deletes (there the answer has to be
+/// fresh), after a change that failed, or once before the first frame. Nothing that draws a frame.
+const MAY_ASK: [(&str, &str, &str); 18] = [
+    ("game_look.rs", "game_process_of", "game_process"),
+    ("axes_page.rs", "read_look", "check_quiet"),
+    ("joysticks_page.rs", "read_look", "check_quiet"),
+    ("joysticks_carry.rs", "failed", "check_quiet"),
+    ("grafik_page.rs", "store", "run_state"),
+    ("grafik_page.rs", "store_side", "run_state"),
+    ("grafik_page.rs", "store_side", "just_ended"),
+    ("shader_page.rs", "blocked", "run_state"),
+    ("shader_page.rs", "blocked", "just_ended"),
+    ("setup_wizard.rs", "open_short_if_needed", "run_state"),
+    ("streamdeck_page.rs", "game_not_quiet", "not_quiet"),
+    ("streamdeck_page.rs", "ask_profiles", "app_run"),
+    ("streamdeck_page.rs", "consent_part", "app_installed"),
+    ("streamdeck_page.rs", "keep_counting", "check_quiet"),
+    ("streamdeck_page.rs", "keep_counting", "not_quiet"),
+    ("streamdeck_page.rs", "set_up", "app_installed"),
+    ("streamdeck_page.rs", "set_up", "app_run"),
+    ("touchportal.rs", "touch_portal_there", "touchportal::installed"),
+];
+
+/// The name of the function a line stands in: the nearest `fn` above it.
+fn function_of<'a>(lines: &[&'a str], at: usize) -> &'a str {
+    lines[..=at]
+        .iter()
+        .rev()
+        .find_map(|line| {
+            let line = line.trim_start();
+            let rest = line.split_once("fn ").filter(|(head, _)| head.is_empty() || head.ends_with(' '))?.1;
+            rest.split(['(', '<']).next()
+        })
+        .unwrap_or("")
+}
+
+/// `(file, function, call)` of every call of `text` that walks the process list, outside its test items.
+fn process_list_calls(file: &str, text: &str) -> Vec<(String, String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let tests = test_lines(text);
+    let file = file.replace('\\', "/");
+    let name = file.rsplit('/').next().unwrap_or(&file).to_string();
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if tests[at] || line.trim_start().starts_with("//") {
+            continue;
+        }
+        let code = &line[..comment_start(line).unwrap_or(line.len())];
+        for call in ASKS_THE_PROCESS_LIST {
+            let open = format!("{call}(");
+            for (from, _) in code.match_indices(&open) {
+                let before = &code[..from];
+                if before.ends_with(part) || before.ends_with("fn ") {
+                    continue;
+                }
+                found.push((name.clone(), function_of(&lines, at).to_string(), call.to_string()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn nothing_that_draws_asks_the_process_list() {
+    let all = workspace_sources();
+    let ui: Vec<(String, String)> =
+        all.into_iter().filter(|(file, _)| file.replace('\\', "/").contains("versekit-ui/src/")).collect();
+    assert!(ui.len() > 50, "the sources of the window are found: {}", ui.len());
+    let test_files = declared_test_files(&ui);
+    let mut unwanted: Vec<_> = ui
+        .iter()
+        .filter(|(file, _)| !test_files.contains(&file.replace('\\', "/")))
+        .flat_map(|(file, text)| process_list_calls(file, text))
+        .filter(|(file, function, call)| !MAY_ASK.contains(&(file.as_str(), function.as_str(), call.as_str())))
+        .collect();
+    unwanted.sort();
+    assert!(
+        unwanted.is_empty(),
+        "these ask the process list: a frame must not wait for it, use the shared look (`game_look`) {unwanted:#?}"
+    );
+}
+
+#[test]
+fn the_process_list_scan_finds_a_question_of_a_frame() {
+    let program = "fn show(ui: &mut Ui) {\n    let running = game_start::game_process();\n}\n";
+    let found = process_list_calls("x/sample.rs", program);
+    assert_eq!(found, [("sample.rs".to_string(), "show".to_string(), "game_process".to_string())]);
+    let comment = "fn show() {\n    // game_start::game_process() would be wrong here\n}\n";
+    assert!(process_list_calls("sample.rs", comment).is_empty());
+}
+
+/// Every place that opens or folds a group of the menu, by its line. A jump folds only through `fold_after_jump`,
+/// which asks the switch of the page General.
+const SETS_A_MENU_GROUP: [(&str, &str); 4] = [
+    ("sample.rs", "widgets::set_nav_section_open(ctx, &t(group), false);"),
+    ("sample.rs", "widgets::set_nav_section_open(ctx, &t(NAV[g].0), true);"),
+    ("sample.rs", "widgets::set_nav_section_open(row.ctx(), &t(group), !self.nav_folded);"),
+    ("sample.rs", "widgets::set_nav_section_open(&ctx, &t(group), false);"),
+];
+
+/// `(file, line)` of every call of `text` that opens or folds a menu group, outside its test items.
+fn menu_group_calls(file: &str, text: &str) -> Vec<(String, String)> {
+    let tests = test_lines(text);
+    let file = file.replace('\\', "/");
+    let name = file.rsplit('/').next().unwrap_or(&file).to_string();
+    text.lines()
+        .enumerate()
+        .filter(|(at, line)| {
+            let line = line.trim();
+            !tests[*at]
+                && !line.starts_with("//")
+                && line.contains("set_nav_section_open(")
+                && !line.contains("fn set_nav_section_open(")
+        })
+        .map(|(_, line)| (name.clone(), line.trim().to_string()))
+        .collect()
+}
+
+#[test]
+fn a_jump_folds_a_menu_group_only_through_the_switch() {
+    let ui: Vec<(String, String)> = workspace_sources()
+        .into_iter()
+        .filter(|(file, _)| file.replace('\\', "/").contains("versekit-ui/src/"))
+        .collect();
+    let test_files = declared_test_files(&ui);
+    let mut found: Vec<(String, String)> = ui
+        .iter()
+        .filter(|(file, _)| !test_files.contains(&file.replace('\\', "/")))
+        .flat_map(|(file, text)| menu_group_calls(file, text))
+        .collect();
+    found.sort();
+    let mut allowed: Vec<(String, String)> =
+        SETS_A_MENU_GROUP.iter().map(|(file, line)| (file.to_string(), line.to_string())).collect();
+    allowed.sort();
+    assert_eq!(found, allowed, "a jump folds a group with `fold_after_jump`, which asks the switch");
+}
+
+#[test]
+fn the_menu_group_scan_finds_a_jump_that_folds_by_itself() {
+    let program = "fn jump(ctx: &Context) {\n    widgets::set_nav_section_open(ctx, &t(own), false);\n}\n";
+    let found = menu_group_calls("x/sample.rs", program);
+    assert_eq!(found.len(), 1);
+    assert!(!SETS_A_MENU_GROUP.contains(&(found[0].0.as_str(), found[0].1.as_str())));
 }

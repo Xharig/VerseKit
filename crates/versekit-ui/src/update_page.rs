@@ -261,6 +261,8 @@ pub struct Facts<'a> {
     /// Blueprints known, and how many of them the player has.
     pub known: usize,
     pub have: usize,
+    /// Another account than the own one whose blueprints `have` counts; `None`: the own ones.
+    pub account: Option<&'a str>,
     pub folder: &'a str,
     /// The stage of updating.
     pub stage: Stage,
@@ -890,10 +892,13 @@ fn about_card(ui: &mut Ui, scheme: &Scheme, facts: &Facts<'_>) {
         ui.add_space(6.0);
         let known = facts.known.to_string();
         let have = facts.have.to_string();
-        for (label, shown) in [(t("s_ub_bekannt"), known.as_str()), (t("s_ub_davon"), have.as_str())] {
+        for (label, shown, whose) in
+            [("s_ub_bekannt", known.as_str(), None), ("s_ub_davon", have.as_str(), facts.account)]
+        {
             ui.horizontal_wrapped(|row| {
-                row.label(RichText::new(label).color(color(scheme.sub)));
+                row.label(RichText::new(t(label)).color(color(scheme.sub)));
                 row.label(shown);
+                crate::blueprint_list::account_note(row, scheme, whose);
             });
         }
         ui.horizontal_wrapped(|row| {
@@ -1031,7 +1036,14 @@ mod tests {
     /// The page for `frames` frames in a window `width` wide: the height of the page and of both boxes, per frame.
     fn frames(ui_state: &mut UpdateUi, width: f32, frames: usize) -> Vec<(f32, Vec<f32>)> {
         let ctx = egui::Context::default();
-        let facts = Facts { version: "5.0.0-dev", known: 1602, have: 444, folder: "E:\\Daten", stage: Stage::Beta };
+        let facts = Facts {
+            version: "5.0.0-dev",
+            known: 1602,
+            have: 444,
+            account: None,
+            folder: "E:\\Daten",
+            stage: Stage::Beta,
+        };
         let mut drawn = Vec::new();
         for _ in 0..frames {
             DRAWN_BOXES.with(|boxes| boxes.borrow_mut().clear());

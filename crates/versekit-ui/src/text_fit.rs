@@ -43,6 +43,26 @@ pub(crate) fn in_rows(
     painter.layout_job(job)
 }
 
+/// Like [`in_rows`], each row centred: the galley is painted at the middle of its box.
+pub(crate) fn in_rows_centred(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    tint: Color32,
+    width: f32,
+    rows: usize,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple(text.to_string(), font, tint, width);
+    job.halign = egui::Align::Center;
+    job.wrap = TextWrapping {
+        max_width: width,
+        max_rows: rows.max(1),
+        break_anywhere: rows <= 1,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
 /// The first of `forms` (longest first) that stands in one row of at most `width`, else the last one cut in the
 /// middle ([`middle_cut`]) until it does.
 pub(crate) fn fit_forms(painter: &Painter, forms: &[String], font: FontId, tint: Color32, width: f32) -> Arc<Galley> {

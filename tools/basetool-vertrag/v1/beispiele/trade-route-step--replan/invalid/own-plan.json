@@ -1,0 +1,19 @@
+{
+  "base": {
+    "jobId": "7b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "routeIndex": 0
+  },
+  "lots": [
+    {
+      "commodityBt": "3c8ec04f-5d61-4e70-9f82-9d0e1f2a3b04",
+      "buyStop": 0,
+      "sellStop": 1,
+      "scuPerShip": [
+        110,
+        110
+      ],
+      "purchasePrice": 2000,
+      "salePrice": 2400
+    }
+  ]
+}

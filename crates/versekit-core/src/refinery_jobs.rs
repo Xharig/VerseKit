@@ -47,8 +47,18 @@ pub const ORDER: &str = "basetool";
 /// When the yield was booked into the own stock (seconds since 1970): the order is picked up.
 pub const PICKED_UP: &str = "abgeholt";
 
+/// When the job was read for the first time while running (seconds since 1970): how far it has come.
+pub const STARTED: &str = "seit";
+
 /// The fields a new reading of a job never brings and that stay with it.
 const KEPT: [&str; 5] = [PLACE, GOODS, KEY, ORDER, PICKED_UP];
+
+/// How far a running job has come, from 0 to 1; none where it does not tell when it began.
+pub fn progress(job: &Map, now: f64) -> Option<f32> {
+    let since = job.iter().find(|(k, _)| k == STARTED).and_then(|(_, v)| number(v))?;
+    let ends = ends_of(job);
+    (ends.is_finite() && ends > since).then(|| ((now - since) / (ends - since)).clamp(0.0, 1.0) as f32)
+}
 
 /// One yield line of a job.
 #[derive(Clone, Debug, PartialEq)]
@@ -354,16 +364,22 @@ pub fn merge(stored: &[Map], scanned: &[crate::refinery_scan::ScannedJob], now: 
                     );
                 }
                 let materials = Value::Array(all.iter().map(|m| Value::str(m.clone())).collect());
-                let mut entry = vec![
-                    ("materials".to_string(), materials.clone()),
-                    ("total".to_string(), Value::str(job.total.clone())),
-                    ("ends".to_string(), Value::Float(ends)),
-                ];
                 let key = key_of(Some(&materials), Some(&Value::str(job.total.clone())));
                 let known = found.or(scrolled.flatten());
                 // What the sync needs: the place and the lines read now, joined to those of the job read before,
                 // and what the job carried for the Basetool. A reading without place or lines adds no field.
                 let before = known.map(|i| by_key[i].1.clone()).unwrap_or_default();
+                let mut entry = vec![
+                    ("materials".to_string(), materials.clone()),
+                    ("total".to_string(), Value::str(job.total.clone())),
+                ];
+                // A job seen for the first time began now; a job kept from an older version has no start.
+                let since = match known {
+                    Some(_) => get(&before, STARTED),
+                    None => Some(Value::Float(now)),
+                };
+                entry.extend(since.map(|since| (STARTED.to_string(), since)));
+                entry.push(("ends".to_string(), Value::Float(ends)));
                 let mut lines = goods(&before);
                 for good in goods_of_text(&job.text) {
                     if !lines.contains(&good) {
@@ -442,12 +458,6 @@ pub fn remember(paths: &Paths, scanned: &[crate::refinery_scan::ScannedJob], now
     let jobs = merge(&load(paths), scanned, now);
     save(paths, &jobs);
     jobs
-}
-
-/// `current`: `(running, done)`, the running ones by their end.
-pub fn current_jobs(paths: &Paths, now: f64) -> (Vec<Map>, Vec<Map>) {
-    let jobs = merge(&load(paths), &[], now);
-    jobs.into_iter().partition(|job| ends_of(job) > now)
 }
 
 /// `(due, all)`: due are the jobs that are over and not yet `notified`; in
@@ -678,6 +688,19 @@ mod tests {
         // A job of the same material that ends far apart is another one.
         let later = merge(&grown, &[scanned(&["Gold"], "0.40", State::Running, Some(9000))], now + 60.0);
         assert_eq!(later.len(), 2);
+    }
+
+    /// How far a job has come is counted from its first reading; reading it again keeps that start, and a job
+    /// kept without one says nothing.
+    #[test]
+    fn a_job_keeps_the_start_of_its_first_reading() {
+        use crate::refinery_scan::State;
+        let running = |left| scanned(&["Gold"], "1", State::Running, Some(left));
+        let first = merge(&[], &[running(100)], 1_000.0);
+        let again = merge(&first, &[running(60)], 1_040.0);
+        assert_eq!(progress(&again[0], 1_050.0), Some(0.5), "{again:?}");
+        let old = [job(r#"{"materials": ["Gold"], "total": "1", "ends": 1100.0}"#)];
+        assert_eq!(progress(&merge(&old, &[running(60)], 1_040.0)[0], 1_050.0), None);
     }
 
     /// Levski, 22.11.2026: the first reading (122) was booked, the card read again (230): the same job, not a second.

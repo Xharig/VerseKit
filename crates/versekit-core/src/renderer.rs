@@ -256,7 +256,7 @@ mod tests {
         dir.to_string_lossy().replace('\\', "/")
     }
 
-    /// A user on Windows' layout: `LOCALAPPDATA` in the throwaway home, a quiet game (log `age` seconds old).
+    /// A player with a throwaway home, `AppData\Local` where this system has it, a quiet game (log `age` seconds old).
     fn world(name: &str, age: u64) -> (String, Paths) {
         let home = scratch(name);
         let game = format!("{home}/StarCitizen/LIVE");
@@ -268,7 +268,7 @@ mod tests {
             .open(format!("{game}/Game.log"))
             .and_then(|f| f.set_modified(at))
             .expect("age");
-        let local = format!("{home}/AppData/Local");
+        let local = crate::testdir::local_appdata(&home);
         std::fs::create_dir_all(&local).expect("local");
         let vars = [
             ("VERSEKIT_HOME", home.as_str()),
@@ -277,12 +277,12 @@ mod tests {
             (ENV_INSTALL_DIR, game.as_str()),
             (game_start::ENV_NO_PROCESS, "1"),
         ];
-        let paths = Paths::new(Host::new(Flavor::Windows, &vars, &home));
+        let paths = Paths::new(Host::new(Flavor::native(), &vars, &home));
         (home, paths)
     }
 
     fn put(home: &str, version: &str, text: &str) -> String {
-        let folder = format!("{home}/AppData/Local/Star Citizen/{version}/GraphicsSettings");
+        let folder = format!("{}/Star Citizen/{version}/GraphicsSettings", crate::testdir::local_appdata(home));
         std::fs::create_dir_all(&folder).expect("folder");
         let path = format!("{folder}/GraphicsSettings.json");
         std::fs::write(&path, text).expect("file");

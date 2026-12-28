@@ -76,8 +76,7 @@ vehicle_NameMISC_Prospector=Prospector\n\
 vehicle_NameAEGS_Avenger_Titan=Avenger Titan\n";
 
 /// The own names of the made-up fleet (`asop.json`): the Super Hornet named and starred, so it stands first.
-const SHIP_NAMES: &str =
-    r#"{"format": 1, "namen": {"vehicle_NameANVL_Hornet_F7C_M_Mk2": {"name": "Nachtfalke", "stern": true}}}
+const SHIP_NAMES: &str = r#"{"format": 1, "namen": {"vehicle_NameANVL_Hornet_F7C_M_Mk2": {"name": "Nachtfalke", "stern": true}}}
 "#;
 
 /// The fleet of the made-up player (`hangar.json`): ships with slots in the game data, nothing equipped yet.

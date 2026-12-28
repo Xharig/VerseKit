@@ -15,30 +15,30 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! A picture of the page "Changed game values", tab "Changes", over made-up entries told by text keys: the plain
-//! names in the list, the areas for the player, the line with the number of the entries without a name.
+//! A picture of the page "Geänderte Spielwerte" in the main window, 1560 × 1300 pixels.
 //!
-//! `cargo run -p versekit-ui --example spielwerte_bild -- <folder> [en]`
+//! `cargo run -p versekit-ui --example spielwerte_bild -- <folder for the picture> <copy of a data folder> [en]`
 //!
-//! The window is for the picture only and has to run on an own desktop (`tools/eigener_desktop.py`), never on the
-//! screen of whoever works. Nothing is read from or written to the data of the program.
+//! The data folder is a copy and writing is locked to it. The window is for the picture only and has to run on an
+//! own desktop (`tools/eigener_desktop.py`) with `VERSEKIT_NO_NET=1`, never on the screen of whoever works.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use egui::{ColorImage, vec2};
-use versekit_core::catalog_cache::CatalogCache;
 use versekit_core::language::{self, Choice};
+use versekit_core::paths::{Host, Paths};
 use versekit_core::theme;
-use versekit_ui::patch_changes_page::{PatchChangesState, show_page};
+use versekit_ui::sample::SamplePage;
 
-/// Frames the picture gets to settle before it is taken.
-const SETTLE: u32 = 14;
+/// How long the page gets to work out its cards before the picture is taken.
+const SETTLE: Duration = Duration::from_secs(20);
 
 struct Shot {
-    state: PatchChangesState,
-    catalog: CatalogCache,
-    frames: u32,
+    page: SamplePage,
+    since: Instant,
+    opened: bool,
     asked: bool,
     done: bool,
     path: PathBuf,
@@ -53,12 +53,15 @@ impl eframe::App for Shot {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        let scheme = theme::by_id(theme::DEFAULT).expect("scheme");
-        egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
-            show_page(ui, scheme, &mut self.state, &self.catalog);
-        });
-        self.frames += 1;
-        if self.frames >= SETTLE && !self.asked {
+        // One point is one pixel, whatever the scaling of the screen and the size the settings name.
+        ctx.set_pixels_per_point(1.0);
+        if !self.opened {
+            self.opened = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1560.0, 1300.0)));
+            self.page.open_page(&ctx, "hf_patchaenderungen", "hf_gruppe_info");
+        }
+        self.page.show(ui);
+        if self.since.elapsed() >= SETTLE && !self.asked {
             self.asked = true;
             let send = self.send.clone();
             let wake = ctx.clone();
@@ -71,8 +74,8 @@ impl eframe::App for Shot {
             match image::save_buffer(
                 &self.path,
                 image.as_raw(),
-                image.resolution()[0] as u32,
-                image.resolution()[1] as u32,
+                image.width() as u32,
+                image.height() as u32,
                 image::ColorType::Rgba8,
             ) {
                 Ok(()) => println!("{}", self.path.display()),
@@ -80,23 +83,27 @@ impl eframe::App for Shot {
             }
             self.done = true;
         }
-        ctx.request_repaint();
+        ctx.request_repaint_after(Duration::from_millis(50));
     }
 }
 
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let folder = PathBuf::from(args.next().expect("folder for the picture"));
+    let data = args.next().expect("copy of a data folder");
     let english = args.next().is_some_and(|word| word == "en");
     std::fs::create_dir_all(&folder).expect("folder");
-    theme::set_current(theme::DEFAULT);
+    versekit_core::writeguard::deny(true);
+    versekit_core::writeguard::allow_under(Some(&data));
     let choice = if english { Choice::En } else { Choice::De };
-    language::set_language(choice);
     let word = if english { "en" } else { "de" };
-    let path = folder.join(format!("PRUEFBILD-spielwerte-{word}.png"));
+    let path = folder.join(format!("spielwerte-{word}.png"));
     let (send, receive) = channel();
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("spielwerte_bild").with_inner_size(vec2(900.0, 720.0)),
+        viewport: egui::ViewportBuilder::default()
+            .with_title("spielwerte_bild")
+            .with_decorations(false)
+            .with_inner_size(vec2(1560.0, 1300.0)),
         ..Default::default()
     };
     versekit_ui::renderer::apply(&mut options);
@@ -104,14 +111,16 @@ fn main() -> eframe::Result {
         "versekit-spielwerte-bild",
         options,
         Box::new(move |cc| {
-            language::set_language(choice);
+            theme::set_current(theme::DEFAULT);
             versekit_ui::install(&cc.egui_ctx);
             versekit_ui::apply(&cc.egui_ctx, theme::by_id(theme::DEFAULT).expect("scheme"));
-            let state = PatchChangesState::sample_keys();
+            let paths = Paths::for_copy(Host::current(), &data).expect("the copy of the data");
+            let page = SamplePage::with_settings(paths);
+            language::set_language(choice);
             Ok(Box::new(Shot {
-                state,
-                catalog: CatalogCache::default(),
-                frames: 0,
+                page,
+                since: Instant::now(),
+                opened: false,
                 asked: false,
                 done: false,
                 path,

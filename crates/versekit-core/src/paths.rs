@@ -147,6 +147,8 @@ pub const STORAGE_KEY: &str = "ablage_ordner";
 /// Field of the secondary copy: path of the visible pointer that could not
 /// be written. While it is set, nothing is written there again.
 pub const BLOCKED_KEY: &str = "zeiger_gesperrt";
+/// In the second pointer: the data were chosen outside Documents from the start, no pointer is made there.
+const QUIET_KEY: &str = "ohne_zeiger_in_dokumenten";
 /// Environment variable for a different game folder.
 pub const ENV_INSTALL_DIR: &str = "SC_INSTALL_DIR";
 /// Environment variable that puts every place of the user into one folder (`Host::contained`): cargo sets it for
@@ -859,8 +861,12 @@ struct State {
     channel_root: Option<String>,
     /// The test channel the game folder stood on at the last look ([`Paths::test_channel`]), and when.
     test_channel_memo: Option<(Instant, u64, Option<&'static str>)>,
+    /// The channel a copy of the paths stays with ([`Paths::holding_channel`]); `None` to follow the game folder.
+    held_channel: Option<Option<&'static str>>,
     /// The settings as one look read them, for every question these paths are asked ([`Paths::snapshot`]).
     settings_held: Option<Map>,
+    /// The data folder these paths work on in place of the one the pointers name ([`Paths::looking_at`]).
+    looked_at: Option<String>,
 }
 
 /// Answers whether nothing may be sent to the Basetool or an org server ([`Paths::sync_gate`]).
@@ -918,8 +924,9 @@ pub fn test_channel_of(flavor: Flavor, folder: &str) -> Option<&'static str> {
 ///
 /// Shared on purpose, because they belong to the player and not to a game session: the settings, the layout of the
 /// overlay, the keys and the Stream Deck, the hangar and the notes entered by hand, the wish list, the shopping
-/// basket, the own fixes of blueprint data, and every cache built from `Data.p4k` or the internet (the caches of a
-/// side channel lie in `Kanaele/<channel>` already, [`Paths::for_channel`]).
+/// basket, the own fixes of blueprint data, and every cache built from the internet. What the readings of the catalog
+/// and of the values take from a `Data.p4k` lies with its channel ([`CHANNEL_CACHES`]); the names and places kept at
+/// the start of the program do not.
 pub const SESSION_FILES: [&str; 27] = [
     // The log itself: where reading stands, the accounts of the logs, what other accounts found.
     "logstand.json",
@@ -954,6 +961,24 @@ pub const SESSION_FILES: [&str; 27] = [
     // What was reported to scmdb (LIVE only there).
     "scmdb-gemeldet.json",
     "signatur-graubilder.json",
+];
+
+/// The own files the reading of a `Data.p4k` writes: the catalog with the reputation and the offers of Wikelo, the
+/// values with what they keep beside them, and the thresholds of the ranks. While a test channel is followed they lie in
+/// its folder `Kanaele/<channel>`, where a side channel builds them too ([`Paths::for_channel`]): a switch between LIVE
+/// and a test channel then finds each catalog as it was left, and neither is read anew from the archive.
+pub const CHANNEL_CACHES: [&str; 11] = [
+    "katalog-spieldaten.json",
+    "auftragsruf.json",
+    "wikelo-spieldaten.json",
+    "rufstufen.json",
+    "werte-spieldaten.json",
+    "spiel-schiffe.json",
+    "spiel-teile.json",
+    "spiel-bergbau.json",
+    "gegenstand-eigenschaften.json",
+    "raffinerie-verfahren-spieldaten.json",
+    "signaturen-spieldaten.json",
 ];
 
 /// The start of the name of a copy of the blueprints made before entries are merged (`collection::MERGE_BACKUP`).
@@ -1039,12 +1064,53 @@ impl Paths {
         Given { data, game, archive: set.archive }
     }
 
+    /// The same paths, staying with the channel followed now: for a reading of the `Data.p4k` that goes on while the
+    /// player switches the channel.
+    pub fn holding_channel(&self) -> Paths {
+        // Looked at anew: the archive that is about to be read is found without a memory of the channel.
+        self.state().test_channel_memo = None;
+        self.holding(self.test_channel())
+    }
+
+    /// The same paths, staying with the channel whose folder holds `cache_file` (LIVE for every other folder): what is
+    /// kept beside a cache file lands beside it, whatever channel is followed by then.
+    pub fn holding_channel_of(&self, cache_file: &str) -> Paths {
+        let folder = std::path::Path::new(cache_file).parent();
+        let channel = TEST_CHANNELS.into_iter().find(|channel| {
+            let own = self.host.flavor.join_all(&self.app_folder(), &[CHANNEL_DATA_FOLDER, channel]);
+            folder == Some(std::path::Path::new(&own))
+        });
+        self.holding(channel)
+    }
+
+    fn holding(&self, channel: Option<&'static str>) -> Paths {
+        let held = self.working_copy();
+        let (root, looked_at) = {
+            let state = self.state();
+            (state.channel_root.clone(), state.looked_at.clone())
+        };
+        let mut state = held.state();
+        state.channel_root = root;
+        state.looked_at = looked_at;
+        state.held_channel = Some(channel);
+        drop(state);
+        held
+    }
+
     /// The same paths for a thread of its own (a move that runs next to the
     /// window): same machine, same folders given from outside, own caches.
     pub fn working_copy(&self) -> Paths {
         let copy = Paths::new(self.host.clone());
         copy.state().given = self.state().given.clone();
         copy
+    }
+
+    /// Paths that work on the data folder `folder` without any pointer leading there: what is read and written of
+    /// the own files is read and written there. Folders given from outside stay.
+    pub(crate) fn looking_at(&self, folder: &str) -> Paths {
+        let looked = self.working_copy();
+        looked.state().looked_at = Some(folder.to_string());
+        looked
     }
 
     /// The own data of a side channel: its own folder `Kanaele/<channel>` in the data folder, flat like a data folder
@@ -1067,6 +1133,9 @@ impl Paths {
     pub fn test_channel(&self) -> Option<&'static str> {
         if self.state().channel_root.is_some() {
             return None;
+        }
+        if let Some(held) = self.state().held_channel {
+            return held;
         }
         let switches = CHANNEL_SWITCHES.load(Ordering::SeqCst);
         if let Some((at, seen, channel)) = self.state().test_channel_memo
@@ -1360,13 +1429,16 @@ impl Paths {
     /// records the path of a visible pointer that could not be written.
     ///
     /// ⚠ A leftover `.tmp` is not cleaned up.
-    fn write_pointer(&self, path: &str, value: &Value, blocked: Option<&str>) -> bool {
+    fn write_pointer(&self, path: &str, value: &Value, blocked: Option<&str>, quiet: bool) -> bool {
         let result = (|| -> io::Result<()> {
             jsonio::make_dirs(&self.host.flavor.dirname(path))?;
             let temp = format!("{path}.tmp");
             let mut data: Map = vec![(STORAGE_KEY.into(), value.clone())];
             if let Some(blocked) = blocked.filter(|b| !b.is_empty()) {
                 data.push((BLOCKED_KEY.into(), Value::str(blocked)));
+            }
+            if quiet {
+                data.push((QUIET_KEY.into(), Value::Bool(true)));
             }
             jsonio::write_new(&temp, &jsonio::file_bytes(&Value::Object(data), 2))?;
             jsonio::replace_file(&temp, path)
@@ -1400,8 +1472,11 @@ impl Paths {
     /// unknown programs; every attempt there produces an entry in the
     /// protection history. A failed attempt is therefore recorded.
     pub(crate) fn write_first_pointer(&self, value: &str) -> bool {
+        if self.may_stay_out(value) && self.kept_out_of_documents() {
+            return true;
+        }
         let (first, second) = (self.pointer_file(), self.second_pointer());
-        let ok = self.write_pointer(&first, &Value::str(value), None);
+        let ok = self.write_pointer(&first, &Value::str(value), None, false);
         if ok == self.blocked_first(&second, &first) {
             let keep = self.read_pointer(&second).unwrap_or_else(|| value.to_string());
             self.write_second_pointers(&Value::Str(keep), if ok { None } else { Some(&first) });
@@ -1456,9 +1531,20 @@ impl Paths {
     ///
     /// ⚠ The folder of the previous version is not made for it: a computer that never had it needs none.
     pub(crate) fn write_second_pointers(&self, value: &Value, blocked: Option<&str>) -> bool {
+        self.write_second_pointers_marked(value, blocked, self.kept_out_of_documents())
+    }
+
+    /// Did the player of this computer choose a folder outside Documents before anything of the program lay
+    /// there? Then no pointer is made under Documents, also not by healing.
+    fn kept_out_of_documents(&self) -> bool {
+        let Ok(Value::Object(map)) = jsonio::read_json(&self.second_pointer()) else { return false };
+        map.iter().any(|(key, value)| key == QUIET_KEY && matches!(value, Value::Bool(true)))
+    }
+
+    fn write_second_pointers_marked(&self, value: &Value, blocked: Option<&str>, quiet: bool) -> bool {
         let (current, old) = self.second_pointer_places();
-        let first = self.write_pointer(&current, value, blocked);
-        let second = !is_dir(&self.host.flavor.dirname(&old)) || self.write_pointer(&old, value, blocked);
+        let first = self.write_pointer(&current, value, blocked, quiet);
+        let second = !is_dir(&self.host.flavor.dirname(&old)) || self.write_pointer(&old, value, blocked, quiet);
         first || second
     }
 
@@ -1482,7 +1568,7 @@ impl Paths {
         for (value, missing_at) in candidates {
             let Some(value) = value else { continue };
             let folder = self.host.expanduser(&value);
-            if !is_dir(&folder) {
+            if !is_dir(&folder) || self.hollow_mount(&folder) {
                 // ⚠⚠ A drive that is not ready names no other place: the other pointer would be taken and this one
                 // written over with it (`Paths::storage_missing` waits for the drive).
                 if self.root_down(&folder) {
@@ -1543,12 +1629,20 @@ impl Paths {
         value
     }
 
+    /// Is this a copy that works on a folder of its choice ([`Paths::looking_at`])?
+    pub(crate) fn looks_elsewhere(&self) -> bool {
+        self.state().looked_at.is_some()
+    }
+
     /// Folder for the own files. Created on demand.
     ///
     /// ⚠⚠ Not where a pointer names a folder that is not there: an empty one made in its place would look like
     /// the data folder from then on, and the data that lie elsewhere like lost ones. Then
     /// [`Paths::storage_missing`] looks for the data and leaves the folder alone.
     pub fn app_folder(&self) -> String {
+        if let Some(looked) = self.state().looked_at.clone() {
+            return looked;
+        }
         let named = self.host.var_set(crate::envvars::ENV_HOME).map(String::from);
         let from_pointer = named.is_none();
         let custom = match named {
@@ -1560,7 +1654,7 @@ impl Paths {
             Some(c) => self.host.expanduser(&c),
             None => self.default_folder(),
         };
-        if from_pointer && pointed && !is_dir(&p) {
+        if from_pointer && pointed && (!is_dir(&p) || self.hollow_mount(&p)) {
             return self.storage_missing(&p);
         }
         self.state().lost = None;
@@ -1588,12 +1682,20 @@ impl Paths {
     /// folder via environment variable everything is flat.
     ///
     /// A file of [`SESSION_FILES`] lies in the data area of the test channel while the game folder is one
-    /// ([`Paths::test_channel`]): what a PTU session writes never reaches the data of LIVE.
+    /// ([`Paths::test_channel`]): what a PTU session writes never reaches the data of LIVE. A file of
+    /// [`CHANNEL_CACHES`] lies in the folder of that channel.
     pub fn app_file(&self, name: &str) -> String {
         if is_session_file(name)
             && let Some(channel) = self.test_channel()
         {
             let folder = self.test_data_folder(channel);
+            self.ensure_folder(&folder);
+            return self.join(&folder, name);
+        }
+        if CHANNEL_CACHES.contains(&name)
+            && let Some(channel) = self.test_channel()
+        {
+            let folder = self.host.flavor.join_all(&self.app_folder(), &[CHANNEL_DATA_FOLDER, channel]);
             self.ensure_folder(&folder);
             return self.join(&folder, name);
         }
@@ -1813,6 +1915,10 @@ impl Paths {
         if let Some(held) = &self.state().settings_held {
             return held.clone();
         }
+        // Before the player said where the data lie, what was set stands in memory only.
+        if let Some(kept) = crate::first_run::settings(self) {
+            return kept;
+        }
         let target = self.settings_file();
         let stamp = Self::settings_stamp(&target);
         if let Some(stamp) = &stamp
@@ -1881,6 +1987,9 @@ impl Paths {
         }
         // What these paths write, they read back from the file from now on.
         self.state().settings_held = None;
+        if crate::first_run::remember(self, name, &value) {
+            return true;
+        }
         let target = self.settings_file();
         let began = now_seconds();
         // Wait out a short lock before taking the write lock.
@@ -1939,13 +2048,34 @@ impl Paths {
     /// ⚠⚠ Write the second one even if the first fails: the first lives under
     /// Documents, where controlled folder access can lock it out.
     fn set_storage_folder(&self, value: &Value) -> bool {
+        // Choosing a folder says where the data lie: a default folder still held back is let go.
+        let held = crate::first_run::lift(self);
+        let written = self.write_storage_pointers(value, held.is_some());
+        match held {
+            Some(held) => held.end(self, written),
+            None => written,
+        }
+    }
+
+    /// Can a pointer to `target` be left out under Documents? Only where no default folder is there and the
+    /// target lies outside Documents.
+    fn may_stay_out(&self, target: &str) -> bool {
+        !is_dir(&self.default_folder()) && !self.nested(target, &self.documents())
+    }
+
+    /// `first_choice`: nothing of the program was on this computer until now.
+    fn write_storage_pointers(&self, value: &Value, first_choice: bool) -> bool {
+        let out = value.as_str().is_some_and(|folder| self.may_stay_out(folder));
+        if out && (first_choice || self.kept_out_of_documents()) {
+            return self.write_second_pointers_marked(value, None, true);
+        }
         let target = self.pointer_file();
         let first = self.write_pointer_keeping(&target, value);
         if let Err(e) = &first {
             errors::record("paths._set_storage_folder", e);
         }
         self.write_other_visible_pointers(value);
-        let second = self.write_second_pointers(value, if first.is_ok() { None } else { Some(&target) });
+        let second = self.write_second_pointers_marked(value, if first.is_ok() { None } else { Some(&target) }, false);
         first.is_ok() || second
     }
 

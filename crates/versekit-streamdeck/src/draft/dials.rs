@@ -38,8 +38,12 @@ pub struct Dial<'a> {
 impl Dial<'_> {
     /// `FR`: the frame of a field with the stripe in `f`, the name of the tab and one dot for each tab.
     pub fn frame(&self, inner: &str, f: &str) -> String {
+        self.headed(self.tabs.get(self.tab).map_or("", String::as_str), inner, f)
+    }
+
+    /// [`Dial::frame`] with `name` in the head in place of the name of the tab.
+    fn headed(&self, name: &str, inner: &str, f: &str) -> String {
         let count = self.tabs.len();
-        let name = self.tabs.get(self.tab).map_or("", String::as_str);
         let mut s = format!(
             r##"<svg viewBox="0 0 200 100"><rect width="200" height="100" fill="#0d1218"/><rect x="0" y="10" width="4" height="80" rx="2" fill="{f}"/>"##
         );
@@ -271,11 +275,7 @@ pub fn pilot(d: &Dial, p: &PilotIn, view: usize) -> String {
             d.frame(&s, &f)
         }
         (0, _) => {
-            let word = match p.crime {
-                Some(0) => "CS 0".to_string(),
-                Some(_) => "gesucht".to_string(),
-                None => format!("CS {DASH}"),
-            };
+            let word = p.crime.map_or_else(|| format!("CS {DASH}"), |level| format!("CS {level}"));
             let glow = if c > 0 { 0.12 + 0.2 * blink(d.ctx) } else { 0.1 };
             let inner = named(14.0, (58.0, 46.0), 112.0, 34.0, W, &p.name)
                 + &text(14.0, 86.0, 20.0, &f, &word, "start")
@@ -467,6 +467,8 @@ pub struct ContractIn {
     pub title: Option<String>,
     /// Who gave the contract; shown only under a title of one line.
     pub giver: Option<String>,
+    /// The reward as written, where the game data state one.
+    pub reward: Option<String>,
     pub goals: Option<(u32, u32)>,
     pub left: String,
     /// The time is almost up.
@@ -580,7 +582,10 @@ pub fn contract(d: &Dial, c: &ContractIn) -> String {
     }
     let size = if c.goals.is_some() { fit(&c.left, 116.0, 27.0) } else { 27.0 };
     s += &text(188.0, 87.0, size, if c.urgent { R } else { W }, &c.left, "end");
-    d.frame(&s, f)
+    match c.reward.as_deref() {
+        Some(reward) => d.headed(reward, &s, f),
+        None => d.frame(&s, f),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -744,6 +749,31 @@ pub struct ShipIn {
     pub countermeasures: String,
     pub jammers: String,
     pub group: String,
+    /// Who built the ship, where the game says it.
+    pub maker: Option<String>,
+    /// The names of the weapons fitted, one for each.
+    pub weapons: Vec<String>,
+}
+
+/// The weapons fitted as two lines at most: each name once, with how often it is fitted; `+n` counts the names
+/// that found no line.
+fn weapon_lines(names: &[String]) -> Vec<String> {
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match kinds.iter_mut().find(|(kind, _)| kind == name) {
+            Some((_, count)) => *count += 1,
+            None => kinds.push((name, 1)),
+        }
+    }
+    let mut lines: Vec<String> = kinds
+        .iter()
+        .take(2)
+        .map(|(name, count)| if *count > 1 { format!("{count}× {name}") } else { (*name).to_string() })
+        .collect();
+    if let (true, Some(last)) = (kinds.len() > 2, lines.last_mut()) {
+        let _ = write!(last, " +{}", kinds.len() - 2);
+    }
+    lines
 }
 
 /// `kreis`: the four sectors of the shield round the point `at` with the radius and the stroke width of `ring`.
@@ -810,7 +840,13 @@ pub fn ship(d: &Dial, sh: &ShipIn) -> String {
             let mut s = String::new();
             sectors(&mut s, ctx, &sh.sides, sh.charging, (34.0, 56.0), (22.0, 6.0));
             s += &arrow(34.0, 56.0, 0.9, hull_colour);
-            s += &text(66.0, 50.0, fit(name, 122.0, 30.0), W, name, "start");
+            match sh.maker.as_deref() {
+                Some(maker) => {
+                    s += &text(66.0, 36.0, fit(maker, 122.0, 12.0), M, maker, "start");
+                    s += &text(66.0, 55.0, fit(name, 122.0, 22.0), W, name, "start");
+                }
+                None => s += &text(66.0, 50.0, fit(name, 122.0, 30.0), W, name, "start"),
+            }
             let cells = [
                 ("Sch", if gone { "weg".to_string() } else { pct(sh.shield) }, sf),
                 ("Hül", pct(sh.hull), hull_colour),
@@ -892,6 +928,18 @@ pub fn ship(d: &Dial, sh: &ShipIn) -> String {
                     num(52.0 + y),
                     num(174.0 * share)
                 );
+            }
+            s
+        }
+        _ if !sh.weapons.is_empty() => {
+            let mut s = String::new();
+            for (j, line) in weapon_lines(&sh.weapons).iter().enumerate() {
+                s += &text(14.0, 46.0 + j as f64 * 21.0, fit(line, 176.0, 17.0), W, line, "start");
+            }
+            for (j, (n, w)) in [("Täusch", &sh.countermeasures), ("Stör", &sh.jammers)].iter().enumerate() {
+                let x = 14.0 + j as f64 * 96.0;
+                s += &text(x, 92.0, 14.0, M, n, "start");
+                s += &text(x + 80.0, 92.0, 20.0, W, w, "end");
             }
             s
         }

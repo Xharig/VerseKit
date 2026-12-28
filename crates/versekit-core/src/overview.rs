@@ -21,6 +21,7 @@
 //! The keys and their values are those of 4.12, so both read the same file.
 //! The size of a tile is new in v5 and has a key of its own.
 
+use crate::blueprint_count;
 use crate::jsonio::{Map, Value};
 use crate::paths::Paths;
 
@@ -376,9 +377,9 @@ fn field<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
     entry.get(key).and_then(Value::as_str)
 }
 
-/// The blueprints of the tile: owned of the catalog, of how many, how many
-/// came this week, and the newest (`overview.blueprint_numbers`). Only what
-/// stands in the catalog counts as owned; week and newest go over every entry
+/// The blueprints of the tile: how many are held, of how many in the catalog, how many
+/// came this week, and the newest (`overview.blueprint_numbers`). Every entry
+/// of the collection counts as held; week and newest go over every entry
 /// with a time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlueprintNumbers {
@@ -389,15 +390,11 @@ pub struct BlueprintNumbers {
     pub newest_at: Option<i64>,
 }
 
-/// `own` are the blueprints of the collection, `in_catalog` tells a key of the catalog.
-pub fn blueprint_numbers(
-    own: &[(String, Value)],
-    in_catalog: &dyn Fn(&str) -> bool,
-    total: usize,
-    now: i64,
-) -> BlueprintNumbers {
+/// `own` are the blueprints of the collection.
+pub fn blueprint_numbers(own: &[(String, Value)], total: usize, now: i64) -> BlueprintNumbers {
     let mut out = BlueprintNumbers { total, ..BlueprintNumbers::default() };
-    out.mine = own.iter().filter(|(key, _)| in_catalog(key)).count();
+    let held = own.iter().map(|(key, entry)| (key.as_str(), field(entry, "name").unwrap_or(key)));
+    out.mine = blueprint_count::count(held, None, None).total;
     for (key, entry) in own {
         let Some(at) = field(entry, "zeit").and_then(crate::export::local_stamp) else { continue };
         if now - at <= WEEK_SEC {
@@ -494,11 +491,25 @@ pub fn count_in(received: &[Received], period: Period, now: i64) -> usize {
     received.iter().filter(|r| period.contains(r.at, now)).count()
 }
 
-/// Seconds played in the last seven days; `spans` are merged (from, to), the
-/// part before is cut off (`overview.playtime_week`).
+/// Seconds played on each of the last seven local calendar days, today last, as `(start of the day, seconds)`;
+/// `spans` are merged (from, to). The one way of every "last seven days" of the play time.
+pub fn played_by_day(spans: &[(i64, i64)], now: i64) -> Vec<(i64, i64)> {
+    let day = |moment| crate::finance::day_start(moment, &crate::finance::local_offset);
+    let today = day(now);
+    (0..7)
+        .rev()
+        .map(|back| {
+            // Half a day into the day wanted, so that a day of 23 or 25 hours is met too.
+            let from = day(today - back * crate::finance::DAY + crate::finance::DAY / 2);
+            let to = day(from + crate::finance::DAY / 2 * 3).min(now);
+            (from, spans.iter().map(|(begin, end)| (end.min(&to) - begin.max(&from)).max(0)).sum())
+        })
+        .collect()
+}
+
+/// Seconds played in the last seven calendar days.
 pub fn playtime_week(spans: &[(i64, i64)], now: i64) -> i64 {
-    let start = now - WEEK_SEC;
-    spans.iter().map(|(begin, end)| (end.min(&now) - begin.max(&start)).max(0)).sum()
+    played_by_day(spans, now).iter().map(|(_, seconds)| seconds).sum()
 }
 
 /// The largest materials in storage: (name, amount, place with the most),
@@ -664,20 +675,14 @@ pub fn refinery_current(jobs: &[Map], now: f64) -> (Vec<Map>, Vec<Map>) {
     kept.into_iter().partition(|j| job_ends(j) > now)
 }
 
-/// The time left as 4.12 counts it down: `2d 3h`, `1h 5m`, `4m 10s`, `9s`
-/// (`overview.countdown_text`).
+/// The time left as every display counts it down, cut off and never rounded up: `2d 3h` from a day on, else as a
+/// clock (`1:05:00`, `04:10`).
 pub fn countdown_text(seconds: f64) -> String {
     let left = seconds.max(0.0) as i64;
-    let (days, hours, minutes, secs) = (left / 86_400, left % 86_400 / 3600, left % 3600 / 60, left % 60);
-    if days > 0 {
-        format!("{days}d {hours}h")
-    } else if hours > 0 {
-        format!("{hours}h {minutes}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {secs}s")
-    } else {
-        format!("{secs}s")
+    if left >= 86_400 {
+        return format!("{}d {}h", left / 86_400, left % 86_400 / 3600);
     }
+    crate::contested::countdown(left)
 }
 
 /// The refinery jobs as lines of the overlay: the running ones by their end with the time left and the clock time

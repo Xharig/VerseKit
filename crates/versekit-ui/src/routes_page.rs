@@ -40,6 +40,7 @@ use versekit_core::ship_market::{self, Market};
 use versekit_core::stock_data::{lower, py_float};
 use versekit_core::theme::Scheme;
 
+use crate::basetool_routes::BasetoolRoutes;
 use crate::color;
 use crate::layout::{self, GAP};
 use crate::trade::{self, Job, Polled};
@@ -124,6 +125,8 @@ pub struct RoutesState {
     list_overflow: f32,
     /// The pass in which the page was drawn last: a gap means the page was opened anew.
     shown_pass: Option<u64>,
+    /// The other calculation of the page, the one of the Basetool.
+    basetool: BasetoolRoutes,
 }
 
 /// The best chains over all starts: profit, name of the start, trips.
@@ -171,6 +174,7 @@ impl Default for RoutesState {
             everywhere_cache: None,
             list_overflow: 0.0,
             shown_pass: None,
+            basetool: BasetoolRoutes::default(),
         }
     }
 }
@@ -181,7 +185,7 @@ fn modified(file: &str) -> Option<SystemTime> {
 
 /// A whole number the way 4.12 reads the fields: points and blanks go, a
 /// decimal or an empty field gives `fallback`, never less than zero.
-fn as_int(text: &str, fallback: i64) -> i64 {
+pub(crate) fn as_int(text: &str, fallback: i64) -> i64 {
     let cleaned: String = text.chars().filter(|c| *c != '.' && !c.is_whitespace()).collect();
     match py_float(&cleaned) {
         Some(value) if value.is_finite() => (value.trunc() as i64).max(0),
@@ -333,6 +337,8 @@ impl RoutesState {
         let wanted = versekit_core::paths::name_key(name);
         let found = self.posts().into_iter().find(|(_, known)| versekit_core::paths::name_key(known) == wanted);
         let Some((ident, name)) = found else { return };
+        // A link leads to the trips from there, which are the calculation of VerseKit.
+        self.basetool.choose(false);
         self.clear_dest();
         self.system = 0;
         self.choose_start(ctx, &ident, &name);
@@ -390,11 +396,25 @@ impl RoutesState {
 
     /// How far the list stuck out at the right in the last frame.
     pub fn list_overflow(&self) -> f32 {
-        self.list_overflow
+        // The list belongs to the calculation of VerseKit; while the other one shows, there is none.
+        if self.basetool.active() { 0.0 } else { self.list_overflow }
+    }
+
+    /// The connection the calculation of the Basetool goes over.
+    pub fn connect(&mut self, sync: Option<versekit_core::basetool::sync::SyncHandle>) {
+        self.basetool.connect(sync);
+    }
+
+    /// The calculation of the Basetool on this page.
+    pub fn basetool(&mut self) -> &mut BasetoolRoutes {
+        &mut self.basetool
     }
 
     /// Is something chosen or typed that "Reset" would undo?
     pub fn is_narrowed(&self) -> bool {
+        if self.basetool.active() {
+            return self.basetool.is_narrowed();
+        }
         self.start.is_some()
             || self.dest.is_some()
             || !self.dest_text.is_empty()
@@ -427,6 +447,12 @@ impl RoutesState {
 
     /// Back to the start: the stored trips stay.
     pub fn reset(&mut self) {
+        // "Reset" is about the calculation that is shown; the other one keeps what was chosen in it.
+        if self.basetool.active() {
+            self.basetool.reset();
+            return;
+        }
+        let basetool = std::mem::take(&mut self.basetool);
         let jobs = (self.start_job.take(), self.chain_job.take(), self.all_job.take(), self.ships_job.take());
         let ships_asked = self.ships_asked;
         let (paths, selling, book, market, seen) = (
@@ -441,6 +467,7 @@ impl RoutesState {
             RoutesState { paths, selling, book, market, seen, ships_asked, stations_only, ..RoutesState::default() };
         // A running search of all posts goes on; its result is read when it is done.
         self.all_job = jobs.2;
+        self.basetool = basetool;
     }
 
     fn scu(&self) -> i64 {
@@ -679,6 +706,15 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
                 ship_market::update(&paths, trade::now(), &trade::fetcher())
             }));
         }
+    }
+    // The page shows one of the two calculations, never both. The choice is there only once the Basetool gave it.
+    if state.basetool.follow(ui.ctx()) {
+        crate::basetool_routes::source_choice(ui, scheme, &mut state.basetool);
+        ui.add_space(4.0);
+    }
+    if state.basetool.active() {
+        crate::basetool_routes::show(ui, scheme, &mut state.basetool);
+        return;
     }
     let pass = ui.ctx().cumulative_pass_nr();
     let opened = state.shown_pass.is_none_or(|last| pass > last + 1);
@@ -941,7 +977,7 @@ fn toggles(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
 }
 
 /// The small heading of a group of buttons.
-fn group_title(ui: &mut Ui, scheme: &Scheme, text: &str) {
+pub(crate) fn group_title(ui: &mut Ui, scheme: &Scheme, text: &str) {
     ui.add(egui::Label::new(widgets::bold(ui, text, egui::TextStyle::Small).color(color(scheme.sub))).wrap());
 }
 
@@ -1207,7 +1243,7 @@ fn everywhere_list(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: 
 }
 
 /// A caption in muted small text and its value in bold, as one label: a wrapping row moves both together.
-fn captioned(
+pub(crate) fn captioned(
     ui: &mut Ui,
     scheme: &Scheme,
     caption: &str,

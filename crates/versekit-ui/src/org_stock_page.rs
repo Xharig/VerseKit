@@ -61,6 +61,7 @@ use versekit_core::theme::{Color, IconTint, Scheme};
 
 use crate::color;
 use crate::layout::GAP;
+use crate::scrolling;
 use crate::widgets::{self, ButtonKind};
 
 const SETTING_UNIT: &str = "staffellager_einheit";
@@ -342,12 +343,8 @@ pub fn reason_text(code: &str) -> String {
     }
 }
 
-fn unit_word(piece: bool) -> String {
-    if piece { t("s_lg_stueck") } else { "SCU".to_string() }
-}
-
 fn amount_text(value: f64, piece: bool) -> String {
-    formats::amount(language::current(), value, &unit_word(piece))
+    formats::quantity(language::current(), value, piece)
 }
 
 /// A number for a field: up to three places, no thousands mark.
@@ -423,10 +420,16 @@ impl OrgStockState {
     /// The page; without a link it waits for the Basetool. `paths` is the
     /// data folder: goods list, kinds and the remembered unit and tab.
     pub fn new(link: Option<Link>, paths: Option<&Paths>) -> OrgStockState {
-        let catalog = match paths {
+        OrgStockState::with_catalog(link, paths, None)
+    }
+
+    /// [`OrgStockState::new`] with the catalog of the goods already read, as a change of the channel reads it away
+    /// from the window.
+    pub(crate) fn with_catalog(link: Option<Link>, paths: Option<&Paths>, read: Option<StockData>) -> OrgStockState {
+        let catalog = read.unwrap_or_else(|| match paths {
             Some(p) => StockData::load(|name| p.app_file(name)),
             None => StockData::load(|_| String::new()),
-        };
+        });
         let unit = paths.and_then(|p| p.setting(SETTING_UNIT)).unwrap_or_default();
         let items = paths.map(|p| orgstock::view_of(p.setting(SETTING_VIEW).as_deref())) == Some("items");
         OrgStockState {
@@ -1595,7 +1598,6 @@ fn role_hint(data: &OrgStockData, unit: &str) -> Option<(&'static str, bool)> {
 }
 
 fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgStockData>) {
-    let ctx = ui.ctx().clone();
     // The unit.
     if data.units.len() > 1 {
         let entries: Vec<(String, String)> = data.units.iter().map(|u| (u.id.clone(), u.label())).collect();
@@ -1619,12 +1621,31 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
     }
     ui.add_space(GAP);
 
+    let opened = filters(ui, scheme, state, data, &unit);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "staffellager-filter",
+        scheme.bg,
+        state,
+        |head, state| {
+            let width = head.available_width();
+            widgets::search_field(head, &mut state.search, &t("s_sl_suche"), scheme, width);
+        },
+        |below, state, ()| under_filters(below, scheme, state, data, opened),
+    );
+}
+
+/// The tabs with the page's actions and the drop-downs of kind and place. Returns whether booking in was opened by
+/// a click here.
+fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &OrgStockData, unit: &str) -> bool {
+    let ctx = ui.ctx().clone();
     // Tabs with counts and the page's actions.
-    let every = data.lots_of(&unit, "");
+    let every = data.lots_of(unit, "");
     let items = every.iter().filter(|l| l.is_item()).count();
     let materials = every.len() - items;
     let tabs = [format!("{} ({materials})", t("s_ml_material")), format!("{} ({items})", t("s_ml_items"))];
-    let writable = data.can_write(&unit);
+    let writable = data.can_write(unit);
     let book_word = t("s_sl_einbuchen");
     let sync_word = t("s_bt_jetzt");
     let booking_open = matches!(&state.form, Some(FormKey::BookIn(_)));
@@ -1642,10 +1663,11 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
         state.kind = None;
     }
     match clicked.map(|i| if writable { i } else { i + 1 }) {
-        Some(0) => state.open_form(FormKey::BookIn(unit.clone())),
+        Some(0) => state.open_form(FormKey::BookIn(unit.to_string())),
         Some(1) => state.sync_now(Some(&ctx)),
         _ => {}
     }
+    let opened = !booking_open && matches!(&state.form, Some(FormKey::BookIn(_)));
     ui.add_space(4.0);
 
     // Kind and place.
@@ -1683,9 +1705,12 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
         state.place = picked[1].checked_sub(1).and_then(|i| places.get(i).cloned()).unwrap_or_default();
     }
     ui.add_space(4.0);
-    let width = ui.available_width();
-    widgets::search_field(ui, &mut state.search, &t("s_sl_suche"), scheme, width);
+    opened
+}
 
+/// What stands below the filters: message, confirmation, booking in and the list. A form of booking in that was
+/// just `opened` out of sight is scrolled to.
+fn under_filters(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgStockData>, opened: bool) {
     // Message, confirmation, booking in.
     // The form shows its own message, but only where it is drawn: folded
     // away or filtered out, the message stands up here.
@@ -1730,10 +1755,15 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
     }
     if let Some(FormKey::BookIn(form_unit)) = state.form.clone() {
         ui.add_space(GAP);
-        widgets::card(ui, scheme, |card| {
+        let form = widgets::card(ui, scheme, |card| {
             card.set_width(card.available_width());
             book_in_form(card, scheme, state, data, &form_unit);
         });
+        let mut place = form.response.rect;
+        if opened && place.top() < ui.clip_rect().top() {
+            place.min.y -= scrolling::covered();
+            ui.scroll_to_rect(place, Some(Align::TOP));
+        }
     }
     ui.add_space(GAP);
     list(ui, scheme, state, data);
@@ -2286,9 +2316,30 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
     let available = ui.available_width() - crate::layout::SAFETY;
     let compact = available - widths.iter().sum::<f32>() - ACTIONS_WIDTH < NAME_MIN;
     let table = Table { widths, quality, compact };
-    if !compact {
-        list_heads(ui, scheme, &table, &heads, available);
+    if compact {
+        list_rows(ui, scheme, state, data, &lots, &table);
+        return;
     }
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "staffellager-liste",
+        scheme.bg,
+        state,
+        |head, _| list_heads(head, scheme, &table, &heads, available),
+        |below, state, ()| list_rows(below, scheme, state, data, &lots, &table),
+    );
+}
+
+/// The lots with their entries, and the hint below them.
+fn list_rows(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut OrgStockState,
+    data: &Arc<OrgStockData>,
+    lots: &[&Lot],
+    table: &Table,
+) {
     let writable = data.can_write(&state.unit);
     let mut toggled = None;
     let mut open_form = None;
@@ -2298,7 +2349,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
         for (n, lot) in lots.iter().enumerate() {
             let stripe = n % 2 == 1;
             let shown = state.open.contains(&lot.key);
-            if lot_row(frame, scheme, state, lot, &table, stripe, shown) {
+            if lot_row(frame, scheme, state, lot, table, stripe, shown) {
                 toggled = Some((lot.key.clone(), shown));
             }
             if shown && let Some(entries) = &lot.entries {
@@ -2310,7 +2361,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
                 }
                 for entry in entries {
                     let lock = state.bookings_locked();
-                    if let Some(action) = entry_row(frame, scheme, state, lot, entry, &table, stripe, writable, lock) {
+                    if let Some(action) = entry_row(frame, scheme, state, lot, entry, table, stripe, writable, lock) {
                         open_form = Some(FormKey::Entry(action, entry.id.clone()));
                     }
                     if let Some(FormKey::Entry(action, id)) = state.form.clone()
@@ -3162,7 +3213,7 @@ mod tests {
         let sync = wire.sync.clone();
         assert!(sync.set_setting(SETTING_ORGSTOCK, Value::Bool(true)));
         sync.connect();
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while !sync.connection().connected() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -3202,7 +3253,7 @@ mod tests {
         let sync = wire.sync.clone();
         assert!(sync.set_setting(SETTING_ORGSTOCK, Value::Bool(true)));
         sync.connect();
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while !sync.connection().connected() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(50));
         }

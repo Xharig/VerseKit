@@ -514,8 +514,11 @@ pub fn run(python_json: &str, out: &str, gegenprobe: bool) -> Result<(), String>
     let maps = |value: &Value| -> Result<Vec<jsonio::Map>, String> {
         value.as_array().into_iter().flatten().map(to_map).collect()
     };
-    let objects =
-        |list: &[jsonio::Map]| Value::Array(list.iter().map(|m| to_serde(&jsonio::Value::Object(m.clone()))).collect());
+    // The start of a job is kept by VerseKit 5 alone and is no part of the comparison.
+    let objects = |list: &[jsonio::Map]| {
+        let without = |m: &jsonio::Map| m.iter().filter(|(k, _)| k != refinery_jobs::STARTED).cloned().collect();
+        Value::Array(list.iter().map(|m| to_serde(&jsonio::Value::Object(without(m)))).collect())
+    };
     let mut store = Vec::new();
     for step in input["speicher"].as_array().into_iter().flatten() {
         let now = num(&step["jetzt"]);
@@ -542,6 +545,8 @@ pub fn run(python_json: &str, out: &str, gegenprobe: bool) -> Result<(), String>
         now,
     );
     let text = fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?.replace("\r\n", "\n");
+    let start = format!("\"{}\":", refinery_jobs::STARTED);
+    let text: String = text.split_inclusive('\n').filter(|line| !line.trim_start().starts_with(&start)).collect();
     result["speicher_datei"] =
         json!({"gemerkt": objects(&first), "unveraendert": objects(&second), "jetzt": now, "datei": text});
 

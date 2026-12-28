@@ -45,7 +45,9 @@
 //! | `demand` | what the open orders of the own units still need, in memory only |
 //! | `refinery_sync` | the refinery jobs against the own refinery orders: plan and taking over, without the net |
 //! | `bank` | the Kartellbank: accounts, own requests, the queue of bank staff, in memory only |
+//! | `trade_routes` | the trade routes over there: searching, saved routes, the flight, reports about stops |
 //! | `refinery_area` | the area refinery: feed, keys, change sets, the orders over there into the jobs |
+//! | `trade_double` | the trade routes of a made-up Basetool, for the tests and the preview |
 //! | `demo` | a made-up Basetool in memory for the preview and the tests |
 //!
 //! ⚠ No token, key or login code leaves these modules: not into the error
@@ -89,4 +91,6 @@ pub mod stock_area;
 pub mod stock_split;
 pub mod stock_sync;
 pub mod sync;
+pub mod trade_double;
+pub mod trade_routes;
 pub mod waiting;

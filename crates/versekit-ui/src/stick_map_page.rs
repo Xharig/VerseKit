@@ -85,8 +85,9 @@ const PICTURE_TWCS: &[u8] = include_bytes!("../assets/joystick/twcs.webp");
 const PICTURE_WARTHOG_STICK: &[u8] = include_bytes!("../assets/joystick/warthog-stick.webp");
 const PICTURE_WARTHOG_THROTTLE: &[u8] = include_bytes!("../assets/joystick/warthog-schub.webp");
 const PICTURE_GLADIATOR: &[u8] = include_bytes!("../assets/joystick/vkb-gladiator.webp");
+const PICTURE_GLADIATOR_LEFT: &[u8] = include_bytes!("../assets/joystick/vkb-gladiator-l.webp");
 /// The number of the pictures.
-const PICTURE_COUNT: usize = 12;
+const PICTURE_COUNT: usize = 13;
 /// The picture of each grip, by [`Grip::picture_index`]; the base of the SOL-R 2 stands at its place 5.
 const PICTURES: [&[u8]; PICTURE_COUNT] = [
     PICTURE_LEFT,
@@ -101,6 +102,7 @@ const PICTURES: [&[u8]; PICTURE_COUNT] = [
     PICTURE_WARTHOG_STICK,
     PICTURE_WARTHOG_THROTTLE,
     PICTURE_GLADIATOR,
+    PICTURE_GLADIATOR_LEFT,
 ];
 
 /// The parts of the game the map filters by: all, or one of the situations of the keyboard map.
@@ -132,6 +134,7 @@ const PICTURE_NAMES: [&str; PICTURE_COUNT] = [
     "joystickkarte-warthog-stick",
     "joystickkarte-warthog-schub",
     "joystickkarte-gladiator",
+    "joystickkarte-gladiator-l",
 ];
 
 /// The colour of a part of the game.
@@ -363,7 +366,7 @@ impl StickMapState {
             None if is_ace(stick) => (Some(Grip::AcePedals), true),
             // The SOL-R 2 tells its side by its name: nothing to guess, nothing to ask.
             None if sol.is_some() => (sol, true),
-            // The TWCS, the Warthog and the Gladiator for the right hand have one picture each: told by the name.
+            // The TWCS, the Warthog and the Gladiator of each hand have one picture each: told by the name.
             None if known.is_some() => (known, true),
             None => (stick_map::is_virpil(&stick.id).then(|| Grip::guess(&stick.name)).flatten(), false),
         }
@@ -2075,7 +2078,7 @@ mod tests {
         let _language = crate::language_lock();
         let thrustmaster = "0402044F-0000-0000-0000-504944564944";
         let vkb = "0200231D-0000-0000-0000-504944564944";
-        let devices: [(&str, &str, &str, Grip, bool); 8] = [
+        let devices: [(&str, &str, &str, Grip, bool); 9] = [
             ("sol-r2-links", "Sol-R [L] Flightstick", "042A044F-0000-0000-0000-504944564944", Grip::SolRLeft, false),
             ("sol-r2-rechts", "Sol-R [R] Flightstick", "0422044F-0000-0000-0000-504944564944", Grip::SolRRight, false),
             ("t16000m-links", "T.16000M", thrustmaster, Grip::T16000mLeft, true),
@@ -2096,6 +2099,7 @@ mod tests {
                 false,
             ),
             ("gladiator", "VKBsim Gladiator NXT EVO R", vkb, Grip::GladiatorRight, false),
+            ("gladiator-links", "VKBsim Gladiator NXT EVO L", vkb, Grip::GladiatorLeft, false),
         ];
         let names = names();
         let lost = StickLost::default();
@@ -2511,6 +2515,7 @@ mod tests {
             (Grip::WarthogStick, PICTURE_WARTHOG_STICK, Grip::WarthogStick.picture_pixels()),
             (Grip::WarthogThrottle, PICTURE_WARTHOG_THROTTLE, Grip::WarthogThrottle.picture_pixels()),
             (Grip::GladiatorRight, PICTURE_GLADIATOR, Grip::GladiatorRight.picture_pixels()),
+            (Grip::GladiatorLeft, PICTURE_GLADIATOR_LEFT, Grip::GladiatorLeft.picture_pixels()),
         ];
         let load = |bytes: &[u8]| {
             image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).expect("picture").to_rgba8()
@@ -2570,13 +2575,14 @@ mod tests {
     fn a_device_is_offered_the_grips_of_its_own_make() {
         let thrustmaster = "0402044F-0000-0000-0000-504944564944";
         let vkb = "0200231D-0000-0000-0000-504944564944";
-        let cases: [(&str, &str, &[Grip]); 7] = [
+        let cases: [(&str, &str, &[Grip]); 8] = [
             ("T.16000M", thrustmaster, &[Grip::T16000mLeft, Grip::T16000mRight]),
             ("TWCS Throttle", "B687044F-0000-0000-0000-504944564944", &[Grip::Twcs]),
             ("Joystick - HOTAS Warthog", "0402044F-0000-0000-0000-504944564944", &[Grip::WarthogStick]),
             ("Throttle - HOTAS Warthog", "0404044F-0000-0000-0000-504944564944", &[Grip::WarthogThrottle]),
             ("VKBsim Gladiator NXT EVO R", vkb, &[Grip::GladiatorRight]),
-            ("VKBsim Gladiator NXT EVO L", vkb, &[Grip::AlphaPrimeLeft, Grip::AlphaPrimeRight]),
+            ("VKBsim Gladiator NXT EVO L", vkb, &[Grip::GladiatorLeft]),
+            ("VKBsim Gladiator NXT EVO", vkb, &[Grip::AlphaPrimeLeft, Grip::AlphaPrimeRight]),
             ("TWCS Throttle", vkb, &[Grip::AlphaPrimeLeft, Grip::AlphaPrimeRight]),
         ];
         for (name, id, wanted) in cases {

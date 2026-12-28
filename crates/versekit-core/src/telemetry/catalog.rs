@@ -292,10 +292,25 @@ impl Entry {
         }
     }
 
+    /// Whether the value is one of the ten warning lamps of [`LAMPS`].
+    pub fn is_lamp(&self) -> bool {
+        LAMPS.contains(&self.key)
+    }
+
+    /// The title of a tile: a warning lamp carries the part alone ("Shields"), its symbol, its colours and its words
+    /// say that it is a warning; every other value its name. Lists to choose from keep [`Self::name`].
+    pub fn title_in(&self, lang: Lang) -> String {
+        if self.is_lamp() { language::t_in(lang, &format!("tm_t_{}", self.key)) } else { self.name_in(lang) }
+    }
+
+    pub fn title(&self) -> String {
+        self.title_in(language::current())
+    }
+
     /// The short name for a key or a dial of the Stream Deck (`tm_k_<key>`), where the name is too long for one; the
-    /// name otherwise.
+    /// title otherwise.
     pub fn short_name_in(&self, lang: Lang) -> String {
-        language::text_in(lang, &format!("tm_k_{}", self.key)).map_or_else(|| self.name_in(lang), String::from)
+        language::text_in(lang, &format!("tm_k_{}", self.key)).map_or_else(|| self.title_in(lang), String::from)
     }
 }
 
@@ -371,6 +386,17 @@ pub fn lamp_states(text: &str) -> [u8; 10] {
         *state = ch.to_digit(10).map_or(0, |d| d.min(6) as u8);
     }
     states
+}
+
+/// The state of one lamp as its reading says it, the place of its key in [`ANNUNCIATOR`]; 0 without one.
+pub fn lamp_state(reading: Option<&Reading>) -> u8 {
+    let Some(Reading::Choice(name)) = reading else { return 0 };
+    lamp_state_named(name)
+}
+
+/// The state of a lamp by the text key of its word (`tm_c_klein_an`); 0 for any other word.
+pub fn lamp_state_named(word: &str) -> u8 {
+    ANNUNCIATOR.iter().position(|state| *state == word).map_or(0, |at| at as u8)
 }
 
 /// The state of a lamp that lights or blinks: small or large.
@@ -648,7 +674,8 @@ pub fn icon_of(entry: &Entry, reading: Option<&Reading>) -> &'static str {
 }
 
 /// The symbol of a value: a symbol of the game (`cig-…`, [`crate::cig_icons`]) where CIG has one for it, else a
-/// Lucide symbol (`tools/symbol-vorlagen/<name>.svg`).
+/// Lucide symbol (`tools/symbol-vorlagen/<name>.svg`) or, where Lucide has none that says it, a drawing of VerseKit
+/// (`tools/symbol-eigene/<name>.svg`).
 pub fn icon(entry: &Entry) -> &'static str {
     match entry.key {
         "konto" => "wallet",
@@ -703,7 +730,18 @@ pub fn icon(entry: &Entry) -> &'static str {
         "ereignis_niedergestreckt" => "hand",
         "ereignis_wiederbelebt" => "rotate-ccw",
         "ereignis_erscheinen" => "person-standing",
-        key if key.starts_with("warn_") => "triangle-alert",
+        // Every warning lamp has a symbol of its own; the board of all of them keeps the triangle.
+        "warn_pwr" => "zap",
+        "warn_wpn" => "crosshair",
+        "warn_thr" => "flame",
+        "warn_shld" => "shield-alert",
+        "warn_cool" => "snowflake",
+        "warn_qdrv" => "orbit",
+        "warn_radr" => "satellite-dish",
+        "warn_prox" => "fold-horizontal",
+        "warn_hit" => "target-hit",
+        "warn_misl" => "rocket",
+        "warn_tafel" => "triangle-alert",
         key if key.starts_with("boost_") => "zap",
         _ => match entry.group {
             Group::Player => "user",
@@ -903,6 +941,17 @@ pub fn short_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
         }
         (Unit::Auec, Reading::Whole(v)) if v.abs() >= 10_000 => format!("{}k", (*v as f64 / 1e3).round() as i64),
         _ => shown_in(lang, entry, reading),
+    }
+}
+
+/// The reading as said on hover: [`shown_in`], and for a flashing warning lamp that it flashes, which its word
+/// alone does not tell.
+pub fn said_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
+    let shown = shown_in(lang, entry, reading);
+    if entry.is_lamp() && matches!(lamp_state(Some(reading)), 3 | 5) {
+        language::tf_in(lang, "tm_lampe_blinkt", &[("0", language::Arg::from(shown))])
+    } else {
+        shown
     }
 }
 

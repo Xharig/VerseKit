@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 use egui::{Align, Layout, RichText, Sense, Ui};
 use versekit_core::blueprints as bp;
 use versekit_core::collection::{self, Collection, NoCatalog, Shrinkage};
+use versekit_core::contract_rewards::marked;
 use versekit_core::export::{self, FileExports};
 use versekit_core::formats;
 use versekit_core::language::{self, Arg, t, tf};
@@ -109,7 +110,7 @@ pub fn counts(data: &ListData, only: Option<&HashSet<String>>) -> BTreeMap<usize
         if only.is_some_and(|keys| !keys.contains(&blueprint.key)) {
             continue;
         }
-        let raw = bp::kind_id(&blueprint.kind);
+        let raw = bp::blueprint_kind(blueprint);
         let area = bp::TOP_GROUPS.iter().position(|g| *g == bp::top_group(raw)).unwrap_or(bp::TOP_GROUPS.len() - 1);
         let kind = if raw.is_empty() { "—".to_string() } else { bp::kind_readable(raw) };
         let entry = areas.entry(area).or_default().entry(kind).or_default();
@@ -197,23 +198,36 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, data: &ListData, state: &mut ProgressS
             return None;
         }
         let areas = counts(data, only);
-        let total: usize = areas.values().flat_map(|kinds| kinds.values()).map(|(n, _)| n).sum();
-        let have: usize = areas.values().flat_map(|kinds| kinds.values()).map(|(_, h)| h).sum();
-        let share = have as f64 / total.max(1) as f64;
-        ui.horizontal(|head| {
+        let entries: usize = areas.values().flat_map(|kinds| kinds.values()).map(|(n, _)| n).sum();
+        let total = match only {
+            Some(_) => entries,
+            None => data.count().of(entries),
+        };
+        // Over all blueprints the head counts every one held; the watch list only what stands on it.
+        let have: usize = match only {
+            Some(_) => areas.values().flat_map(|kinds| kinds.values()).map(|(_, h)| h).sum(),
+            None => data.held_count(),
+        };
+        let share = (have as f64 / total.max(1) as f64).min(1.0);
+        ui.horizontal_wrapped(|head| {
             head.label(RichText::new(have.to_string()).heading().strong().color(color(scheme.accent)));
             let of = tf("s_fo_von", &[("0", Arg::from(total)), ("1", Arg::from(100.0 * share))]);
             head.label(RichText::new(of.trim()).color(color(scheme.sub)));
+            if only.is_none() {
+                crate::blueprint_list::outside_note(head, scheme, data);
+            }
         });
         let width = ui.available_width();
         widgets::progress(ui, scheme, share as f32, width, &t("s_fo_gesamt_kopf"));
-        Some(areas)
+        let outside = if only.is_none() { data.count().without_entry } else { Vec::new() };
+        Some((areas, outside))
     })
     .inner?;
+    let (areas, outside) = areas;
     ui.add_space(GAP);
 
-    // The areas, each folding out to its kinds.
-    if !areas.is_empty() {
+    // The areas, each folding out to its kinds; what the catalog has no entry for belongs to none and stands last.
+    if !areas.is_empty() || !outside.is_empty() {
         widgets::card(ui, scheme, |ui| {
             widgets::card_title(ui, scheme, &t("s_fo_bereiche_kopf"));
             let width = ui.available_width();
@@ -267,6 +281,11 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, data: &ListData, state: &mut ProgressS
                     });
                 }
             }
+            if !outside.is_empty() {
+                ui.add_space(GAP);
+                let line = format!("{}  {n} / {n}", t("s_bp_ohne_katalog_kopf"), n = outside.len());
+                ui.label(RichText::new(line).color(color(scheme.sub))).on_hover_text(outside.join("\n"));
+            }
         });
         ui.add_space(GAP);
     }
@@ -297,7 +316,7 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, data: &ListData, state: &mut ProgressS
 
 /// The contracts with the most missing blueprints, striped; a click on one
 /// returns its title.
-fn best_contracts(ui: &mut Ui, scheme: &Scheme, best: &[bp::Worthwhile]) -> Option<String> {
+pub(crate) fn best_contracts(ui: &mut Ui, scheme: &Scheme, best: &[bp::Worthwhile]) -> Option<String> {
     let lang = language::current();
     let mut picked = None;
     widgets::list_frame(ui, scheme, |list| {
@@ -316,7 +335,7 @@ fn best_contracts(ui: &mut Ui, scheme: &Scheme, best: &[bp::Worthwhile]) -> Opti
                         parts.push(contract.faction.clone());
                     }
                     if contract.reward > 0 {
-                        parts.push(formats::money(lang, contract.reward as f64));
+                        parts.push(marked(formats::money(lang, contract.reward as f64), contract.approx));
                     }
                     parts.extend(contract.rank.clone());
                     parts.push(tf("s_fo_lohnt_topf", &[("0", Arg::from(contract.missing))]));

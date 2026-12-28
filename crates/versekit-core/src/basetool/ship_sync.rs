@@ -83,8 +83,13 @@ pub fn computed_id(entry: &Map) -> String {
     format!("vk-{}", &sha1_hex(base.as_bytes())[..24])
 }
 
-/// The identifier of a hangar entry: the kept one, else the one from maker and name.
+/// The identifier of a hangar entry: the one a merged double is linked with, else the kept one, else the one from
+/// maker and name.
 pub fn external_id(entry: &Map) -> String {
+    let linked = py_strip(text(entry, hangar::SYNC_ID));
+    if linked.starts_with("vk-") {
+        return linked.to_string();
+    }
     let kept = py_strip(text(entry, ID_FIELD));
     if kept.starts_with("vk-") { kept.to_string() } else { computed_id(entry) }
 }
@@ -174,7 +179,7 @@ pub struct LocalShip {
 /// Makers whose word in front of a ship type of the Basetool is not the first word of their name:
 /// (how the maker is written, without marks; the word). The words are those of the game data (`RSI Polaris`,
 /// `C.O. Nomad`) and of the contract (`MISC Hull D`).
-const MAKER_WORDS: [(&str, &str); 4] =
+pub(crate) const MAKER_WORDS: [(&str, &str); 4] =
     [("robertsspaceindustries", "RSI"), ("musashi", "MISC"), ("consolidatedoutland", "C.O."), ("cnou", "C.O.")];
 
 /// Letters and digits only, lower case.
@@ -601,9 +606,18 @@ pub fn plan(
             // Without the state of the last sync an insurance from over there
             // comes in right away (`insurance_side`); `link_pull` names it so
             // it only counts when the `link` is accepted too.
+            let mut pull = Vec::new();
             if insurance_side(&local[ext].insurance, ship.get("insurance"), None) == Some(Side::Pull) {
+                pull.push(FIELD_INSURANCE.to_string());
+            }
+            // So does a name, where there is none here: the next sync would take the missing one for a name the
+            // player removed and delete the one over there.
+            if local[ext].own_name.as_deref() == Some("") && truthy(ship.get("name")) {
+                pull.push(FIELD_NAME.to_string());
+            }
+            if !pull.is_empty() {
                 result.pull.push((ext.clone(), match_id.clone()));
-                result.pull_fields.insert(ext.clone(), vec![FIELD_INSURANCE.to_string()]);
+                result.pull_fields.insert(ext.clone(), pull);
                 result.link_pull.push(ext.clone());
             }
         } else if !state.removed_elsewhere.contains(ext) || state.overrides.contains(ext) {
@@ -618,8 +632,15 @@ pub fn plan(
         if taken.contains(ship_id.as_str()) || truthy(ship.get("externalId")) {
             continue;
         }
+        let here = ship.get("shipType").and_then(|t| t.get("name")).and_then(Value::as_str).is_some_and(|name| {
+            local.values().any(|l| {
+                let asked = l.reference.iter().find(|(k, _)| k == "name").and_then(|(_, v)| v.as_str());
+                hangar::same_type_name(asked.unwrap_or(&l.name), "", name, "")
+            })
+        });
         if let Some(bt) = server_type(ship)
             && !local_types.contains(&bt)
+            && !here
         {
             result.take.push(ship_id.clone());
             local_types.insert(bt); // each type is taken in once

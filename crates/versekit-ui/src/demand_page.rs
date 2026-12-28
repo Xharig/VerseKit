@@ -28,7 +28,7 @@ use std::time::SystemTime;
 
 use egui::{RichText, Ui};
 use versekit_core::basetool::connection::Clock;
-use versekit_core::basetool::demand::{Demand, DemandStore, Material, Order};
+use versekit_core::basetool::demand::{self, Demand, DemandStore, Material, Order};
 use versekit_core::basetool::sync::{Phase, SyncHandle};
 use versekit_core::formats;
 use versekit_core::jsonio::Value;
@@ -202,17 +202,9 @@ fn sub(scheme: &Scheme, text: impl Into<String>) -> RichText {
     RichText::new(text.into()).small().color(color(scheme.sub))
 }
 
-fn is_piece(unit: &str) -> bool {
-    unit.eq_ignore_ascii_case("PIECE")
-}
-
-fn unit_word(piece: bool) -> String {
-    if piece { t("s_lg_stueck") } else { "SCU".to_string() }
-}
-
-/// An amount without its unit: SCU with up to three places, pieces whole.
-fn amount_text(value: f64) -> String {
-    formats::amount(language::current(), value, "")
+/// A wanted amount as `(number, unit)` in the language of the window.
+fn quantity(amount: f64, unit: &str) -> (String, String) {
+    demand::quantity(language::current(), amount, unit)
 }
 
 /// One line of the list: a left part, a right part and a small line below.
@@ -276,13 +268,13 @@ fn material_rows(ui: &mut Ui, scheme: &Scheme, state: &DemandState, data: &Deman
 }
 
 fn material_row(ui: &mut Ui, scheme: &Scheme, k: usize, line: &Material, stock_rows: &[Value]) {
-    let piece = is_piece(&line.unit);
-    let unit = unit_word(piece);
+    let (amount, unit) = quantity(line.amount, &line.unit);
     let (have, _too_low) = stock_use::amount_with_quality(stock_rows, &line.name, line.min_quality as f64);
-    let mut right = tn("s_bd_offen", &[Arg::from(amount_text(line.amount)), Arg::from(unit.as_str())]);
+    let mut right = tn("s_bd_offen", &[Arg::from(amount), Arg::from(unit.as_str())]);
     if have > 0.0 {
         right.push_str("  ·  ");
-        right.push_str(&tn("s_bd_habe", &[Arg::from(format!("{} {unit}", amount_text(have)))]));
+        let (held, unit) = quantity(have, &line.unit);
+        right.push_str(&tn("s_bd_habe", &[Arg::from(format!("{held} {unit}"))]));
     }
     let mut parts = Vec::new();
     if line.min_quality != 0 {
@@ -336,8 +328,8 @@ fn order_row(ui: &mut Ui, scheme: &Scheme, k: usize, order: &Order) {
         parts.push(tn("s_bd_fuer", &[Arg::from(order.requesting.as_str())]));
     }
     for line in order.lines.iter().take(ORDER_LINES) {
-        let piece = is_piece(&line.unit);
-        let mut text = format!("{} {} {}", amount_text(line.amount), unit_word(piece), line.name);
+        let (amount, unit) = quantity(line.amount, &line.unit);
+        let mut text = format!("{amount} {unit} {}", line.name);
         if line.min_quality != 0 {
             text.push_str(&format!(" ({})", tn("s_bd_ab_q", &[Arg::Int(line.min_quality)])));
         }
@@ -413,8 +405,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut DemandState) {
             widgets::list_frame(ui, scheme, |list| {
                 list.set_width(list.available_width());
                 for (k, item) in data.items.iter().enumerate() {
-                    let piece = is_piece(&item.unit) || item.unit.is_empty();
-                    let right = tn("s_bd_offen", &[Arg::from(amount_text(item.amount)), Arg::from(unit_word(piece))]);
+                    // Items without a unit are counted in pieces.
+                    let unit = if item.unit.is_empty() { "PIECE" } else { item.unit.as_str() };
+                    let (amount, unit) = quantity(item.amount, unit);
+                    let right = tn("s_bd_offen", &[Arg::from(amount), Arg::from(unit)]);
                     let below = if item.craftable { t("s_bd_kannst_bauen") } else { String::new() };
                     row(list, scheme, k, &[crate::links::Kind::Item], (&item.name, item.craftable), &right, &below);
                 }
@@ -491,7 +485,7 @@ mod tests {
         wire.demo.as_ref().expect("demo").script_login(DemoLogin::Approve, 1);
         assert!(wire.sync.set_setting(SETTING_DEMAND, Value::Bool(true)));
         wire.sync.connect();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while !wire.sync.connection().connected() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use crate::basetool::connection::{Clock, Connection, DeviceLogin, Poll, get, get_str};
 use crate::basetool::error::{Action, ApiError, RELOCATION_PENDING, jitter};
-use crate::basetool::feed::Locations;
+use crate::basetool::feed::{self, Locations};
 use crate::basetool::hold::{self, Confirmations};
 use crate::basetool::schedule::{MIN_WAIT, Schedule};
 use crate::basetool::scopes::{self, AREAS, SETTING_LABEL, Switches, all_in};
@@ -165,6 +165,40 @@ pub struct Status {
     pub missing: Vec<String>,
     /// Result of the account check (`match`, `mismatch`, `confirmed` …).
     pub account: Option<String>,
+    /// The day (`YYYY-MM-DD`) until which a new login brings the catalog rights an area will need.
+    pub catalog_until: Option<String>,
+    /// The Basetool turned an area away for lack of a catalog right: only a new login helps.
+    pub catalog_refused: bool,
+}
+
+/// The state key of the areas that wait because the daily limit of the catalog is used up: name → until.
+const CATALOG_WAITS: &str = "catalog_wait";
+
+fn catalog_wait(state: &mut Map, area: &str, until: Option<f64>) {
+    let mut waits = match get(state, CATALOG_WAITS) {
+        Some(Value::Object(waits)) => waits.clone(),
+        _ => Map::new(),
+    };
+    waits.retain(|(name, _)| name != area);
+    if let Some(until) = until {
+        map_set(&mut waits, area, Value::Float(until));
+    }
+    if waits.is_empty() {
+        state.retain(|(key, _)| key != CATALOG_WAITS);
+    } else {
+        map_set(state, CATALOG_WAITS, Value::Object(waits));
+    }
+}
+
+/// The day the service document names for the end of the transition of the catalog rights: the `sunset` of the
+/// `deprecations` entry for the catalog routes (its `feature` is free text).
+fn catalog_sunset(doc: &Map) -> Option<String> {
+    let entry = feed::list(doc, "deprecations").iter().find(|entry| {
+        entry.get("feature").and_then(Value::as_str).is_some_and(|feature| feature.contains("catalog/"))
+    })?;
+    let day = entry.get("sunset").and_then(Value::as_str)?.get(..10)?;
+    let date = |(at, c): (usize, char)| if at == 4 || at == 7 { c == '-' } else { c.is_ascii_digit() };
+    day.chars().enumerate().all(date).then(|| day.to_string())
 }
 
 /// What a pass hands an area.
@@ -276,6 +310,8 @@ struct Engine {
     resume_at: Mutex<Option<f64>>,
     /// Isolated areas told `Retry-After`, by name: until then they do not run (in memory only).
     area_waits: Mutex<std::collections::HashMap<&'static str, f64>>,
+    /// An area was turned away for lack of a catalog right ([`Status::catalog_refused`]).
+    turned_away: Mutex<bool>,
 }
 
 /// An account that is not the player's according to the Basetool is asked about again after this long.
@@ -403,6 +439,7 @@ impl Engine {
             s.code.clear();
         });
         let doc = self.conn.service_document()?;
+        self.conn.note_limits(&doc);
         let installation_id = crate::text::py_strip(get_str(&doc, "installationId").unwrap_or_default()).to_string();
         if installation_id.is_empty() {
             // Without an id no own state file, and a shared fallback would
@@ -460,6 +497,8 @@ impl Engine {
 
         let mut counts = Map::new();
         let mut relocation_pending = false;
+        let mut over_limit = false;
+        let mut refused_now = false;
         let mut locations = lock(&self.locations).clone();
         {
             let mut areas = lock(&self.areas);
@@ -470,7 +509,13 @@ impl Engine {
                 }
                 // An isolated area that was told `Retry-After` waits alone; the others go on.
                 let now = self.now();
-                if let Some(until) = lock(&self.area_waits).get(area.name()).copied().filter(|until| *until > now) {
+                let over = match get(&state, CATALOG_WAITS).and_then(|waits| waits.get(area.name())) {
+                    Some(Value::Float(until)) if *until > now => Some(*until),
+                    _ => None,
+                };
+                over_limit |= over.is_some();
+                let told = lock(&self.area_waits).get(area.name()).copied().filter(|until| *until > now);
+                if let Some(until) = over.or(told) {
                     let waiting = vec![("waiting".into(), Value::int(1)), ("until".into(), Value::Float(until))];
                     map_set(&mut counts, area.name(), Value::Object(waiting));
                     continue;
@@ -492,7 +537,34 @@ impl Engine {
                 match area.run(&mut pass) {
                     Ok(result) => {
                         lock(&self.area_waits).remove(area.name());
+                        catalog_wait(&mut state, area.name(), None);
                         map_set(&mut counts, area.name(), Value::Object(result))
+                    }
+                    // The daily limit of the catalog: this area waits until the Basetool says, with its state as it
+                    // was, so nothing of it is lost; the other areas go on.
+                    Err(error) if feed::catalog_quota(&error) => {
+                        if let Some(before) = before {
+                            state = before;
+                        }
+                        let wait = error.retry_after.unwrap_or(3600);
+                        // In the state, so that a restart of the program does not ask again.
+                        catalog_wait(&mut state, area.name(), Some(now + wait as f64));
+                        over_limit = true;
+                        error.record(&format!("basetool_sync.{}", area.name()));
+                        let failed = vec![("error".into(), Value::str(&error.code))];
+                        map_set(&mut counts, area.name(), Value::Object(failed));
+                    }
+                    // After the transition a token without the catalog right is turned away there: again the area
+                    // alone stops, and the page asks for the new login.
+                    Err(error) if feed::catalog_refused(&error) => {
+                        if let Some(before) = before {
+                            state = before;
+                        }
+                        lock(&self.area_waits).insert(area.name(), now + 3600.0);
+                        refused_now = true;
+                        error.record(&format!("basetool_sync.{}", area.name()));
+                        let failed = vec![("error".into(), Value::str(&error.code))];
+                        map_set(&mut counts, area.name(), Value::Object(failed));
                     }
                     // A patch asks the member for a new home location and the change set writes what is from before
                     // it: nothing was written. This area pauses with its local changes kept and its state as it was,
@@ -535,11 +607,28 @@ impl Engine {
                 wanted.iter().any(|s| !capabilities.contains(s) && !not_offered.contains(s))
             }
         });
+        // The one new login for the catalog rights: asked for only while the Basetool announces the end of the
+        // transition, and only for rights a login would really grant.
+        let granted = self.conn.granted();
+        let catalog: Vec<String> = scopes::catalog_scopes(switches)
+            .into_iter()
+            .filter(|scope| !capabilities.contains(scope) && !granted.contains(scope))
+            .collect();
+        let askable_catalog = !self.conn.catalog_refused() && self.conn.not_offered(&catalog).len() < catalog.len();
+        let catalog_until = catalog_sunset(&doc).filter(|_| askable_catalog);
+        // Turned away already: the areas wait, and the ones still waiting keep saying so.
+        let turned_away = refused_now || (*lock(&self.turned_away) && !catalog.is_empty());
+        *lock(&self.turned_away) = turned_away;
+
         let now = self.now();
         self.set_status(|s| {
             s.phase = Phase::Ok;
+            s.catalog_until = catalog_until;
+            s.catalog_refused = turned_away;
             s.code = if relocation_pending {
                 RELOCATION_PENDING.into()
+            } else if over_limit {
+                "QUOTA_EXCEEDED".into()
             } else if askable {
                 "SCOPE_MISSING".into()
             } else {
@@ -684,6 +773,8 @@ pub enum Login {
     Expired,
     /// An error code (`error_text`).
     Failed(String),
+    /// The step for the rights of the trade routes ended without them; the connection is as it was.
+    Kept,
     Cancelled,
 }
 
@@ -755,6 +846,7 @@ impl SyncHandle {
             collection_seen: Mutex::new(None),
             resume_at: Mutex::new(None),
             area_waits: Mutex::new(std::collections::HashMap::new()),
+            turned_away: Mutex::new(false),
         });
         SyncHandle {
             engine,
@@ -896,6 +988,28 @@ impl SyncHandle {
     /// switches of the page reach the file the sync reads whichever thread
     /// the window runs in.
     pub fn set_setting(&self, name: &str, value: Value) -> bool {
+        self.guarded(|paths| paths.set_setting(name, value))
+    }
+
+    /// What is open of a saving or a flight of the trade routes, from before a restart.
+    pub fn open_routes(&self) -> Option<Value> {
+        self.engine.paths.settings_value(scopes::SETTING_ROUTES_OPEN)
+    }
+
+    /// Keeps it, or takes it out once nothing is open.
+    pub fn keep_open_routes(&self, open: Option<Value>) {
+        match open {
+            Some(open) => {
+                self.set_setting(scopes::SETTING_ROUTES_OPEN, open);
+            }
+            None => {
+                self.guarded(|paths| paths.remove_settings(&[scopes::SETTING_ROUTES_OPEN]));
+            }
+        }
+    }
+
+    /// Runs `work` on the settings under the write lock of this sync.
+    fn guarded<R>(&self, work: impl FnOnce(&Paths) -> R) -> R {
         /// Gives the caller's lock back, also when the write panics.
         struct Restore(writeguard::State);
         impl Drop for Restore {
@@ -905,7 +1019,7 @@ impl SyncHandle {
         }
         let _restore = Restore(writeguard::state());
         writeguard::adopt(&self.engine.guard);
-        self.engine.paths.set_setting(name, value)
+        work(&self.engine.paths)
     }
 
     /// Whether a token is stored, asked of the system's store at most once a
@@ -966,6 +1080,44 @@ impl SyncHandle {
             && self.linked()
     }
 
+    /// What the member may do with the trade routes of the Basetool; `None` while the area is not there: its switch
+    /// off, no connection, or the right to plan not granted. What the Basetool lists for this client counts before
+    /// the token, which may carry a right the registry has taken back.
+    pub fn trade_routes(&self) -> Option<crate::basetool::trade_routes::Access> {
+        let on = self.engine.paths.setting_bool(scopes::SETTING_ROUTES, scopes::default_on(scopes::SETTING_ROUTES));
+        if !on || !self.linked() {
+            return None;
+        }
+        let listed = self.engine.status.get().1.map(|s| s.capabilities.clone()).filter(|c| !c.is_empty());
+        crate::basetool::trade_routes::Access::of(&listed.unwrap_or_else(|| self.engine.conn.granted()))
+    }
+
+    /// The rights of the trade routes the Basetool refused to this program when last asked.
+    pub fn routes_refused(&self) -> Vec<String> {
+        match self.engine.paths.settings_value(scopes::SETTING_ROUTES_REFUSED) {
+            Some(Value::Array(all)) => all.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn keep_routes_refused(&self, refused: &[String]) {
+        if self.routes_refused() != refused {
+            let all = refused.iter().map(Value::str).collect();
+            self.set_setting(scopes::SETTING_ROUTES_REFUSED, Value::Array(all));
+        }
+    }
+
+    /// Whether nobody will find out by itself what this connection may do with the trade routes: they are switched on,
+    /// but no area that syncs is, so no pass reads the rights after a start.
+    pub fn trade_rights_open(&self) -> bool {
+        let paths = self.engine.paths.as_ref();
+        paths.setting_bool(scopes::SETTING_ROUTES, scopes::default_on(scopes::SETTING_ROUTES))
+            && !scopes::enabled(paths)
+            && !self.engine.conn.paused()
+            && self.linked()
+            && self.granted().is_empty()
+    }
+
     /// Whether the page of an area is there: its switch on, its rights
     /// granted and the connection standing.
     pub fn area_visible(&self, setting: &str) -> bool {
@@ -1023,6 +1175,17 @@ impl SyncHandle {
     pub fn connect(&self) {
         let mut wanted = vec![scopes::SCOPE_CONNECT.to_string()];
         wanted.extend(scopes::wanted_scopes(self.engine.paths.as_ref()));
+        self.log_in(Some(wanted));
+    }
+
+    /// Adds the rights of the trade routes to the standing connection, confirmed in the browser like a login. However
+    /// it ends without them, the connection goes on as it was ([`Login::Kept`]). Only on a click of the member.
+    pub fn extend_routes(&self) {
+        self.log_in(None);
+    }
+
+    /// `wanted` are the rights of a login; without them the step for the trade routes runs.
+    fn log_in(&self, wanted: Option<Vec<String>>) {
         let round = {
             let mut round = lock(&self.login_round);
             *round += 1;
@@ -1034,7 +1197,10 @@ impl SyncHandle {
         let spawned = std::thread::Builder::new().name("basetool-login".into()).spawn_with_language(move || {
             writeguard::adopt(&handle.engine.guard);
             // A failure inside must not leave "getting a code" on the page for good.
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle.run_login(round, &wanted)));
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &wanted {
+                Some(wanted) => handle.run_login(round, wanted),
+                None => handle.run_routes_login(round),
+            }));
             if ran.is_err() {
                 crate::errors::record("basetool_page.login", &"panic in the login");
                 if handle.current_round(round) {
@@ -1060,20 +1226,63 @@ impl SyncHandle {
     }
 
     fn run_login(&self, round: u64, wanted: &[String]) {
-        let conn = &self.engine.conn;
-        let finish = |state: Login| {
-            *lock(&self.engine.linked) = None;
-            if self.current_round(round) {
-                self.login.publish(state);
-                (self.engine.waker)();
+        match self.engine.conn.start_login(wanted) {
+            Ok(device) => {
+                self.confirm_login(round, device);
             }
-        };
-        let mut device: DeviceLogin = match conn.start_login(wanted) {
-            Ok(device) => device,
             Err(error) => {
                 error.record("basetool_page.login");
-                return finish(Login::Failed(error.code));
+                self.publish_login(round, Login::Failed(error.code));
             }
+        }
+    }
+
+    fn run_routes_login(&self, round: u64) {
+        let conn = &self.engine.conn;
+        let found = match conn.start_routes_login() {
+            Ok(found) => found,
+            Err(error) => {
+                error.record("basetool_page.routes_login");
+                return self.publish_login(round, Login::Kept);
+            }
+        };
+        let Some(device) = found.login else {
+            self.keep_routes_refused(&found.refused);
+            return self.publish_login(round, Login::Kept);
+        };
+        let asked: Vec<String> = device.scopes.iter().filter(|s| scopes::is_route(s)).cloned().collect();
+        let mut refused = found.refused;
+        match self.confirm_login(round, device) {
+            Some(Login::Connected) => {
+                // Asked for, confirmed and still not there: over there it is dropped without a word.
+                let granted = conn.granted();
+                refused.extend(asked.into_iter().filter(|right| !granted.contains(right)));
+            }
+            Some(Login::Failed(code)) if code == "invalid_scope" => refused.extend(asked),
+            // Declined, run out, cancelled, no net: that says nothing about what the Basetool releases.
+            _ => return,
+        }
+        self.keep_routes_refused(&refused);
+        (self.engine.waker)();
+    }
+
+    fn publish_login(&self, round: u64, state: Login) {
+        *lock(&self.engine.linked) = None;
+        if self.current_round(round) {
+            self.login.publish(state);
+            (self.engine.waker)();
+        }
+    }
+
+    /// Shows the code and asks until the login is decided; gives how it ended, `None` after a cancel.
+    fn confirm_login(&self, round: u64, mut device: DeviceLogin) -> Option<Login> {
+        let conn = &self.engine.conn;
+        // Only the step for the trade routes names their rights; when it fails, the connection stands as before.
+        let extends = device.scopes.iter().any(|s| scopes::is_route(s));
+        let finish = |state: Login| {
+            let failed = matches!(state, Login::Denied | Login::Expired | Login::Failed(_));
+            self.publish_login(round, if extends && failed { Login::Kept } else { state.clone() });
+            Some(state)
         };
         finish(Login::Code { user_code: device.user_code.clone(), verification_uri: device.verification_uri.clone() });
         loop {
@@ -1081,28 +1290,31 @@ impl SyncHandle {
             let mut waited = 0.0;
             while waited < device.interval as f64 {
                 if !self.current_round(round) {
-                    return;
+                    return None;
                 }
                 std::thread::sleep(Duration::from_millis(100));
                 waited += 0.1;
             }
             if !self.current_round(round) {
-                return;
+                return None;
             }
-            match conn.poll_login(&mut device) {
+            return match conn.poll_login(&mut device) {
                 Ok(Poll::Pending | Poll::SlowDown) => continue,
                 Ok(Poll::Ok) => {
-                    finish(Login::Connected);
+                    // What waited for a right or a limit of the login before is asked again.
+                    lock(&self.engine.area_waits).clear();
+                    *lock(&self.engine.turned_away) = false;
+                    let end = finish(Login::Connected);
                     self.request_now();
+                    end
                 }
                 Ok(Poll::Denied) => finish(Login::Denied),
                 Ok(Poll::Expired) => finish(Login::Expired),
                 Err(error) => {
                     error.record("basetool_page.poll");
-                    finish(Login::Failed(error.code));
+                    finish(Login::Failed(error.code))
                 }
-            }
-            return;
+            };
         }
     }
 
@@ -1122,6 +1334,9 @@ impl SyncHandle {
             let id = engine.status.get().1.and_then(|s| s.installation_id.clone());
             if let Some(id) = id {
                 state::forget_installation(&engine.paths, &id);
+            }
+            if engine.paths.settings_value(scopes::SETTING_ROUTES_OPEN).is_some() {
+                engine.paths.remove_settings(&[scopes::SETTING_ROUTES_OPEN]);
             }
             engine.confirmations.clear_all();
             *lock(&engine.linked) = None;

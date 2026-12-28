@@ -79,6 +79,16 @@ pub fn amount(lang: Lang, value: f64, unit: &str) -> String {
     if unit.is_empty() { text } else { format!("{text} {unit}") }
 }
 
+/// The unit of a quantity of goods: SCU, or the word for pieces in `lang`.
+pub fn unit_word(lang: Lang, piece: bool) -> String {
+    if piece { crate::language::t_in(lang, "s_lg_stueck") } else { "SCU".to_string() }
+}
+
+/// A quantity of goods with its unit, as every display of the stock writes it: [`amount`] with [`unit_word`].
+pub fn quantity(lang: Lang, value: f64, piece: bool) -> String {
+    amount(lang, value, &unit_word(lang, piece))
+}
+
 /// Money in whole aUEC with thousands separators: `1.234.500 aUEC`.
 pub fn money(lang: Lang, value: f64) -> String {
     format!("{} aUEC", count(lang, value.round() as i64))

@@ -75,7 +75,7 @@ pub fn press_frames() -> Vec<Motion> {
 /// What the field of a dial (200 × 100 pixels) shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DialLook {
-    /// The name, written in capitals above the ring (not in the compact form).
+    /// The name, written in capitals above the ring.
     pub label: String,
     pub icon: &'static str,
     /// The colour of the dial by its name in the house style.
@@ -86,8 +86,6 @@ pub struct DialLook {
     pub on: Option<bool>,
     /// Why the dial does nothing, as a word in the colour of warnings in place of the symbol.
     pub warning: Option<String>,
-    /// Without the name: the value or the symbol larger.
-    pub compact: bool,
     /// A dial of the power of the ship (weapons, thrusters, shields …): the power symbol in the hole of the ring.
     pub energy: bool,
     pub motion: Motion,
@@ -152,6 +150,10 @@ const MFD_ICONS: &[(&str, &str)] = &[
     ("mfd-kuehler", include_str!("../../../streamdeck-plugin/symbole-mfd/mfd-kuehler.svg")),
 ];
 
+/// The symbols VerseKit drew itself where Lucide has none that says it (`tools/symbol-eigene`), in the manner of
+/// Lucide.
+const OWN_ICONS: &[(&str, &str)] = &[("target-hit", include_str!("../../../tools/symbol-eigene/target-hit.svg"))];
+
 /// The symbols of the game from CIG ([`versekit_core::cig_icons`]), each as a whole SVG of a square 24 wide filled in
 /// `currentColor`: made once, kept for the run.
 fn cig_icons() -> &'static [(&'static str, &'static str)] {
@@ -167,9 +169,10 @@ fn cig_icons() -> &'static [(&'static str, &'static str)] {
     })
 }
 
-/// Every symbol a key can show: the Lucide set, the symbols of the power of the ship and the symbols of the game.
+/// Every symbol a key can show: the Lucide set, the symbols of the power of the ship, the own drawings and the
+/// symbols of the game.
 fn all_icons() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    ICONS.iter().chain(MFD_ICONS.iter()).chain(cig_icons().iter())
+    ICONS.iter().chain(MFD_ICONS.iter()).chain(OWN_ICONS.iter()).chain(cig_icons().iter())
 }
 
 icons!(
@@ -310,6 +313,8 @@ icons!(
     "puzzle",
     "receipt",
     "rocket",
+    "snowflake",
+    "satellite-dish",
     "rotate-ccw",
     "rotate-cw",
     "save",
@@ -454,6 +459,19 @@ mod tests {
             assert!(body.starts_with('<') && !body.contains("<svg") && !body.contains("<!--"), "{name}: {body}");
         }
         assert_eq!(icon_body("gibt-es-nicht"), "");
+    }
+
+    #[test]
+    fn the_own_drawings_are_in_the_manner_of_lucide_and_not_part_of_it() {
+        for (name, svg) in OWN_ICONS {
+            assert_eq!(known_icon(name), Some(*name));
+            for mark in [r#"viewBox="0 0 24 24""#, r#"fill="none""#, r#"stroke="currentColor""#, r#"stroke-width="2""#]
+            {
+                assert!(svg.contains(mark), "{name}: {mark}");
+            }
+            assert!(svg.starts_with("<!-- VerseKit, own drawing"), "{name}: says where it comes from");
+            assert!(!ICONS.iter().any(|(n, _)| n == name), "{name} stands in the Lucide set");
+        }
     }
 
     #[test]

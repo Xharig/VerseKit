@@ -1,0 +1,1537 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-job.schema.json",
+  "title": "Trade-route job",
+  "description": "A route job of the member and the client that started it, readable for 30 minutes after it ended. While `status` is QUEUED or RUNNING, poll again after `Retry-After`; `result` then holds the best route found so far.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The job's id."
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "What it computes: SEARCH, REPLAN, OPTIMISE, CANDIDATES or ALTERNATIVES. Read a value you do not know as UNKNOWN."
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "QUEUED, RUNNING, COMPLETED, DEADLINE (the time ran out, the result is the best found), STOPPED, DISCARDED (a newer search of the client replaced it), ABORTED or FLIGHT_CHANGED (an edit in flight found the flight changed and applied nothing). Read a value you do not know as UNKNOWN."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it was started."
+    },
+    "startedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When it began to run; null while it waits."
+    },
+    "endedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When it ended; null before."
+    },
+    "deadlineSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How long it may run."
+    },
+    "request": {
+      "$ref": "trade-route-request.schema.json",
+      "description": "The request it computes, every reference by `bt`. It can be sent again unless `frozenShipValues` is true."
+    },
+    "ships": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/jobShip"
+      },
+      "description": "The ships it computes with, one entry per ship."
+    },
+    "defaultLoadouts": {
+      "type": "boolean",
+      "description": "Whether every hangar ship counts with its default loadout, because the client may not read the member's own."
+    },
+    "frozenShipValues": {
+      "type": "boolean",
+      "description": "Whether some ship counts with the hold, drive and box sizes it was shared with. `request` cannot carry them: sent again it would be computed with the ship type's own values. An edit step that names the job as its base and sends no request keeps them."
+    },
+    "droppedAvoidances": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many avoided star systems and jump connections no longer exist and were left out."
+    },
+    "ahead": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many computations run or wait before it; 0 once it began."
+    },
+    "improvements": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many better results it published while it ran."
+    },
+    "result": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/result"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The result; null while there is none and with FLIGHT_CHANGED."
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "status",
+    "createdAt",
+    "startedAt",
+    "endedAt",
+    "deadlineSeconds",
+    "request",
+    "ships",
+    "defaultLoadouts",
+    "frozenShipValues",
+    "droppedAvoidances",
+    "ahead",
+    "improvements",
+    "result"
+  ],
+  "$defs": {
+    "jobShip": {
+      "type": "object",
+      "properties": {
+        "shipTypeBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Its ship type."
+        },
+        "hangarShip": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The exchange id of the member's ship; absent for a ship type."
+        },
+        "plannedScu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The hold it plans with, in SCU."
+        },
+        "quantumDriveBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "Its quantum drive; null when unknown."
+        }
+      },
+      "required": [
+        "shipTypeBt",
+        "plannedScu",
+        "quantumDriveBt"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "dataVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The data version it was computed with."
+        },
+        "dataAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the prices of that data were last synced; absent when nobody knows."
+        },
+        "routes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/route"
+          },
+          "description": "The routes, the best first; a search adds up to four alternatives."
+        },
+        "refusal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "The error code that says why there is no route or why an opened one cannot be computed; null otherwise."
+        },
+        "unknownReferenceBt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "The id of an opened route's request that names nothing any more; null for every other refusal."
+        },
+        "deviations": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/deviations"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What became of an opened route since its snapshot; null for every other job."
+        },
+        "candidates": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/candidates"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The terminals for one more stop; null for every other kind of job."
+        },
+        "alternatives": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "$ref": "#/$defs/alternative"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What else the stop can load, the best first, at most 1000; null for every other kind of job."
+        }
+      },
+      "required": [
+        "dataVersion",
+        "routes",
+        "refusal",
+        "unknownReferenceBt",
+        "deviations",
+        "candidates",
+        "alternatives"
+      ]
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its index in the result, 0 for the best."
+        },
+        "profit": {
+          "type": "integer",
+          "description": "The profit in aUEC."
+        },
+        "duration": {
+          "$ref": "#/$defs/duration",
+          "description": "How long it takes."
+        },
+        "profitPerHour": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The profit per hour; null without a duration."
+        },
+        "capital": {
+          "type": "integer",
+          "description": "The money it needs."
+        },
+        "revenue": {
+          "type": "integer",
+          "description": "What it sells for."
+        },
+        "runsCovered": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many planned runs the stock covers; null when unknown."
+        },
+        "oldestPriceAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When its oldest price was reported; null without a trade."
+        },
+        "roundTrip": {
+          "type": "boolean",
+          "description": "Whether its last stop is the return to the first."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/stop"
+          },
+          "description": "Its stops in order."
+        },
+        "legs": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/leg"
+          },
+          "description": "The flights between them, one fewer than the stops."
+        },
+        "lots": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/lot"
+          },
+          "description": "The cargo plan."
+        },
+        "ships": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/shipShare"
+          },
+          "description": "The share of each ship, in the order of the job's ships."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/mark"
+          },
+          "description": "The sold-out marks it was planned with."
+        },
+        "removedTerminalBts": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "The terminals edited out of it."
+        },
+        "missingForcedTerminalBts": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "The forced terminals it does not visit."
+        },
+        "change": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/change"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What an edit step changed; null when the route is no edit."
+        }
+      },
+      "required": [
+        "index",
+        "profit",
+        "duration",
+        "profitPerHour",
+        "capital",
+        "revenue",
+        "runsCovered",
+        "oldestPriceAt",
+        "roundTrip",
+        "stops",
+        "legs",
+        "lots",
+        "ships",
+        "marks",
+        "removedTerminalBts",
+        "missingForcedTerminalBts",
+        "change"
+      ]
+    },
+    "duration": {
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The whole seconds; null when unknown."
+        },
+        "estimated": {
+          "type": "boolean",
+          "description": "Whether it rests on an estimate."
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": "The codes that say why it is estimated or unknown."
+        }
+      },
+      "required": [
+        "seconds",
+        "estimated",
+        "reasons"
+      ]
+    },
+    "named": {
+      "type": "object",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id; absent when it has none."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The short English name."
+        }
+      },
+      "required": [
+        "bt",
+        "name"
+      ]
+    },
+    "stop": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "$ref": "#/$defs/named",
+          "description": "Its terminal."
+        },
+        "place": {
+          "$ref": "trade-place.schema.json",
+          "description": "Its place."
+        },
+        "starSystemName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Its star system; null when unknown."
+        },
+        "locationKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "The kind of place: SPACE_STATION, CITY, OUTPOST or OTHER. Read a value you do not know as UNKNOWN."
+        },
+        "danger": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rating"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How dangerous members rate the place, 1 to 5; null without a rating."
+        },
+        "bugs": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rating"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How buggy members rate the terminal, 1 to 5; null without a rating."
+        },
+        "markers": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": "What sets it apart: INSERTED, PINNED, FAILS_FILTER."
+        },
+        "violations": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": "The filters it fails, as codes."
+        },
+        "trades": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/trade"
+          },
+          "description": "What is bought and sold there."
+        },
+        "overheadSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The member's overhead of a stop."
+        },
+        "surchargeSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The surcharge of a convoy."
+        },
+        "loadingSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The loading time."
+        },
+        "estimates": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": "What its times are estimated from, as codes."
+        },
+        "loadingModes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": "How the ships load and unload there: AUTO_LOAD, LOADING_DOCK or FREIGHT_ELEVATOR. Read a value you do not know as UNKNOWN."
+        },
+        "autoLoadFee": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "What the terminal asks for loading and unloading on its own, in aUEC. It is no part of the profit; null without such a job."
+        }
+      },
+      "required": [
+        "terminal",
+        "place",
+        "starSystemName",
+        "locationKind",
+        "danger",
+        "bugs",
+        "markers",
+        "violations",
+        "trades",
+        "overheadSeconds",
+        "surchargeSeconds",
+        "loadingSeconds",
+        "estimates",
+        "loadingModes",
+        "autoLoadFee"
+      ]
+    },
+    "trade": {
+      "type": "object",
+      "properties": {
+        "commodity": {
+          "$ref": "#/$defs/named",
+          "description": "The commodity."
+        },
+        "side": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "PURCHASE or SALE. Read a value you do not know as UNKNOWN."
+        },
+        "scu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The amount of all ships, in SCU."
+        },
+        "scuPerShip": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The amount of each ship, in the order of the job's ships."
+        },
+        "price": {
+          "type": "integer",
+          "description": "The price of one SCU, in aUEC."
+        },
+        "offeredScu": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The stock at a purchase, the demand at a sale; null when unknown."
+        },
+        "priceAge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "How old the price is: FRESH, STALE or EXPIRED. Read a value you do not know as UNKNOWN."
+        },
+        "priceReportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the price was reported."
+        },
+        "likely": {
+          "type": "boolean",
+          "description": "Whether the offer is probably available."
+        },
+        "availability": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rating"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How reliable members rate the offer, in percent; null without a rating."
+        }
+      },
+      "required": [
+        "commodity",
+        "side",
+        "scu",
+        "scuPerShip",
+        "price",
+        "offeredScu",
+        "priceAge",
+        "priceReportedAt",
+        "likely",
+        "availability"
+      ]
+    },
+    "rating": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The mean with one decimal, or the reliability in whole percent."
+        },
+        "members": {
+          "type": "integer",
+          "minimum": 3,
+          "description": "How many members rated."
+        },
+        "ageDays": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The age of the newest rating in days."
+        },
+        "distribution": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The step of the scale."
+              },
+              "percent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Its share."
+              }
+            },
+            "required": [
+              "value",
+              "percent"
+            ]
+          },
+          "description": "How the ratings spread; null while fewer than five members rate at present, also beside a higher count of members."
+        }
+      },
+      "required": [
+        "value",
+        "members",
+        "ageDays",
+        "distribution"
+      ]
+    },
+    "leg": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "$ref": "#/$defs/duration",
+          "description": "How long it takes."
+        },
+        "metres": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How far it is; null when unknown."
+        },
+        "path": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "trade-place.schema.json"
+          },
+          "description": "The places it passes, gateways included."
+        },
+        "sections": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "JUMP for a quantum jump, ARC for a flight around a body, CROSSING for a jump tunnel. Read a value you do not know as UNKNOWN."
+              },
+              "metres": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How far it is."
+              },
+              "tunnel": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/tunnel"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The jump tunnel of a crossing; null otherwise."
+              }
+            },
+            "required": [
+              "kind",
+              "metres",
+              "tunnel"
+            ]
+          },
+          "description": "Its parts in order."
+        },
+        "detour": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/detour"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The way around closed connections; null on the direct way."
+        }
+      },
+      "required": [
+        "duration",
+        "metres",
+        "path",
+        "sections",
+        "detour"
+      ]
+    },
+    "tunnel": {
+      "type": "object",
+      "properties": {
+        "fromSystemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The star system it leaves."
+        },
+        "toSystemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The star system it enters."
+        }
+      },
+      "required": [
+        "fromSystemName",
+        "toSystemName"
+      ]
+    },
+    "detour": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "tunnel": {
+                "$ref": "#/$defs/tunnel",
+                "description": "The connection."
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "AVOIDED_CONNECTION, AVOIDED_SYSTEM or SHIP_SIZE. Read a value you do not know as UNKNOWN."
+              }
+            },
+            "required": [
+              "tunnel",
+              "reason"
+            ]
+          },
+          "description": "The connections on the direct way that are closed."
+        },
+        "extraSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The time it adds; null when unknown."
+        },
+        "extraMetres": {
+          "type": "integer",
+          "description": "The distance it adds."
+        }
+      },
+      "required": [
+        "closed",
+        "extraSeconds",
+        "extraMetres"
+      ]
+    },
+    "lot": {
+      "type": "object",
+      "properties": {
+        "commodityBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The commodity."
+        },
+        "buyStop": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the stop it is bought at."
+        },
+        "sellStop": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the stop it is sold at."
+        },
+        "scuPerShip": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The amount of each ship, in SCU."
+        },
+        "purchasePrice": {
+          "type": "integer",
+          "description": "The purchase price of one SCU."
+        },
+        "salePrice": {
+          "type": "integer",
+          "description": "The sale price of one SCU."
+        }
+      },
+      "required": [
+        "commodityBt",
+        "buyStop",
+        "sellStop",
+        "scuPerShip",
+        "purchasePrice",
+        "salePrice"
+      ]
+    },
+    "shipShare": {
+      "type": "object",
+      "properties": {
+        "shipTypeBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The ship type."
+        },
+        "capital": {
+          "type": "integer",
+          "description": "The money it needs."
+        },
+        "revenue": {
+          "type": "integer",
+          "description": "What it sells for."
+        },
+        "profit": {
+          "type": "integer",
+          "description": "Its profit."
+        },
+        "profitPerHour": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Its profit per hour; null without a duration."
+        }
+      },
+      "required": [
+        "shipTypeBt",
+        "capital",
+        "revenue",
+        "profit",
+        "profitPerHour"
+      ]
+    },
+    "mark": {
+      "type": "object",
+      "properties": {
+        "terminalBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The terminal."
+        },
+        "commodityBt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The commodity."
+        },
+        "side": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "PURCHASE or SALE. Read a value you do not know as UNKNOWN."
+        },
+        "remainingScu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "What is left of the offer, in SCU."
+        }
+      },
+      "required": [
+        "terminalBt",
+        "commodityBt",
+        "side",
+        "remainingScu"
+      ]
+    },
+    "change": {
+      "type": "object",
+      "properties": {
+        "keptPlan": {
+          "type": "boolean",
+          "description": "Whether the cargo plan was kept and only checked again."
+        },
+        "before": {
+          "$ref": "#/$defs/figures",
+          "description": "The figures before the step."
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/changeLine"
+          },
+          "description": "The buy-sell paths before and after it."
+        }
+      },
+      "required": [
+        "keptPlan",
+        "before",
+        "lines"
+      ]
+    },
+    "figures": {
+      "type": "object",
+      "properties": {
+        "profit": {
+          "type": "integer",
+          "description": "The profit in aUEC."
+        },
+        "seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How long it takes; null when unknown."
+        },
+        "profitPerHour": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The profit per hour; null without a duration."
+        },
+        "profitPerShip": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "integer"
+          },
+          "description": "The profit of each ship."
+        }
+      },
+      "required": [
+        "profit",
+        "seconds",
+        "profitPerHour",
+        "profitPerShip"
+      ]
+    },
+    "changeLine": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "UNCHANGED, CHANGED, DROPPED, NOT_SELLABLE_AS_PLANNED or NEW; on a kept plan KEPT, REDUCED or NOT_SELLABLE_AS_PLANNED. Read a value you do not know as UNKNOWN."
+        },
+        "commodity": {
+          "$ref": "#/$defs/named",
+          "description": "The commodity."
+        },
+        "buyTerminal": {
+          "$ref": "#/$defs/named",
+          "description": "Where it is bought."
+        },
+        "sellTerminal": {
+          "$ref": "#/$defs/named",
+          "description": "Where it is sold."
+        },
+        "scuBefore": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The amount before, in SCU."
+        },
+        "scuAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The amount after, in SCU."
+        },
+        "scuPerShipBefore": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The amount of each ship before."
+        },
+        "scuPerShipAfter": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The amount of each ship after."
+        }
+      },
+      "required": [
+        "status",
+        "commodity",
+        "buyTerminal",
+        "sellTerminal",
+        "scuBefore",
+        "scuAfter",
+        "scuPerShipBefore",
+        "scuPerShipAfter"
+      ]
+    },
+    "difference": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The snapshot's figure; null when unknown."
+        },
+        "now": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Today's figure; null when there is none."
+        },
+        "percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "The change in percent with one decimal; null without two figures."
+        }
+      },
+      "required": [
+        "before",
+        "now",
+        "percent"
+      ]
+    },
+    "deviations": {
+      "type": "object",
+      "properties": {
+        "computable": {
+          "type": "boolean",
+          "description": "Whether the stops still make a route. If not, the shown route is the snapshot and its figures are the old ones."
+        },
+        "profit": {
+          "$ref": "#/$defs/difference",
+          "description": "The profit in aUEC."
+        },
+        "seconds": {
+          "$ref": "#/$defs/difference",
+          "description": "The duration in seconds."
+        },
+        "profitPerHour": {
+          "$ref": "#/$defs/difference",
+          "description": "The profit per hour in aUEC."
+        },
+        "stops": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "stop": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Its index."
+              },
+              "obstacle": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "Why it cannot be flown: TERMINAL_GONE or UNREACHABLE; null when it can."
+              },
+              "trades": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "commodity": {
+                      "$ref": "#/$defs/named",
+                      "description": "The commodity."
+                    },
+                    "side": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "description": "PURCHASE or SALE. Read a value you do not know as UNKNOWN."
+                    },
+                    "kinds": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      "description": "What is wrong: SOLD_OUT, NO_DEMAND, NOT_SELLABLE, FILTERED_OUT, AMOUNT_SHORT, PRICE_STALE, PRICE_EXPIRED."
+                    },
+                    "plannedScu": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "The planned amount."
+                    },
+                    "offeredScu": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "description": "What the terminal has or takes now; null when unknown."
+                    },
+                    "price": {
+                      "$ref": "#/$defs/difference",
+                      "description": "The price of one SCU."
+                    },
+                    "priceHighlighted": {
+                      "type": "boolean",
+                      "description": "Whether the price moved so far that the web highlights it."
+                    }
+                  },
+                  "required": [
+                    "commodity",
+                    "side",
+                    "kinds",
+                    "plannedScu",
+                    "offeredScu",
+                    "price",
+                    "priceHighlighted"
+                  ]
+                },
+                "description": "Its trades with a deviation."
+              }
+            },
+            "required": [
+              "stop",
+              "obstacle",
+              "trades"
+            ]
+          },
+          "description": "The stops with a deviation."
+        },
+        "ships": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "ship": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Its index in the job's ships."
+              },
+              "kinds": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "description": "What is wrong: HANGAR_SHIP_GONE, NO_CARGO_SPACE, NOT_USABLE (the refusal names the reason), LOADOUT_CHANGED, CHOSEN_LOADOUT_GONE."
+              },
+              "plannedScuBefore": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The hold it was planned with."
+              },
+              "plannedScuNow": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The hold it plans with now; null when it cannot fly."
+              },
+              "quantumDriveBtBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Its quantum drive then; null when unknown."
+              },
+              "quantumDriveBtNow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Its quantum drive now; null when unknown."
+              }
+            },
+            "required": [
+              "ship",
+              "kinds",
+              "plannedScuBefore",
+              "plannedScuNow",
+              "quantumDriveBtBefore",
+              "quantumDriveBtNow"
+            ]
+          },
+          "description": "The ships with a deviation."
+        },
+        "changedLegs": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The indexes of the legs whose way around closed connections changed."
+        }
+      },
+      "required": [
+        "computable",
+        "profit",
+        "seconds",
+        "profitPerHour",
+        "stops",
+        "ships",
+        "changedLegs"
+      ]
+    },
+    "candidates": {
+      "type": "object",
+      "properties": {
+        "now": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/figures"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The figures without the stop; null for a single stop, which is no route yet."
+        },
+        "upToHere": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/candidate"
+          },
+          "description": "Ranked by the route with the stop."
+        },
+        "withOnwardFlight": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/candidate"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ranked with the best flight after the stop; null where the next flight is part of the route already or no further stop fits."
+        },
+        "forced": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/candidate"
+          },
+          "description": "The forced terminals the route does not visit yet."
+        }
+      },
+      "required": [
+        "now",
+        "upToHere",
+        "withOnwardFlight",
+        "forced"
+      ]
+    },
+    "candidate": {
+      "type": "object",
+      "properties": {
+        "stop": {
+          "$ref": "#/$defs/stop",
+          "description": "The terminal and what the route would do there."
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "Its rank; null below the ones shown."
+        },
+        "figures": {
+          "$ref": "#/$defs/figures",
+          "description": "The figures of the route with the stop."
+        },
+        "overTimeLimit": {
+          "type": "boolean",
+          "description": "Whether that route breaks the time limit."
+        },
+        "reachesMinimumProfit": {
+          "type": "boolean",
+          "description": "Whether that route reaches the minimum profit."
+        },
+        "onward": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/onward"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The best flight after it; null without one."
+        },
+        "movedSales": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/changeLine"
+          },
+          "description": "The sales that move to it from an earlier stop."
+        },
+        "addedPurchases": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/changeLine"
+          },
+          "description": "What earlier stops load in addition for it."
+        },
+        "changedLines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many purchases with their sales change before it."
+        }
+      },
+      "required": [
+        "stop",
+        "rank",
+        "figures",
+        "overTimeLimit",
+        "reachesMinimumProfit",
+        "onward",
+        "movedSales",
+        "addedPurchases",
+        "changedLines"
+      ]
+    },
+    "onward": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "$ref": "#/$defs/named",
+          "description": "Where it leads."
+        },
+        "cargo": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "commodity": {
+                "$ref": "#/$defs/named",
+                "description": "The commodity."
+              },
+              "scu": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How much."
+              }
+            },
+            "required": [
+              "commodity",
+              "scu"
+            ]
+          },
+          "description": "What it carries, the largest amount first."
+        },
+        "profit": {
+          "type": "integer",
+          "description": "Its profit in aUEC."
+        },
+        "seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How long it takes; null when unknown."
+        },
+        "estimated": {
+          "type": "boolean",
+          "description": "Always true: one flight with the hold and the money at hand then."
+        }
+      },
+      "required": [
+        "terminal",
+        "cargo",
+        "profit",
+        "seconds",
+        "estimated"
+      ]
+    },
+    "alternative": {
+      "type": "object",
+      "properties": {
+        "commodity": {
+          "$ref": "#/$defs/named",
+          "description": "The commodity."
+        },
+        "buyStop": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the stop it is bought at."
+        },
+        "sellStop": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the stop it is sold at."
+        },
+        "sellTerminal": {
+          "$ref": "#/$defs/named",
+          "description": "That stop's terminal."
+        },
+        "scu": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much fits the hold, the money, the stock and the demand."
+        },
+        "purchasePrice": {
+          "type": "integer",
+          "description": "The price of one SCU paid."
+        },
+        "salePrice": {
+          "type": "integer",
+          "description": "The price of one SCU received."
+        },
+        "profit": {
+          "type": "integer",
+          "description": "What it adds."
+        }
+      },
+      "required": [
+        "commodity",
+        "buyStop",
+        "sellStop",
+        "sellTerminal",
+        "scu",
+        "purchasePrice",
+        "salePrice",
+        "profit"
+      ]
+    }
+  }
+}

@@ -58,10 +58,67 @@ pub const SCOPES_BANK_QUEUE: &[&str] = &["exchange.bank.queue"];
 pub const SCOPES_JOBORDERS: &[&str] = &["exchange.joborders.read"];
 pub const SETTING_JOBORDERS: &str = "basetool_auftraege";
 
+/// The trade routes of the Basetool: planning (catalog, own times, searches), the saved routes, flying one, and the
+/// stop ratings. ⚠ Not one of [`AREAS`]: nothing of them runs with the sync, a missing one is no fault of a standing
+/// connection and nobody is asked to log in again for them. ⚠⚠ Never part of a login ([`wanted_scopes`]): a refusal
+/// may come at any of its steps, and nobody could connect any more. A standing connection gets them in a step of its
+/// own (`Connection::start_routes_login`). A `.write` is of no use without its `.read`.
+pub const ROUTES_PLAN: &str = "exchange.traderoutes.plan";
+pub const ROUTES_READ: &str = "exchange.traderoutes.read";
+pub const ROUTES_WRITE: &str = "exchange.traderoutes.write";
+pub const ROUTES_FLY: &str = "exchange.traderoutes.fly";
+pub const RATINGS_READ: &str = "exchange.stopratings.read";
+pub const RATINGS_WRITE: &str = "exchange.stopratings.write";
+pub const SCOPES_ROUTES: &[&str] = &[ROUTES_PLAN, ROUTES_READ, ROUTES_WRITE, ROUTES_FLY, RATINGS_READ, RATINGS_WRITE];
+pub const SETTING_ROUTES: &str = "basetool_handelsrouten";
+/// The saving and the starts of a flight whose outcome is open (`trade_routes::write::open_json`).
+pub const SETTING_ROUTES_OPEN: &str = "basetool_handelsrouten_offen";
+/// The rights of the trade routes the Basetool refused to this program, kept over a restart: nobody is offered the
+/// same refusal again.
+pub const SETTING_ROUTES_REFUSED: &str = "basetool_handelsrouten_nicht_freigegeben";
+
+/// Whether `scope` is a right of the trade routes.
+pub fn is_route(scope: &str) -> bool {
+    SCOPES_ROUTES.contains(&scope)
+}
+
+/// The read rights of the catalog, one per domain (Basetool 1.31.0): `catalog/resolve` needs the one of its
+/// kind, `catalog/locations` the one of the starmap. ⚠ Not part of [`AREAS`]: until the transition ends an area
+/// runs without them, so a standing connection goes on as it was.
+pub const CATALOG: &str = "exchange.catalog.";
+pub const CATALOG_BLUEPRINTS: &str = "exchange.catalog.blueprints.read";
+pub const CATALOG_COMMODITIES: &str = "exchange.catalog.commodities.read";
+pub const CATALOG_ITEMS: &str = "exchange.catalog.items.read";
+pub const CATALOG_SHIPS: &str = "exchange.catalog.ships.read";
+pub const CATALOG_STARMAP: &str = "exchange.catalog.starmap.read";
+
+/// The catalog rights the switched-on areas really use.
+pub fn catalog_scopes(switches: &dyn Switches) -> Vec<String> {
+    let mut out = Vec::new();
+    if switches.on(SETTING_BLUEPRINTS) {
+        add(&mut out, &[CATALOG_BLUEPRINTS]);
+    }
+    if switches.on(SETTING_STOCK) {
+        add(&mut out, &[CATALOG_COMMODITIES, CATALOG_ITEMS, CATALOG_STARMAP]);
+    }
+    if switches.on(SETTING_SHIPS) {
+        add(&mut out, &[CATALOG_SHIPS]);
+    }
+    if switches.on(SETTING_REFINERY) {
+        add(&mut out, &[CATALOG_COMMODITIES, CATALOG_STARMAP]);
+    }
+    // Booking in the unit storage looks the goods up and offers the places of the Basetool.
+    if switches.on(SETTING_ORGSTOCK) && switches.on(SETTING_ORGSTOCK_WRITE) {
+        add(&mut out, &[CATALOG_COMMODITIES, CATALOG_ITEMS, CATALOG_STARMAP]);
+    }
+    out
+}
+
 /// What a switch holds while the member has never touched it: off for everything, except the two read functions the
-/// Basetool released (job orders, loaners). A member who switched one off keeps it off.
+/// Basetool released (job orders, loaners) and the trade routes, which appear once it releases them. A member who
+/// switched one off keeps it off.
 pub fn default_on(setting: &str) -> bool {
-    setting == SETTING_JOBORDERS || setting == crate::basetool::loaners::SETTING_LOANERS
+    [SETTING_JOBORDERS, SETTING_ROUTES, crate::basetool::loaners::SETTING_LOANERS].contains(&setting)
 }
 
 /// Switches in the settings.
@@ -158,7 +215,7 @@ pub fn optional_scopes(switches: &dyn Switches) -> Vec<&'static [&'static str]> 
     out
 }
 
-/// The rights of all switched-on areas; only these are asked for.
+/// The rights of all switched-on areas; only these are asked for. Those of the trade routes are never among them.
 pub fn wanted_scopes(switches: &dyn Switches) -> Vec<String> {
     let mut out = Vec::new();
     for (setting, scopes) in AREAS {
@@ -175,6 +232,9 @@ pub fn wanted_scopes(switches: &dyn Switches) -> Vec<String> {
     }
     if switches.on(SETTING_JOBORDERS) {
         add(&mut out, SCOPES_JOBORDERS);
+    }
+    for scope in catalog_scopes(switches) {
+        add(&mut out, &[scope.as_str()]);
     }
     out
 }
@@ -206,19 +266,48 @@ mod tests {
         let orgstock = |s: &str| s == SETTING_ORGSTOCK || s == SETTING_ORGSTOCK_WRITE;
         assert_eq!(
             wanted_scopes(&orgstock),
-            ["exchange.orgstock.read", "exchange.orgstock.details", "exchange.orgstock.write"]
+            [
+                "exchange.orgstock.read",
+                "exchange.orgstock.details",
+                "exchange.orgstock.write",
+                CATALOG_COMMODITIES,
+                CATALOG_ITEMS,
+                CATALOG_STARMAP
+            ]
         );
         // Booking without reading asks for nothing.
         let write_only = |s: &str| s == SETTING_ORGSTOCK_WRITE;
         assert!(wanted_scopes(&write_only).is_empty());
         let stock = |s: &str| s == SETTING_STOCK;
-        assert_eq!(wanted_scopes(&stock), ["exchange.stock.read", "exchange.stock.write", "exchange.orgunits.read"]);
+        assert_eq!(
+            wanted_scopes(&stock),
+            [
+                "exchange.stock.read",
+                "exchange.stock.write",
+                "exchange.orgunits.read",
+                CATALOG_COMMODITIES,
+                CATALOG_ITEMS,
+                CATALOG_STARMAP
+            ]
+        );
         let refinery = |s: &str| s == SETTING_REFINERY;
         assert_eq!(
             wanted_scopes(&refinery),
-            ["exchange.refinery.read", "exchange.refinery.write", "exchange.orgunits.read"],
+            [
+                "exchange.refinery.read",
+                "exchange.refinery.write",
+                "exchange.orgunits.read",
+                CATALOG_COMMODITIES,
+                CATALOG_STARMAP
+            ],
             "never the store right"
         );
+        let blueprints = |s: &str| s == SETTING_BLUEPRINTS;
+        assert_eq!(catalog_scopes(&blueprints), [CATALOG_BLUEPRINTS]);
+        let ships = |s: &str| s == SETTING_SHIPS;
+        assert_eq!(catalog_scopes(&ships), [CATALOG_SHIPS]);
+        let reading_the_unit_storage = |s: &str| s == SETTING_ORGSTOCK;
+        assert!(catalog_scopes(&reading_the_unit_storage).is_empty());
         let bank = |s: &str| s == SETTING_BANK;
         assert_eq!(wanted_scopes(&bank), ["exchange.bank.read", "exchange.bank.request"], "the queue only on request");
         let staff = |s: &str| s == SETTING_BANK || s == SETTING_BANK_QUEUE;

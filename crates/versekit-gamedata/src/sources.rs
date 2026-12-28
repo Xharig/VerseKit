@@ -37,6 +37,7 @@ use versekit_core::text::py_strip;
 
 use crate::catalog::ContractEntry;
 use crate::contract_facts::{ContractFacts, Facts};
+use crate::contract_finder::givers_first;
 use crate::corrections::CatalogFixes;
 use crate::fields::{
     Trees, as_struct, boolean, class_name, elements, integer, link, locale_key, number, reference, structs, structure,
@@ -801,12 +802,12 @@ fn contract_source(
     let standing = trees
         .follow(Some(contract), "minStanding")
         .or_else(|| reputation_prerequisite.and_then(|p| trees.follow(Some(p), "minStanding")));
-    let gains: Vec<i64> = reputations
-        .iter()
-        .filter_map(|amounts| trees.follow(Some(amounts), "reward"))
-        .filter_map(|amount| integer(Some(amount.root()), "reputationAmount"))
-        .collect();
-    let reputation_gain = (!gains.is_empty()).then(|| gains.iter().sum());
+    // The share of the giver, as the contract finder shows it: its first amount, else the first of another party.
+    let giver = meant_faction.or(facts.giver);
+    let reputation_gain =
+        givers_first(&reputations, |amounts| giver.is_some() && reference(Some(amounts), "factionReputation") == giver)
+            .and_then(|amounts| trees.follow(Some(amounts), "reward"))
+            .and_then(|amount| integer(Some(amount.root()), "reputationAmount"));
     let reward_uec = results(contract)
         .find(|result| result.type_name() == "ContractResult_Reward")
         .and_then(|result| integer(structure(Some(result), "contractReward"), "reward"));

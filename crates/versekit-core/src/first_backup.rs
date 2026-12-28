@@ -740,15 +740,45 @@ mod tests {
         assert!(home.zips().is_empty(), "{:?}", home.zips());
     }
 
+    /// The text of the file `name` in the backup `zip`.
+    fn in_zip(zip: &str, name: &str) -> String {
+        let data = fs::read(zip).expect("the backup");
+        let entries = crate::zip::entries(&data).expect("an archive");
+        let entry = entries.iter().find(|e| e.name.ends_with(name)).unwrap_or_else(|| panic!("{name} in {zip}"));
+        String::from_utf8_lossy(&crate::zip::read(&data, entry).expect("readable")).into_owned()
+    }
+
     #[test]
-    fn data_taken_over_from_another_folder_is_backed_up_at_the_next_start() {
+    fn data_taken_over_from_another_folder_is_backed_up_before_anything_is_written_there() {
         use crate::storage_move::{Choice, Outcome as Moved};
         let home = Blocked::new("fremde-daten");
         old_data(&home.chosen);
         let first = home.start();
         assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
         assert_eq!(first.apply_storage_move(&home.chosen, Choice::UseExisting), Moved::UsedExisting);
-        assert!(matches!(ensure_with(&home.start(), "5.0.0", None, &plenty), Ok(Outcome::Written { .. })));
+        // What the assistant and the running window write now lands in the taken folder.
+        assert!(first.set_setting("sprache", Value::str("en")));
+        let zips = home.zips();
+        assert_eq!(zips.len(), 1, "one backup, made with the switch: {zips:?}");
+        let zip = home.dir.path().join(&zips[0]).to_string_lossy().into_owned();
+        assert!(in_zip(&zip, "einstellungen.json").contains("\"de\""), "the state of before");
+        assert_eq!(ensure_with(&home.start(), "5.0.0", None, &plenty), Ok(Outcome::Done), "no second one");
+    }
+
+    #[test]
+    fn a_folder_whose_data_cannot_be_backed_up_is_not_taken() {
+        use crate::storage_move::{Choice, Outcome as Moved};
+        let home = Blocked::new("sicherung-unmoeglich");
+        old_data(&home.chosen);
+        // A file where the folder of the backups should be: it cannot be made.
+        fs::write(Path::new(&home.chosen).join(FOLDER), "x").unwrap();
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        let before = listing(&home.chosen);
+        let moved = first.apply_storage_move(&home.chosen, Choice::UseExisting);
+        assert!(matches!(moved, Moved::BackupFailed { ref text } if !text.is_empty()), "{moved:?}");
+        assert_eq!(home.start().app_folder(), home.default, "the pointers stay where they were");
+        assert_eq!(listing(&home.chosen), before, "nothing written into the folder");
     }
 
     /// Switches a fresh data folder over to the folder to choose; true when that folder got the mark.

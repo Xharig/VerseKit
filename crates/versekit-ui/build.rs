@@ -16,8 +16,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Embeds every Lucide template from `tools/symbol-vorlagen/` (the same set
-//! the Python version builds its icons from): writes `icons.rs` with one
-//! `(name, svg)` entry per file into `OUT_DIR`.
+//! the Python version builds its icons from) and the drawings of VerseKit in
+//! `tools/symbol-eigene/`: writes `icons.rs` with one `(name, svg)` entry per
+//! file into `OUT_DIR`.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -25,12 +26,15 @@ use std::{env, fs};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let folder = manifest.join("..").join("..").join("tools").join("symbol-vorlagen");
-    println!("cargo:rerun-if-changed={}", folder.display());
-
-    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
-        .map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect())
-        .unwrap_or_default();
+    let tools = manifest.join("..").join("..").join("tools");
+    let mut files: Vec<PathBuf> = Vec::new();
+    for set in ["symbol-vorlagen", "symbol-eigene"] {
+        let folder = tools.join(set);
+        println!("cargo:rerun-if-changed={}", folder.display());
+        if let Ok(entries) = fs::read_dir(&folder) {
+            files.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+        }
+    }
     files.retain(|p| p.extension().is_some_and(|e| e == "svg"));
     files.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
 

@@ -419,11 +419,11 @@ fn modified(file: &str) -> Option<SystemTime> {
 }
 
 fn unit_word(piece: bool) -> String {
-    if piece { t("s_lg_stueck") } else { "SCU".to_string() }
+    formats::unit_word(language::current(), piece)
 }
 
 fn amount_with_unit(lang: Lang, value: f64, piece: bool) -> String {
-    formats::amount(lang, value, &unit_word(piece))
+    formats::quantity(lang, value, piece)
 }
 
 /// The number of an amount without its unit.
@@ -610,7 +610,7 @@ impl StockState {
             tags: versekit_core::catalog_cache::load_current_shared(paths)
                 .map(|catalog| versekit_core::stock_data::item_tags(&catalog))
                 .unwrap_or_default(),
-            mining: MiningData::load(&paths.app_file(versekit_core::mining_data::FILE)),
+            mining: MiningData::load_of(paths),
             ..StockState::default()
         };
         state.items = paths.setting(SETTING_VIEW).as_deref() == Some("items");
@@ -1730,14 +1730,9 @@ fn badges_of(state: &StockState, scheme: &Scheme, line: &Line, selling: bool) ->
 
 /// How a raw material is mined, `Hand · Fahrzeug · Schiff`, or empty when the mining data do not know it
 /// (`my_stock_page.mining_text`).
-fn mining_text(mining: &MiningData, name: &str) -> String {
+pub(crate) fn mining_text(mining: &MiningData, name: &str) -> String {
     let kinds = mining.mining_kinds(name);
-    [("fps", "s_lg_abbau_fps"), ("fahrzeug", "s_lg_abbau_fahrzeug"), ("schiff", "s_lg_abbau_schiff")]
-        .iter()
-        .filter(|(kind, _)| kinds.contains(*kind))
-        .map(|(_, key)| t(key))
-        .collect::<Vec<_>>()
-        .join(" · ")
+    crate::mining_page::kind_names(&["fps", "fahrzeug", "schiff"], |kind| kinds.contains(kind))
 }
 
 /// What stands beside the name of a line: the tag of an item and how a raw material is mined; nothing in a
@@ -1856,10 +1851,20 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     suggestions::show_block(ui, scheme, state);
     fill_block::show(ui, scheme, state);
     state.split.show_form(ui, scheme);
-    // Filters and search stand right above the table they narrow.
-    filters(ui, scheme, state, &rows);
-    ui.add_space(4.0);
-    list(ui, scheme, state, &rows, lang);
+    // Filters, search and column heads stand right above the table they narrow and stay while it scrolls.
+    crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "lager",
+        scheme.bg,
+        state,
+        |head, state| {
+            filters(head, scheme, state, &rows);
+            head.add_space(4.0);
+            list_head(head, scheme, state, &rows, lang)
+        },
+        |body, state, listed| list(body, scheme, state, &rows, lang, listed),
+    );
     show_message(ui, scheme, state);
 }
 
@@ -2621,19 +2626,25 @@ fn sortable(cell: &Cell) -> Option<Column> {
     }
 }
 
-fn list(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, rows: &[Row], lang: Lang) {
+/// What the head of the table hands to its rows: the entries that pass and, unless none does, the table with its
+/// lines and their texts.
+struct Listed {
+    shown: Vec<Row>,
+    table: Option<Laid>,
+}
+
+/// A table that is laid out: its columns, its lines and the texts of each line.
+struct Laid {
+    table: Table,
+    all: Vec<Line>,
+    texts: Vec<Vec<(String, Color)>>,
+}
+
+/// The column heads of the table; a click sorts, a second click turns the direction.
+fn list_head(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, rows: &[Row], lang: Lang) -> Listed {
     let shown = visible(state, rows);
-    if rows.is_empty() {
-        widgets::empty_state(ui, scheme, "package", &t("s_ml_leer"));
-        return;
-    }
-    if shown.is_empty() && state.items && !rows.iter().any(|r| r.item) {
-        widgets::empty_state(ui, scheme, "package", &t("s_mlg_keine_items"));
-        return;
-    }
     if shown.is_empty() {
-        widgets::empty_state(ui, scheme, "package", &t("s_lg_nichts_da"));
-        return;
+        return Listed { shown, table: None };
     }
     let selling = !state.items && state.purpose == 2;
     let mut columns = vec![Cell::Place];
@@ -2681,7 +2692,24 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, rows: &[Row], lang
             state.descending = false;
         }
     }
+    Listed { shown, table: Some(Laid { table, all, texts }) }
+}
 
+/// The rows below the column heads.
+fn list(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, rows: &[Row], lang: Lang, listed: Listed) {
+    let Listed { shown, table } = listed;
+    let Some(Laid { table, all, texts }) = table else {
+        let key = if rows.is_empty() {
+            "s_ml_leer"
+        } else if state.items && !rows.iter().any(|r| r.item) {
+            "s_mlg_keine_items"
+        } else {
+            "s_lg_nichts_da"
+        };
+        widgets::empty_state(ui, scheme, "package", &t(key));
+        return;
+    };
+    let compact = table.compact;
     let text_height = ui.text_style_height(&egui::TextStyle::Body);
     let small_height = ui.text_style_height(&egui::TextStyle::Small);
     let row_height = if compact {
@@ -2703,7 +2731,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, rows: &[Row], lang
             .max_height(room)
             .min_scrolled_height(room)
             .auto_shrink([false, true]);
-        area.show_viewport(frame, |rows_ui, viewport| {
+        crate::widgets::scroll_viewport(frame, scheme, area, |rows_ui, viewport| {
             rows_ui.set_min_height(total_height);
             let origin = rows_ui.min_rect().min;
             let width = rows_ui.available_width();
@@ -4300,11 +4328,11 @@ mod tests {
 
         state.items = false;
         state.open.insert((false, "iron".into(), false));
-        let all_ways = format!("{} · {} · {}", t("s_lg_abbau_fps"), t("s_lg_abbau_fahrzeug"), t("s_lg_abbau_schiff"));
+        let all_ways = format!("{} · {} · {}", t("s_bg_art_fps"), t("s_bg_art_fahrzeug"), t("s_bg_art_schiff"));
         assert_eq!(
             extras(&state),
             [
-                line("Gold", None, &t("s_lg_abbau_schiff")),
+                line("Gold", None, &t("s_bg_art_schiff")),
                 line("Iron (2)", None, &all_ways),
                 line("  Iron", None, ""),
                 line("  Iron", None, ""),
@@ -4312,7 +4340,7 @@ mod tests {
             ]
         );
         let texts = painted(&mut state);
-        assert!(texts.contains(&all_ways) && texts.contains(&t("s_lg_abbau_schiff")), "{texts:?}");
+        assert!(texts.contains(&all_ways) && texts.contains(&t("s_bg_art_schiff")), "{texts:?}");
         assert!(
             !texts.iter().any(|text| text.starts_with('(') && text.ends_with(')')),
             "no tag at materials: {texts:?}"

@@ -40,6 +40,11 @@ fn prices() -> Selling {
     Selling::from_value(&versekit_core::jsonio::loads(&text).expect("json"))
 }
 
+fn none_in_pieces() -> &'static HashMap<String, f64> {
+    static NONE: std::sync::OnceLock<HashMap<String, f64>> = std::sync::OnceLock::new();
+    NONE.get_or_init(HashMap::new)
+}
+
 fn picks() -> Vec<String> {
     vec!["Iron".to_string(), "Gold".to_string()]
 }
@@ -61,7 +66,16 @@ impl Rig {
     }
 
     fn inputs<'a>(&'a self, picks: &'a [String], amounts: &'a HashMap<String, f64>) -> Inputs<'a> {
-        Inputs { data: &self.data, picks, amounts, nqa: false, paths: self.paths.as_ref(), version: 1 }
+        Inputs {
+            data: &self.data,
+            full: None,
+            pieces: none_in_pieces(),
+            picks,
+            amounts,
+            nqa: false,
+            paths: self.paths.as_ref(),
+            version: 1,
+        }
     }
 }
 
@@ -77,6 +91,8 @@ fn harness(rig: Rig) -> egui_kittest::Harness<'static, Rig> {
                 rig.state.poll(ui);
                 let inputs = Inputs {
                     data: &rig.data,
+                    full: None,
+                    pieces: none_in_pieces(),
                     picks: &picks,
                     amounts: &amounts,
                     nqa: false,
@@ -165,6 +181,93 @@ fn what_was_sold_is_taken_off_and_the_rest_starts_at_the_last_station() {
 }
 
 #[test]
+fn a_good_only_a_city_takes_says_so_while_only_stations_are_asked() {
+    for (choice, stations_only) in [(Choice::De, true), (Choice::En, true), (Choice::De, false)] {
+        set_thread_language(choice);
+        let mut full = prices();
+        for (ident, spot) in full.terminals.clone().iter() {
+            let mut spot = spot.clone();
+            spot.station = Some(ident == "7");
+            full.terminals.set(ident, spot);
+        }
+        // Gold is only taken in the city, Iron only on the station; "Tin" by nobody.
+        let gold: Vec<_> =
+            full.goods.get("Gold").expect("Gold").iter().filter(|o| o.terminal == "8").cloned().collect();
+        full.goods.set("Gold", gold);
+        full.goods.set("Tin", Vec::new());
+        let data = if stations_only { full.on_stations() } else { full.clone() };
+        let query = Query {
+            items: vec![("Gold".to_string(), 5.0), ("Tin".to_string(), 1.0)],
+            max_stops: 3,
+            ..Query::default()
+        };
+        let route = sell_route::plan(&data, &query, &Distances::default());
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let inputs = Inputs {
+            data: &data,
+            full: stations_only.then_some(&full),
+            pieces: none_in_pieces(),
+            picks: &[],
+            amounts: &HashMap::new(),
+            nqa: false,
+            paths: None,
+            version: 1,
+        };
+        let cities = cities_take(&route, &query, &inputs);
+        // A city the query does not allow is no reason to switch the filter off.
+        let blocked = Query { blocked: vec!["8".to_string()], ..query.clone() };
+        assert!(cities_take(&route, &blocked, &inputs).is_empty());
+        // A station reported full still takes the good: no "no space station takes this".
+        let iron = Query { items: vec![("Iron".to_string(), 1.0)], blocked: vec!["7".to_string()], ..query.clone() };
+        let without_it = sell_route::plan(&data, &iron, &Distances::default());
+        assert!(cities_take(&without_it, &iron, &inputs).is_empty());
+        assert_eq!(cities, if stations_only { vec!["Gold"] } else { Vec::new() });
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            unsold_line(ui, versekit_core::theme::current(), &route, &query, &inputs);
+        });
+        output.textures_delta.clear();
+        let shown = format!("{:?}", output.shapes);
+        assert_eq!(shown.contains(&tf("s_vk_ro_nur_stadt", &[("waren", Arg::from("Gold"))])), stations_only);
+        assert!(shown.contains(&tf("s_vk_ro_unverkauft", &[("waren", Arg::from("Tin"))])), "{choice:?}");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn six_keys_sell_for_what_the_terminal_showed() {
+    set_thread_language(Choice::De);
+    // The terminal: 242,000 per SCU, one key holds 0.01 SCU, six of them are 14,520 aUEC.
+    let now = trade::now() as i64;
+    let text = format!(
+        r#"{{"terminals":{{"8":{{"o":"Levski","s":"Nyx","n":"Cargo","q":false}}}},"geholt":{now},"waren":{{
+            "Key":[{{"t":"8","n":"Cargo","p":242000,"d":{now},"k":"","z":3}}]}}}}"#
+    );
+    let mut rig = Rig::new();
+    rig.data = Selling::from_value(&versekit_core::jsonio::loads(&text).expect("json"));
+    let picks = vec!["Key".to_string()];
+    let amounts = HashMap::from([("Key".to_string(), 0.06)]);
+    let request = rig.state.request(&rig.inputs(&picks, &amounts)).expect("request");
+    let route = sell_route::plan(&rig.data, &request.query, &Distances::default());
+    assert_eq!(route.proceeds.round(), 14_520.0);
+    let pieces = HashMap::from([("Key".to_string(), 0.01)]);
+    let inputs = Inputs { pieces: &pieces, ..rig.inputs(&picks, &amounts) };
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        route_view(ui, versekit_core::theme::current(), Lang::De, &route, &request.query, &inputs, &mut None);
+    });
+    output.textures_delta.clear();
+    let shown = format!("{:?}", output.shapes);
+    let count = formats::amount(Lang::De, 6.0, &t("s_lg_stueck"));
+    for wanted in [count, price_text(Lang::De, 242_000.0, Some(0.01))] {
+        assert!(shown.contains(&wanted), "{wanted:?}");
+    }
+    assert!(price_text(Lang::De, 242_000.0, Some(0.01)).contains("2.420"));
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
 fn nothing_without_an_amount_is_calculated() {
     let rig = Rig::new();
     let picks = picks();
@@ -199,6 +302,8 @@ fn a_calculation_in_the_job_shows_the_spinner_and_then_the_route_without_asking_
             rig.state.poll(ui);
             let inputs = Inputs {
                 data: &rig.data,
+                full: None,
+                pieces: none_in_pieces(),
                 picks: &picks,
                 amounts: &amounts,
                 nqa: false,

@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-request.schema.json",
+  "title": "Trade-route search",
+  "description": "What a route is searched for, as the search form of the Basetool. A member left out has the value of a fresh form. A reference carries `bt` or `uexId`; a name is never resolved.",
+  "type": "object",
+  "properties": {
+    "ships": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/ship"
+      },
+      "description": "The ships that fly, at most ten counted together."
+    },
+    "maxStops": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 100,
+      "description": "The most stops; left out, the search limit of the Basetool."
+    },
+    "roundTrip": {
+      "type": "boolean",
+      "description": "Whether the route returns to its first stop."
+    },
+    "startTerminal": {
+      "$ref": "#/$defs/ref",
+      "description": "The terminal it starts at."
+    },
+    "endTerminal": {
+      "$ref": "#/$defs/ref",
+      "description": "The terminal it ends at; not with a round trip."
+    },
+    "objective": {
+      "type": "string",
+      "enum": [
+        "MAX_PROFIT",
+        "PROFIT_PER_HOUR",
+        "FASTEST"
+      ],
+      "description": "What the route is best at; left out, PROFIT_PER_HOUR, or MAX_PROFIT while a ship has no known quantum drive."
+    },
+    "timeLimitMinutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000,
+      "description": "With MAX_PROFIT only: how long the route may take."
+    },
+    "minimumProfit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000000,
+      "description": "With FASTEST only, and needed there: the profit in aUEC to reach."
+    },
+    "places": {
+      "$ref": "#/$defs/places",
+      "description": "The filters on places."
+    },
+    "forcedTerminals": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/ref"
+      },
+      "description": "The terminals the route must visit."
+    },
+    "excludedTerminals": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/ref"
+      },
+      "description": "The terminals it must not visit."
+    },
+    "commodities": {
+      "$ref": "#/$defs/commodities",
+      "description": "The filters on commodities."
+    },
+    "offers": {
+      "$ref": "#/$defs/offers",
+      "description": "The filters on what is offered at a stop."
+    },
+    "avoided": {
+      "$ref": "#/$defs/avoided",
+      "description": "The travel the route avoids."
+    },
+    "plannedRuns": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "How often the route is to be flown; left out, once."
+    },
+    "stopTimes": {
+      "$ref": "#/$defs/stopTimes",
+      "description": "The minutes a stop costs, for this route only; left out, the member's own."
+    }
+  },
+  "required": [
+    "ships"
+  ],
+  "$defs": {
+    "ref": {
+      "type": "object",
+      "description": "One row of the trade-route catalogue, by exactly one of its ids.",
+      "properties": {
+        "bt": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The Basetool id."
+        },
+        "uexId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The UEX id."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "bt"
+          ]
+        },
+        {
+          "required": [
+            "uexId"
+          ]
+        }
+      ]
+    },
+    "ship": {
+      "type": "object",
+      "properties": {
+        "shipType": {
+          "$ref": "#/$defs/ref",
+          "description": "The ship type; not with a hangar ship."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "How many of the ship type fly; left out, one."
+        },
+        "hangarShip": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The exchange id of one of the member's ships; needs `exchange.hangar.read` too."
+        },
+        "quantumDrive": {
+          "$ref": "#/$defs/ref",
+          "description": "Another quantum drive than the ship's own."
+        },
+        "reservedScu": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000,
+          "description": "The hold kept free, in SCU."
+        },
+        "startingCapital": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000,
+          "description": "The money the ship starts with, in aUEC; left out, no limit."
+        },
+        "loadout": {
+          "$ref": "#/$defs/loadout",
+          "description": "Which loadout of the hangar ship counts."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "shipType"
+          ]
+        },
+        {
+          "required": [
+            "hangarShip"
+          ]
+        }
+      ]
+    },
+    "loadout": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "DEFAULT",
+            "STORED"
+          ],
+          "description": "ACTIVE and STORED are refused with 403 SCOPE_MISSING to a client that may not read the member's loadouts."
+        },
+        "loadoutId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The stored loadout, with STORED only."
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "places": {
+      "type": "object",
+      "properties": {
+        "starSystems": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The star systems to stay in; empty for all."
+        },
+        "locationKinds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "enum": [
+              "SPACE_STATION",
+              "CITY",
+              "OUTPOST",
+              "OTHER"
+            ]
+          },
+          "description": "The kinds of place; left out for all."
+        },
+        "loadingModes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "enum": [
+              "AUTO_LOAD",
+              "LOADING_DOCK",
+              "FREIGHT_ELEVATOR"
+            ]
+          },
+          "description": "The ways to load cargo; left out for all."
+        },
+        "refuellingOnly": {
+          "type": "boolean",
+          "description": "Whether every stop offers fuel."
+        },
+        "armisticeOnly": {
+          "type": "boolean",
+          "description": "Whether every stop lies in an armistice zone."
+        },
+        "monitoring": {
+          "type": "string",
+          "enum": [
+            "ANY",
+            "MONITORED",
+            "UNMONITORED"
+          ],
+          "description": "Whether stops are monitored."
+        }
+      }
+    },
+    "commodities": {
+      "type": "object",
+      "properties": {
+        "categories": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The categories to trade, by `bt`; empty for all."
+        },
+        "included": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The only commodities to trade; empty for all."
+        },
+        "excluded": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The commodities not to trade."
+        },
+        "illegalAllowed": {
+          "type": "boolean",
+          "description": "Whether illegal commodities may be traded."
+        },
+        "warningAllowed": {
+          "type": "boolean",
+          "description": "Whether commodities with a warning may be traded."
+        }
+      }
+    },
+    "offers": {
+      "type": "object",
+      "properties": {
+        "probablyAvailableOnly": {
+          "type": "boolean",
+          "description": "Whether only probably available offers count."
+        },
+        "maxDanger": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 4.5,
+          "multipleOf": 0.5,
+          "description": "The highest mean danger of a place, in half steps."
+        },
+        "maxBugs": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 4.5,
+          "multipleOf": 0.5,
+          "description": "The highest mean of a terminal's bug rating, in half steps."
+        },
+        "minAvailabilityPercent": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 90,
+          "description": "The lowest reliability of an offer, in steps of ten.",
+          "multipleOf": 10
+        }
+      }
+    },
+    "avoided": {
+      "type": "object",
+      "properties": {
+        "connections": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/connection"
+          },
+          "description": "The jump connections not to use."
+        },
+        "starSystems": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The star systems not to enter."
+        }
+      }
+    },
+    "stopTimes": {
+      "type": "object",
+      "description": "Minutes for this route in place of all of the member's own. What is left out has the default of the Basetool.",
+      "properties": {
+        "stopOverheads": {
+          "$ref": "#/$defs/minutes",
+          "description": "The minutes planned per stop."
+        },
+        "convoySurcharges": {
+          "$ref": "#/$defs/minutes",
+          "description": "The minutes planned per further ship of a convoy."
+        }
+      }
+    },
+    "minutes": {
+      "type": "object",
+      "properties": {
+        "spaceStation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At a space station."
+        },
+        "city": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "In a city."
+        },
+        "outpost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At an outpost."
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "description": "At any other place."
+        }
+      }
+    },
+    "connection": {
+      "type": "object",
+      "properties": {
+        "systems": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "The two star systems it joins, in any order."
+        }
+      },
+      "required": [
+        "systems"
+      ]
+    }
+  }
+}

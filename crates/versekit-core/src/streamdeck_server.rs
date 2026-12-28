@@ -102,6 +102,9 @@ pub struct Server {
     /// The same of the Touch Portal plugin ([`streamdeck::PLUGIN_HEADER`]).
     contact_touch_portal: AtomicU64,
     started: Instant,
+    /// The moment the checks of the rate hold the clock at.
+    #[cfg(test)]
+    held: Mutex<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -124,6 +127,8 @@ impl Server {
             contact: AtomicU64::new(0),
             contact_touch_portal: AtomicU64::new(0),
             started: Instant::now(),
+            #[cfg(test)]
+            held: Mutex::new(None),
         })
     }
 
@@ -198,6 +203,15 @@ impl Server {
         whole.insert("rev".into(), json!(revision.0));
         whole.extend(fields);
         (revision.0, Value::Object(whole).to_string())
+    }
+
+    /// The moment a command came in.
+    fn command_time(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(at) = *self.held.lock().unwrap_or_else(PoisonError::into_inner) {
+            return at;
+        }
+        Instant::now()
     }
 
     /// One more command of `key` now: false when there were [`RATE`] in the last second already.
@@ -459,7 +473,7 @@ fn answer(
                 Ok(command) => command,
                 Err(refusal) => return Answer { status: 400, body: streamdeck::refusal_body(refusal) },
             };
-            if !server.within_rate(&command.limit_key(), Instant::now()) {
+            if !server.within_rate(&command.limit_key(), server.command_time()) {
                 return Answer::error(429, "zu_oft");
             }
             match host.command(&command) {
@@ -706,7 +720,10 @@ mod tests {
 
     #[test]
     fn more_than_five_commands_of_one_action_in_a_second_are_refused_and_others_still_pass() {
-        let (port, _, fake) = start();
+        let (port, server, fake) = start();
+        // The clock stands still: on a busy computer the requests take longer than the second they are counted in.
+        let second = Instant::now();
+        *server.held.lock().unwrap() = Some(second);
         let mut statuses = Vec::new();
         for _ in 0..RATE + 2 {
             statuses.push(post(port, r#"{"id":"overlay"}"#).0);
@@ -715,6 +732,8 @@ mod tests {
         assert!(statuses[RATE..].iter().all(|s| *s == 429));
         assert_eq!(post(port, r#"{"id":"suche"}"#).0, 200, "another action is not held back");
         assert_eq!(fake.commands.lock().unwrap().len(), RATE + 1);
+        *server.held.lock().unwrap() = Some(second + Duration::from_secs(1));
+        assert_eq!(post(port, r#"{"id":"overlay"}"#).0, 200, "a second later it goes again");
     }
 
     #[test]

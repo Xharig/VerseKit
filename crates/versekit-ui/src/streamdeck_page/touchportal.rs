@@ -38,6 +38,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 pub(super) struct TouchPortalState {
     /// Whether Touch Portal is on this computer, and when that was looked at.
     installed: Option<(Instant, bool)>,
+    /// The look under way, beside the window: it may walk the process list.
+    looking: Option<std::sync::mpsc::Receiver<bool>>,
     message: Option<(String, bool)>,
 }
 
@@ -69,15 +71,28 @@ impl StreamDeckState {
         text
     }
 
-    fn touch_portal_there(&mut self) -> bool {
-        if let Some((at, there)) = self.touch_portal.installed
-            && at.elapsed() < LOOK_EVERY
+    /// The last answer whether Touch Portal is on this computer, `None` before the first; asked beside the window.
+    fn touch_portal_there(&mut self, ctx: &egui::Context) -> Option<bool> {
+        if let Some(looking) = &self.touch_portal.looking
+            && let Ok(there) = looking.try_recv()
         {
-            return there;
+            self.touch_portal.installed = Some((Instant::now(), there));
+            self.touch_portal.looking = None;
         }
-        let there = self.paths.as_ref().is_some_and(|paths| touchportal::installed(&paths.host));
-        self.touch_portal.installed = Some((Instant::now(), there));
-        there
+        let stale = self.touch_portal.installed.is_none_or(|(at, _)| at.elapsed() >= LOOK_EVERY);
+        if stale
+            && self.touch_portal.looking.is_none()
+            && let Some(paths) = &self.paths
+        {
+            let (host, ctx) = (paths.host.clone(), ctx.clone());
+            let (sender, receiver) = std::sync::mpsc::channel();
+            versekit_core::language::spawn_with_language(move || {
+                let _ = sender.send(touchportal::installed(&host));
+                ctx.request_repaint();
+            });
+            self.touch_portal.looking = Some(receiver);
+        }
+        self.touch_portal.installed.map(|(_, there)| there)
     }
 
     /// The click on the setting up: the files of `source` into the data folder `data` of Touch Portal, the interface
@@ -132,7 +147,8 @@ impl StreamDeckState {
 /// Draws the tab.
 pub fn show_touch_portal_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     state.keep_asking(ui);
-    let there = state.touch_portal_there();
+    // Nothing is called missing before the first answer.
+    let there = state.touch_portal_there(ui.ctx()).unwrap_or(true);
     if let Some((text, ok)) = state.touch_portal.message.clone() {
         let (tone, icon) = if ok { (scheme.accent, "circle-check") } else { (scheme.yellow, "triangle-alert") };
         widgets::status_box(ui, scheme, tone, icon, &t("s_reiter_touchportal"), &text);

@@ -26,6 +26,7 @@ use crate::paint::value_key::{
     ActionLook, BoostPhase, Face, LampLook, LampState, Level, QuantumLook, SideLook, SwitchLook, SwitchState,
     SwitchWords, ValueLook,
 };
+use versekit_core::telemetry::look::{Tone as SignalTone, lamp_tone};
 
 /// The setting of a key "Telemetriewert" that turns it into a value of the new deck: `zahl`, `balken`, `ring`,
 /// `skala`, `spur`, `boost` or `lampe`.
@@ -214,7 +215,7 @@ impl Plugin {
 
     /// The face of a key of VerseKit itself other than a switch: a page key as an action key, a figure, the version
     /// and the last ship as values.
-    fn own_value_look(&self, key: &Key, state: Option<&State>) -> KeyFace {
+    pub(super) fn own_value_look(&self, key: &Key, state: Option<&State>) -> KeyFace {
         let look = self.look(key);
         let name = self.key_name(key, look.label.clone());
         let mut value = ValueLook::new(&name, Face::Number);
@@ -278,15 +279,19 @@ impl Plugin {
             Action::Refinery | Action::Contested => {
                 // A ring with the time left; a dash while nothing runs.
                 value.face = Face::Ring;
-                let seconds = state.and_then(|s| match key.action {
-                    Action::Refinery => s.get("raffinerie").and_then(|j| j["naechste"].as_u64()),
-                    _ => s.get("contested").and_then(|c| c["sekunden"].as_u64()),
-                });
-                if let Some(seconds) = seconds {
-                    value.value = Some(format!("{}:{:02}", seconds / 60, seconds % 60));
-                    let total = if key.action == Action::Refinery { 900.0 } else { 7200.0 };
-                    value.share = Some((1.0 - seconds as f32 / total).clamp(0.0, 1.0));
-                    value.level = if key.action == Action::Refinery { Level::Good } else { Level::Attention };
+                let refinery = key.action == Action::Refinery;
+                let entry = state.and_then(|s| s.get(if refinery { "raffinerie" } else { "contested" }));
+                let field = if refinery { "naechste" } else { "sekunden" };
+                if let Some(seconds) = entry.and_then(|e| e[field].as_u64()) {
+                    // On the ring the clock without the leading zero: shorter, the same minute.
+                    let clock = streamdeck::clock(seconds);
+                    value.value = Some(clock.strip_prefix('0').map_or_else(|| clock.clone(), str::to_string));
+                    // The progress VerseKit gives; a VerseKit without it has no more than the usual lengths.
+                    let total = if refinery { 900.0 } else { 7200.0 };
+                    let share = entry.and_then(|e| e[streamdeck::PROGRESS].as_f64());
+                    let share = share.map_or(1.0 - seconds as f32 / total, |share| share as f32);
+                    value.share = Some(share.clamp(0.0, 1.0));
+                    value.level = if refinery { Level::Good } else { Level::Attention };
                 }
             }
             _ => {}
@@ -323,6 +328,8 @@ impl Plugin {
         Some(match key.action {
             Action::Telemetry => match key.settings[SETTING_FACE].as_str()? {
                 "lampe" => KeyFace::Lamp(self.lamp_look(key, state)),
+                // A warning lamp is a lamp in every face: a number or a bar would not show its state.
+                _ if Self::shows_warning(key) => KeyFace::Lamp(self.lamp_look(key, state)),
                 _ => KeyFace::Value(self.value_look(key, state)),
             },
             // A switch of a dangerous action (all power off) stands in red with its ring while it is held, and
@@ -355,29 +362,49 @@ impl Plugin {
                 KeyFace::Quantum(self.quantum_look(key, state))
             }
             Action::GameAction => KeyFace::Action(self.action_look(context, key)),
-            _ => KeyFace::Side(self.side_look(context, key)),
+            _ => KeyFace::Side(self.side_look(key)),
         })
     }
 
     /// The picture of a key of the new deck, or `None` for a key that has another face.
     pub fn face_png(&self, context: &str, colours: &crate::paint::KeyColours) -> Option<Vec<u8>> {
+        use crate::paint::value_key as draw;
         crate::draft::set_english(self.lang() == versekit_core::language::Lang::En);
-        Some(match self.face_of(context)? {
-            KeyFace::Value(look) => crate::paint::value_key::value_png(&look, colours),
-            KeyFace::Lamp(look) => crate::paint::value_key::lamp_png(&look, colours),
-            KeyFace::Switch(look) => crate::paint::value_key::switch_png(&look, colours),
-            KeyFace::Side(look) => crate::paint::value_key::side_png(&look, colours),
-            KeyFace::Action(look) => crate::paint::value_key::action_png(&look, colours),
-            KeyFace::Quantum(look) => crate::paint::value_key::quantum_png(&look, colours),
-        })
+        let face = self.face_of(context)?;
+        let Some(note) = self.face_note(context) else {
+            return Some(match face {
+                KeyFace::Value(look) => draw::value_png(&look, colours),
+                KeyFace::Lamp(look) => draw::lamp_png(&look, colours),
+                KeyFace::Switch(look) => draw::switch_png(&look, colours),
+                KeyFace::Side(look) => draw::side_png(&look, colours),
+                KeyFace::Action(look) => draw::action_png(&look, colours),
+                KeyFace::Quantum(look) => draw::quantum_png(&look, colours),
+            });
+        };
+        // The key of the shown page stands on the main colour: its note is dark there.
+        let on_colour = matches!(&face, KeyFace::Side(look) if look.here);
+        let moment = match &face {
+            KeyFace::Value(look) => look.moment,
+            KeyFace::Lamp(look) => look.moment,
+            KeyFace::Switch(look) => look.moment,
+            KeyFace::Quantum(look) => look.moment,
+            KeyFace::Side(_) | KeyFace::Action(_) => 0.0,
+        };
+        Some(draw::noted_png(colours, moment, &note.word, note.tone, on_colour, |ctx| match &face {
+            KeyFace::Value(look) => draw::value_svg(look, ctx),
+            KeyFace::Lamp(look) => draw::lamp_svg(look, ctx),
+            KeyFace::Switch(look) => draw::switch_svg(look, ctx),
+            KeyFace::Side(look) => draw::side_svg(look, ctx),
+            KeyFace::Action(look) => draw::action_svg(look, ctx),
+            KeyFace::Quantum(look) => draw::quantum_svg(look, ctx),
+        }))
     }
 
     /// What an action key shows: its name and symbol; a dangerous one in red with how far it is held.
     pub(super) fn action_look(&self, context: &str, key: &Key) -> ActionLook {
         let look = self.look(key);
-        let name = if self.radar_off(key) { self.t("sd_z_radar_aus") } else { self.key_name(key, look.label) };
         ActionLook {
-            name,
+            name: self.key_name(key, look.label),
             symbol: key.settings["symbol"].as_str().unwrap_or("").to_string(),
             // Red is for a dangerous action and for a key the page draws in red without a hold (decline).
             danger: key.settings["gefaehrlich"].as_bool() == Some(true) || key.settings["rot"].as_bool() == Some(true),
@@ -503,7 +530,8 @@ impl Plugin {
             ("straftat", Some(stars)) => {
                 look.level = if stars < 0.5 { Level::Good } else { Level::Critical };
                 if stars >= 0.5 {
-                    look.unit = self.t("sd_z_gesucht");
+                    look.value = Some(format!("{} {}", self.t("sd_rg_cs"), stars.round()));
+                    look.unit = String::new();
                 }
             }
             ("auftrag_fortschritt", _) => {
@@ -571,7 +599,7 @@ impl Plugin {
         match text.split_once(' ') {
             // A degree mark stands directly at the number (`58°`), any other unit below it.
             Some((number, unit)) if unit.starts_with('°') => look.value = Some(format!("{number}°")),
-            Some((number, unit)) if unit != "%" => {
+            Some((number, unit)) if unit != "%" && number.chars().any(|c| c.is_ascii_digit()) => {
                 look.value = Some(number.to_string());
                 look.unit = unit.to_string();
             }
@@ -658,29 +686,43 @@ impl Plugin {
         self.note_dials();
     }
 
+    /// Whether a key "Telemetriewert" shows one of the warning lamps of the ship.
+    fn shows_warning(key: &Key) -> bool {
+        key.settings[streamdeck::SETTING_VALUE].as_str().and_then(catalog::entry).is_some_and(catalog::Entry::is_lamp)
+    }
+
+    /// The colour of the state of the warning lamp `id`, the one its tile in VerseKit has; `None` for any other value
+    /// and without a reading.
+    pub(super) fn warning_tone(state: Option<&State>, id: &str) -> Option<SignalTone> {
+        catalog::entry(id).filter(|e| e.is_lamp())?;
+        let word = streamdeck::telemetry_choice(state?, id)?;
+        Some(lamp_tone(catalog::lamp_state_named(&word)))
+    }
+
     fn lamp_look(&self, key: &Key, state: Option<&State>) -> LampLook {
         let id = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or("warn_hit");
         let entry = catalog::entry(id);
-        // The word of the lamp is short and large: its own text, the name of the catalog where there is none.
-        let word_key = format!("sd_z_lampe_{id}");
-        let word = language::text_in(self.lang(), &word_key).map(String::from);
-        let name = self.key_name(
-            key,
-            word.or_else(|| entry.map(|e| e.short_name_in(self.lang()))).unwrap_or_else(|| id.to_string()),
-        );
+        // The word of the lamp is the title of its tile in VerseKit.
+        let name = self.key_name(key, entry.map_or_else(|| id.to_string(), |e| e.short_name_in(self.lang())));
         let choice = state.and_then(|s| streamdeck::telemetry_choice(s, id));
         let state_flag = state.and_then(|s| streamdeck::telemetry_on(s, id));
+        // A warning lamp of the ship: its symbol, and the colour of its state as the tile of VerseKit has it.
+        let symbol = entry.filter(|e| e.is_lamp()).map(|e| catalog::icon(e).to_string()).unwrap_or_default();
+        let warning = Self::warning_tone(state, id);
         let state = match choice.as_deref() {
-            Some("tm_c_normal") => Some(LampState::Good),
-            Some("tm_c_aus") => Some(LampState::Off),
-            Some("tm_c_klein_blinkt" | "tm_c_klein_an") => Some(LampState::Attention),
-            Some("tm_c_gross_blinkt" | "tm_c_gross_an") => Some(LampState::Warning),
+            Some(_) if warning.is_some() => warning.map(|tone| match tone {
+                SignalTone::Green => LampState::Good,
+                SignalTone::Yellow => LampState::Attention,
+                SignalTone::Red => LampState::Warning,
+                _ => LampState::Off,
+            }),
             // A part that is there or not: a light that stands or does not.
             Some("tm_c_an") => Some(LampState::Good),
+            Some("tm_c_aus") => Some(LampState::Off),
             Some(_) => None,
             None => state_flag.map(|on| if on { LampState::Good } else { LampState::Off }),
         };
-        LampLook { name, state, moment: self.moment() }
+        LampLook { name, state, symbol, moment: self.moment() }
     }
 
     /// Does the game say the part behind this switch is not fitted?
@@ -757,21 +799,11 @@ impl Plugin {
         }
     }
 
-    fn side_look(&self, context: &str, key: &Key) -> SideLook {
+    fn side_look(&self, key: &Key) -> SideLook {
         let look = self.look(key);
-        let hold = self.hold_progress(context).unwrap_or(0.0);
-        // Held long enough the key says to let go; a way back that led nowhere says that there was none.
-        let sub = if self.back_failed.contains_key(context) {
-            self.t("sd_z_kein_voriges")
-        } else if hold >= 1.0 {
-            self.t("sd_z_loslassen")
-        } else {
-            key.settings["unter"].as_str().unwrap_or("").to_string()
-        };
         SideLook {
             name: self.key_name(key, look.label),
-            sub,
-            hold,
+            sub: key.settings["unter"].as_str().unwrap_or("").to_string(),
             here: key.settings["aktiv"] == true,
             dots: key.settings[SETTING_DOTS].as_u64().unwrap_or(0).min(12) as u8,
             dot: key.settings[SETTING_DOT].as_u64().unwrap_or(0).min(11) as u8,
@@ -940,6 +972,112 @@ mod switch_tests {
             let state = state_of(&[("tuerschloss", Reading::Choice(word))]);
             assert!(plugin.reported_state(&key, Some(&state)) == Some(on), "{word}");
         }
+    }
+
+    /// Every warning lamp, in every state and in every face a key can have, is a lamp with the symbol and the title
+    /// of its tile and the colour of the state the tile has; the old keys and the dial take the same colour.
+    #[test]
+    fn a_warning_lamp_looks_the_same_on_every_key() {
+        let plugin = Plugin::new("DECK", Vec::new());
+        let states = [
+            (Some("tm_c_normal"), Some(LampState::Good)),
+            (Some("tm_c_klein_blinkt"), Some(LampState::Attention)),
+            (Some("tm_c_klein_an"), Some(LampState::Attention)),
+            (Some("tm_c_gross_blinkt"), Some(LampState::Warning)),
+            (Some("tm_c_gross_an"), Some(LampState::Warning)),
+            (Some("tm_c_aus"), Some(LampState::Off)),
+            (None, None),
+        ];
+        for id in catalog::LAMPS {
+            let entry = catalog::entry(id).unwrap();
+            for (word, expected) in states {
+                let state = word.map(|word| state_of(&[(id, Reading::Choice(word))]));
+                for face in ["lampe", "zahl", "balken", "ring"] {
+                    let key = Key {
+                        action: Action::Telemetry,
+                        settings: json!({streamdeck::SETTING_VALUE: id, SETTING_FACE: face}),
+                        device: "D".into(),
+                        controller: Controller::Keypad,
+                        page: Default::default(),
+                    };
+                    assert!(Plugin::shows_warning(&key), "{id}");
+                    let look = plugin.lamp_look(&key, state.as_ref());
+                    assert!(look.state == expected, "{id} {word:?}");
+                    assert_eq!(look.symbol, catalog::icon(entry), "{id}");
+                    assert_eq!(look.name, entry.title_in(plugin.lang()), "{id}");
+                }
+                if let (Some(word), Some(state)) = (word, state.as_ref()) {
+                    let tile =
+                        versekit_core::telemetry::look::gauge(entry, &Reading::Choice(word), &Default::default())
+                            .map(|g| g.tone());
+                    assert_eq!(Plugin::warning_tone(Some(state), id), tile, "{id} {word}");
+                }
+            }
+        }
+        let other = |id| Plugin::warning_tone(Some(&state_of(&[(id, Reading::Flag(true))])), id);
+        assert!(other("licht").is_none(), "only the warning lamps");
+    }
+
+    /// The symbols of the warnings are drawn: each has its own, known to the keys.
+    #[test]
+    fn every_warning_lamp_has_a_symbol_the_keys_can_draw() {
+        for id in catalog::LAMPS {
+            let symbol = catalog::icon(catalog::entry(id).unwrap());
+            assert!(!crate::render::icon_body(symbol).is_empty(), "{id}: {symbol}");
+        }
+    }
+
+    /// The writing of a warning tile stays inside its frame: beside the frame only the ground of the tile shows.
+    #[test]
+    fn the_name_of_a_warning_lamp_stays_inside_the_frame() {
+        let mut names: Vec<(bool, String)> = catalog::LAMPS
+            .iter()
+            .flat_map(|id| {
+                let entry = catalog::entry(id).unwrap();
+                [(false, entry.title_in(Lang::De)), (true, entry.title_in(Lang::En))]
+            })
+            .collect();
+        names.extend([(false, "Antrieb".to_string()), (true, "Thruster".to_string()), (true, "Weapons".to_string())]);
+
+        let mut outside = Vec::new();
+        for (english, name) in names {
+            for state in [Some(LampState::Good), None] {
+                crate::draft::set_english(english);
+                let look = LampLook { name: name.clone(), state, symbol: "flame".into(), moment: 0.0 };
+                let png = crate::paint::value_key::lamp_png(&look, &Default::default());
+                crate::draft::set_english(false);
+                let picture = image::load_from_memory(&png).expect("picture").to_rgba8();
+                let scale = f64::from(picture.width()) / 144.0;
+                let at = |x: f64, y: f64| *picture.get_pixel((x * scale) as u32, (y * scale) as u32);
+                let ground = at(13.0, 60.0);
+                let crossed =
+                    (90..=125).any(|y| [12.5, 14.0, 130.0, 131.5].iter().any(|&x| at(x, f64::from(y)) != ground));
+                if crossed {
+                    outside.push(format!("{name} ({})", if state.is_some() { "good" } else { "no value" }));
+                }
+            }
+        }
+        assert!(outside.is_empty(), "writing over the frame: {outside:?}");
+    }
+
+    /// A reading in words stays whole: only a number is split from its unit.
+    #[test]
+    fn a_reading_in_words_stands_whole() {
+        let plugin = Plugin::new("DECK", Vec::new());
+        let look = |id: &str, reading| {
+            let key = Key {
+                action: Action::Telemetry,
+                settings: json!({streamdeck::SETTING_VALUE: id}),
+                device: "D".into(),
+                controller: Controller::Keypad,
+                page: Default::default(),
+            };
+            let look = plugin.value_look(&key, Some(&state_of(&[(id, reading)])));
+            (look.value.unwrap_or_default(), look.unit)
+        };
+        assert_eq!(look("fortbewegung", Reading::Choice("tm_c_zu_fuss")), ("Zu Fuß".to_string(), String::new()));
+        let (value, unit) = look("tempo", Reading::Number(312.0));
+        assert!(value == "312" && !unit.is_empty(), "{value} {unit}");
     }
 
     /// The output of the boost counts: it fires while it puts something out, also before it says it is engaged.

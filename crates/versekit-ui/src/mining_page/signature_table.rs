@@ -19,7 +19,7 @@
 //! sortable by each column, and one search for a value seen in the game or for a name.
 
 use egui::{Align, Layout, Rect, RichText, Shape, Stroke, StrokeKind, Ui, vec2};
-use versekit_core::language::{Arg, fill, t, tf};
+use versekit_core::language::{Arg, t, tf};
 use versekit_core::mining_data::{SignatureGroup, SignatureHit, SignatureRow, ValueClass};
 use versekit_core::signature_window::display_name;
 use versekit_core::stock_data::lower;
@@ -49,16 +49,12 @@ pub struct TableState {
     descending: bool,
 }
 
-fn whole(value: f64) -> String {
-    format!("{}", value.trunc() as i64)
-}
-
 fn group_key(group: SignatureGroup) -> &'static str {
     match group {
         SignatureGroup::Ore => "s_bg_tab_erze",
         SignatureGroup::Asteroid => "s_bg_tab_asteroiden",
         SignatureGroup::Vehicle => "s_bg_tab_fahrzeug",
-        SignatureGroup::Hand => "s_bg_tab_hand",
+        SignatureGroup::Hand => "s_bg_art_fps",
         SignatureGroup::Salvage => "s_bg_tab_bergung",
     }
 }
@@ -73,6 +69,34 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
     }
     ui.add(egui::Label::new(sub(scheme, t("s_bg_tab_lead"))).wrap());
     ui.add_space(8.0);
+    // The search, what it says, the colors and the column heads stay while the rows scroll below them.
+    crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "signaturen",
+        scheme.bg,
+        state,
+        |head, state| table_head(head, scheme, state),
+        |body, state, above| table(body, scheme, state, above),
+    );
+    ui.add_space(8.0);
+    stand(ui, scheme, state);
+}
+
+/// What the head of the table hands to its rows.
+struct Above {
+    /// The rows that pass, with their shown names.
+    rows: Vec<(String, SignatureRow)>,
+    /// What the value typed can be.
+    found: Vec<SignatureHit>,
+    /// The width of a number column.
+    number: f32,
+    /// The column head clicked.
+    clicked: Option<u32>,
+}
+
+/// The search, the lines on a value seen, the colors and the column heads.
+fn table_head(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> Above {
     let width = ui.available_width() - crate::layout::SAFETY;
     widgets::search_field(ui, &mut state.table.search, &t("s_bg_tab_suche"), scheme, width);
     let typed = state.table.search.trim().to_string();
@@ -83,9 +107,47 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
         fits(ui, scheme, &found);
     }
     legend(ui, scheme);
-    table(ui, scheme, state, &if named { lower(&typed) } else { String::new() }, &found);
-    ui.add_space(8.0);
-    stand(ui, scheme, state);
+    let text = if named { lower(&typed) } else { String::new() };
+    let rows: Vec<(String, SignatureRow)> = state
+        .mining
+        .signature_rows()
+        .into_iter()
+        .filter(|row| versekit_core::signature_window::name_matches(&row.name, &text))
+        .map(|row| (display_name(&row.name), row))
+        .collect();
+    if rows.is_empty() {
+        return Above { rows, found, number: 0.0, clicked: None };
+    }
+    ui.add(egui::Label::new(sub(scheme, t("s_bg_tab_hilfe"))).wrap());
+    // Wide enough for the largest value there is in bold (the row that fits), the frame round its cell and the arrow
+    // beside a head.
+    let number = widgets::one_line_width(ui, RichText::new("000000").strong(), egui::TextStyle::Body).max(52.0) + 8.0;
+    let clicked = column_heads(ui, scheme, &state.table, number);
+    Above { rows, found, number, clicked }
+}
+
+/// The heads of the columns, inset as the rows are by the frame of their list. Gives the column clicked.
+fn column_heads(ui: &mut Ui, scheme: &Scheme, table: &TableState, number: f32) -> Option<u32> {
+    let (column, descending) = (table.column, table.descending);
+    let sorted = |own: u32| (own == column).then_some(!descending);
+    let mut name_clicked = false;
+    let mut chunk_clicked = None;
+    let inset = (widgets::LIST_FRAME_EXTRA / 2.0) as i8;
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, |inner| {
+        inner.set_width(inner.available_width());
+        line(
+            inner,
+            number,
+            |cell| name_clicked = widgets::sort_head(cell, scheme, &t("s_bg_tab_name"), sorted(0), false),
+            |cell, chunks| {
+                // The cell lays out from the right, as the numbers below the head.
+                if widgets::sort_head(cell, scheme, &format!("{chunks}×"), sorted(chunks), false) {
+                    chunk_clicked = Some(chunks);
+                }
+            },
+        );
+    });
+    chunk_clicked.or(name_clicked.then_some(0))
 }
 
 /// What a value seen in the game can be, one line for each answer.
@@ -101,8 +163,8 @@ fn fits(ui: &mut Ui, scheme: &Scheme, hits: &[SignatureHit]) {
         } else {
             tf("s_bg_tab_passt", &[("0", Arg::from(name.as_str())), ("1", Arg::from(hit.chunks))])
         };
-        if hit.deviation.abs() >= 0.005 {
-            said += &format!(" ({} %)", fill("{0:+.2f}", &[("0", Arg::from(hit.deviation))]));
+        if let Some(off) = super::off_text(hit.deviation) {
+            said += &format!(" ({off})");
         }
         let text = widgets::bold(ui, said, egui::TextStyle::Body).color(color(scheme.accent));
         ui.add(egui::Label::new(text).wrap());
@@ -199,7 +261,7 @@ fn table_row(ui: &mut Ui, scheme: &Scheme, stripe: bool, number: f32, shown: &st
                 |cell, chunks| {
                     let behind = cell.painter().add(Shape::Noop);
                     let response = match row.value(chunks) {
-                        Some(value) => cell.label(strong(cell, whole(value))),
+                        Some(value) => cell.label(strong(cell, super::whole(value))),
                         None => cell.label(sub(scheme, "–")),
                     };
                     if marked.contains(&chunks) {
@@ -231,42 +293,16 @@ fn table_row(ui: &mut Ui, scheme: &Scheme, stripe: bool, number: f32, shown: &st
     }
 }
 
-/// The rows whose name holds `text`, group by group, in the order chosen at the heads.
-fn table(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState, text: &str, found: &[SignatureHit]) {
-    let rows: Vec<(String, SignatureRow)> = state
-        .mining
-        .signature_rows()
-        .into_iter()
-        .map(|row| (display_name(&row.name), row))
-        .filter(|(shown, _)| lower(shown).contains(text))
-        .collect();
+/// The rows that pass, group by group, in the order chosen at the heads.
+fn table(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState, above: Above) {
+    let Above { rows, found, number, clicked } = above;
     if rows.is_empty() {
         widgets::empty_state(ui, scheme, "scan-search", &t("s_he_nichts"));
         return;
     }
-    ui.add(egui::Label::new(sub(scheme, t("s_bg_tab_hilfe"))).wrap());
-    // Wide enough for the largest value there is in bold (the row that fits), the frame round its cell and the arrow
-    // beside a head.
-    let number = widgets::one_line_width(ui, RichText::new("000000").strong(), egui::TextStyle::Body).max(52.0) + 8.0;
     let (column, descending) = (state.table.column, state.table.descending);
-    let mut clicked = None;
     widgets::list_frame_marked(ui, scheme, |inner| {
         inner.set_width(inner.available_width());
-        let sorted = |own: u32| (own == column).then_some(!descending);
-        let mut name_clicked = false;
-        let mut chunk_clicked = None;
-        line(
-            inner,
-            number,
-            |cell| name_clicked = widgets::sort_head(cell, scheme, &t("s_bg_tab_name"), sorted(0), false),
-            |cell, chunks| {
-                // The cell lays out from the right, as the numbers below the head.
-                if widgets::sort_head(cell, scheme, &format!("{chunks}×"), sorted(chunks), false) {
-                    chunk_clicked = Some(chunks);
-                }
-            },
-        );
-        clicked = chunk_clicked.or(name_clicked.then_some(0));
         for group in SignatureGroup::ALL {
             let mut own: Vec<&(String, SignatureRow)> = rows.iter().filter(|(_, row)| row.group == group).collect();
             if own.is_empty() {

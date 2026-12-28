@@ -81,9 +81,6 @@ const CORPSE_MARK: &str = "CSCActorCorpseUtils";
 /// The log calls a light disconnect on every join; it is no loss of the connection.
 const LIGHT_DISCONNECT: &str = "DisconnectLight";
 
-/// The ship of a line of the log: `| RSI_Polaris_465232524500[1234567]|` (name with serial number, then its id).
-static SHIP_BAR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\|\s*([^\s|\[\]]+)\[\d+\]\s*\|").expect("fester Ausdruck"));
 static PLANET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"{}.*?Planet '([^']+)' \(entity (\d+)\)", regex::escape(PLANET_MARK)))
         .expect("fester Ausdruck")
@@ -413,11 +410,12 @@ impl<'a> Scan<'a> {
                 self.push(Event::new(at, Kind::End));
             }
         } else if line.contains(QUANTUM) {
-            if let Some(c) = SHIP_BAR.captures(line)
-                && self.own_ships.contains(&c[1])
+            if let Some(ship) = play_stats::own_arrival(line, &self.own_ships)
+                // The game can write one arrival twice: once per second, as the statistics count.
+                && !self.events.iter().rev().take_while(|e| e.at == at).any(|e| e.kind == Kind::Jump)
             {
                 let mut event = Event::new(at, Kind::Jump);
-                event.data.ship = Some(play_stats::ship_class(&c[1]));
+                event.data.ship = Some(play_stats::ship_class(ship));
                 event.data.target.clone_from(&self.last_target);
                 if event.data.target.is_none()
                     && let Some(number) = &self.last_number
@@ -445,7 +443,7 @@ impl<'a> Scan<'a> {
             }
         } else if line.contains(TARGET_MARK) {
             if let Some(c) = play_stats::TARGET.captures(line) {
-                if let Some(ship) = SHIP_BAR.captures(line) {
+                if let Some(ship) = play_stats::SHIP_BAR.captures(line) {
                     self.own_ships.insert(ship[1].to_string());
                 }
                 let target = self.target_of(&c[1]);
@@ -599,7 +597,7 @@ pub fn last_ship_in(text: &str) -> Option<String> {
         let name = if line.contains(CONTROL_MARK) {
             play_stats::CONTROL.captures(line)?.get(1)
         } else if line.contains(TARGET_MARK) {
-            SHIP_BAR.captures(line)?.get(1)
+            play_stats::SHIP_BAR.captures(line)?.get(1)
         } else {
             None
         };

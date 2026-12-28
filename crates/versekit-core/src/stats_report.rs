@@ -482,12 +482,20 @@ pub struct Summary {
 }
 
 /// The overview from the evaluated sessions (`stats`), the periods of
-/// `spielzeit.json` (`spans`) and the session running now.
+/// `spielzeit.json` (`spans`) and the session running now; the contracts from the own entries of the contract log
+/// (`log`, [`mission_log::own_entries`]).
 ///
 /// Periods whose session is evaluated and belongs to another account are
 /// left out; one without an evaluation (the log is gone) counts for time and
 /// heat map, its account is unknown and unknown counts.
-pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i64)>, own: &OwnHandles) -> Summary {
+pub fn summary(
+    stats: &[Session],
+    spans: &[(i64, i64)],
+    running: Option<(i64, i64)>,
+    own: &OwnHandles,
+    log: &[Map],
+) -> Summary {
+    let contracts = mission_log::outcomes(log);
     let merged = own_spans(stats, spans, running, own);
     let total: i64 = merged.iter().map(|(start, end)| end.saturating_sub(*start)).sum();
     let mine = counted(stats, own);
@@ -508,8 +516,8 @@ pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i6
         sessions,
         average: if sessions > 0 { total.div_euclid(sessions) } else { 0 },
         longest: merged.iter().map(|(start, end)| end.saturating_sub(*start)).max().unwrap_or(0),
-        contracts: mine.iter().map(|s| s.contracts).sum(),
-        failed: mine.iter().map(|s| s.failed).sum(),
+        contracts: contracts.completed,
+        failed: contracts.failed,
         jumps: mine.iter().map(|s| s.jumps).sum(),
         deaths: deaths.len() as i64,
         last_death: deaths.iter().copied().max(),
@@ -616,14 +624,10 @@ fn text(entry: &Map, key: &str) -> String {
     get(entry, key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// Outcomes from the statistics, names from the contract log.
-///
-/// ⚠ The sums at the top come from `<EndMission>` (the own ones only, one per
-/// contract), the same as on the overview. Names are not there; they come
-/// from the contract log, which knows only contracts whose title shows in the
-/// log. So the lists are no sums.
-pub fn missions(stats: &[Session], log: &[Map], own: &OwnHandles) -> Missions {
-    let mine = counted(stats, own);
+/// Outcomes and names from the own entries of the contract log (`log`, [`mission_log::own_entries`]), the same
+/// as the contract log page and the finance page count.
+pub fn missions(log: &[Map]) -> Missions {
+    let counts = mission_log::outcomes(log);
     let ended: Vec<&Map> = log.iter().filter(|e| text(e, "zustand") != mission_log::RUNNING).collect();
     let mut names: HashMap<String, i64> = HashMap::new();
     for entry in &ended {
@@ -641,9 +645,9 @@ pub fn missions(stats: &[Session], log: &[Map], own: &OwnHandles) -> Missions {
     latest.sort_by_key(|entry| std::cmp::Reverse(when(entry)));
     latest.truncate(RECENT);
     Missions {
-        completed: mine.iter().map(|s| s.contracts).sum(),
-        failed: mine.iter().map(|s| s.failed).sum(),
-        abandoned: mine.iter().map(|s| s.abandoned).sum(),
+        completed: counts.completed,
+        failed: counts.failed,
+        abandoned: counts.abandoned,
         frequent: top(&names, TOP),
         latest: latest
             .into_iter()
@@ -1099,11 +1103,24 @@ pub fn export_value(
     spans: &[(i64, i64)],
     running: Option<(i64, i64)>,
     own: &OwnHandles,
+    log: &[Map],
     version: &str,
     now: i64,
 ) -> Value {
-    let data = summary(stats, spans, running, own);
+    let data = summary(stats, spans, running, own, log);
     let by_start: HashMap<i64, &Session> = stats.iter().map(|s| (s.from, s)).collect();
+    // The contracts of the log by the moment they ended, to count them into the periods.
+    let ended: Vec<(i64, &str)> = log
+        .iter()
+        .filter_map(|e| {
+            let at = seconds(&text(e, "bis")).or_else(|| seconds(&text(e, "wann")))?;
+            Some((at, mission_log::state_of(e)))
+        })
+        .collect();
+    let in_span = |start: i64, end: i64, state: &str| {
+        let count = ended.iter().filter(|(at, s)| (start..=end).contains(at) && *s == state).count();
+        (!ended.is_empty()).then_some(count as i64)
+    };
     let rows = spans
         .iter()
         .map(|&(start, end)| {
@@ -1111,8 +1128,8 @@ pub fn export_value(
             Value::Object(vec![
                 ("von".into(), Value::str(utc_stamp(start))),
                 ("bis".into(), Value::str(utc_stamp(end))),
-                ("auftraege".into(), optional(mine.filter(|s| s.present.contracts).map(|s| s.contracts))),
-                ("fehlgeschlagen".into(), optional(mine.filter(|s| s.present.failed).map(|s| s.failed))),
+                ("auftraege".into(), optional(in_span(start, end, mission_log::COMPLETED))),
+                ("fehlgeschlagen".into(), optional(in_span(start, end, mission_log::FAILED))),
                 ("spruenge".into(), optional(mine.filter(|s| s.present.jumps).map(|s| s.jumps))),
                 ("tode".into(), optional(mine.filter(|s| s.present.deaths).map(|s| s.deaths.len() as i64))),
             ])
@@ -1178,6 +1195,11 @@ mod tests {
         s
     }
 
+    /// An entry of the contract log that ended at `until` in this state.
+    fn ended(state: &str, until: &str) -> Map {
+        vec![("zustand".into(), Value::str(state)), ("bis".into(), Value::str(until))]
+    }
+
     #[test]
     fn weekdays_count_from_monday() {
         let at = |y, m, d| LocalTime { year: y, month: m, day: d, hour: 12, minute: 0, second: 0 };
@@ -1236,20 +1258,17 @@ mod tests {
                 ]
             })
             .collect();
-        let latest = missions(&[], &log, &anyone()).latest;
+        let latest = missions(&log).latest;
         assert_eq!(latest.len(), RECENT);
         assert_eq!(latest[0].name, "A11");
     }
 
     #[test]
     fn the_account_all_counts_every_session() {
-        let a = session(1, |s| s.contracts = 2);
-        let b = session(2, |s| {
-            s.account = "Fremder".into();
-            s.contracts = 5;
-        });
-        assert_eq!(missions(&[a.clone(), b.clone()], &[], &own("*")).completed, 7);
-        assert_eq!(missions(&[a, b], &[], &own("spieler")).completed, 2);
+        let a = session(1, |_| {});
+        let b = session(2, |s| s.account = "Fremder".into());
+        assert_eq!(summary(&[a.clone(), b.clone()], &[], None, &own("*"), &[]).recorded, 2);
+        assert_eq!(summary(&[a, b], &[], None, &own("spieler"), &[]).recorded, 1);
     }
 
     #[test]
@@ -1267,7 +1286,10 @@ mod tests {
         });
         // The third period has no evaluation: its log is gone, it counts for time.
         let spans = [(100, 3700), (10_000, 13_600), (20_000, 21_000)];
-        let all = summary(&[mine, foreign], &spans, None, &own("spieler"));
+        let mut log = vec![ended(mission_log::COMPLETED, "2026-10-01T10:00:00"); 4];
+        log.push(ended(mission_log::FAILED, "2026-10-01T11:00:00"));
+        // The counts of the sessions are not read: the contract log is the one source.
+        let all = summary(&[mine, foreign], &spans, None, &own("spieler"), &log);
         assert_eq!(all.playtime, 3600 + 1000, "the foreign period is out, the unknown one counts");
         assert_eq!((all.sessions, all.recorded), (2, 1));
         assert_eq!((all.contracts, all.failed, all.jumps), (4, 1, 10));
@@ -1303,7 +1325,7 @@ mod tests {
             entry(30_000, "Spieler", None),
         ];
         assert_eq!(sessions[3].injuries, [0, 0, 0], "an older entry");
-        let all = summary(&sessions, &[], None, &own("spieler"));
+        let all = summary(&sessions, &[], None, &own("spieler"), &[]);
         assert_eq!(all.injuries, [3, 1, 1]);
     }
 
@@ -1357,9 +1379,9 @@ mod tests {
         assert!(own.counts(Some("altername")) && own.counts(Some("NeuerName")), "{own:?}");
         assert!(!own.counts(Some("Bruder")), "another number is another account");
         let sessions = load_sessions(&paths);
-        let all = summary(&sessions, &playtime::spans(&paths), None, &own);
+        let all = summary(&sessions, &playtime::spans(&paths), None, &own, &[]);
         assert_eq!(all.playtime, 3600 + 3600 + 600, "both handles and the period without an evaluation");
-        assert_eq!((all.recorded, all.contracts), (2, 3));
+        assert_eq!(all.recorded, 2);
         let head: i64 = playtime::played_spans(&paths).iter().map(|(from, to)| to - from).sum();
         assert_eq!(head, 3 * 3600 + 600, "the head bar counts every account, the other one too");
         // The tile of the statistics: all together as in the head bar, then one line per account number.
@@ -1392,7 +1414,7 @@ mod tests {
     #[test]
     fn a_running_session_melts_into_the_saved_one() {
         let saved = [(1000, 2000)];
-        let now = summary(&[], &saved, Some((1000, 2500)), &anyone());
+        let now = summary(&[], &saved, Some((1000, 2500)), &anyone(), &[]);
         assert_eq!((now.playtime, now.sessions), (1500, 1), "not counted twice");
     }
 
@@ -1439,13 +1461,9 @@ mod tests {
             entry("B", mission_log::RUNNING, "2026-10-03T10:00:00", ""),
             entry("C", mission_log::EXPIRED, "2026-10-04T10:00:00", ""),
         ];
-        let stats = [session(1, |s| {
-            s.contracts = 3;
-            s.failed = 1;
-            s.abandoned = 2;
-        })];
-        let result = missions(&stats, &log, &anyone());
-        assert_eq!((result.completed, result.failed, result.abandoned), (3, 1, 2));
+        let result = missions(&log);
+        // An expired entry is neither done, failed nor given up.
+        assert_eq!((result.completed, result.failed, result.abandoned), (1, 1, 0));
         assert_eq!(result.frequent, vec![("A".to_string(), 2), ("C".to_string(), 1)]);
         let names: Vec<&str> = result.latest.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["C", "A", "A"], "newest first, the end if there is one, else the start");
@@ -1617,6 +1635,12 @@ mod tests {
             &[(100, 3700), (9000, 9600), (20_000, 20_600)],
             None,
             &own("GeheimerName"),
+            // Two contracts ended in the first period, one in the last, none in the middle one.
+            &[
+                ended(mission_log::COMPLETED, "1970-01-01T00:02:00"),
+                ended(mission_log::COMPLETED, "1970-01-01T00:03:00"),
+                ended(mission_log::COMPLETED, "1970-01-01T05:35:00"),
+            ],
             "5.0.0",
             1_761_040_800,
         );
@@ -1626,10 +1650,10 @@ mod tests {
             value.get("sitzungen").and_then(|v| if let Value::Array(a) = v { Some(a) } else { None }).expect("rows");
         assert_eq!(rows[0].get("auftraege"), Some(&Value::int(2)));
         assert_eq!(rows[0].get("tode"), Some(&Value::int(0)));
-        assert_eq!(rows[0].get("fehlgeschlagen"), Some(&Value::Null), "a field the entry lacks: none, not zero");
-        assert_eq!(rows[1].get("auftraege"), Some(&Value::Null), "no evaluation: none, not zero");
+        assert_eq!(rows[0].get("fehlgeschlagen"), Some(&Value::int(0)), "the log knows the period");
+        assert_eq!(rows[1].get("auftraege"), Some(&Value::int(0)), "counted from the log, not from a session");
         assert_eq!(rows[1].get("tode"), Some(&Value::Null));
-        assert_eq!(rows[2].get("auftraege"), Some(&Value::int(5)));
+        assert_eq!(rows[2].get("auftraege"), Some(&Value::int(1)));
         assert_eq!(rows[2].get("tode"), Some(&Value::Null), "the deaths are missing from the entry: none, not zero");
         assert_eq!(rows[0].get("von"), Some(&Value::str("1970-01-01T00:01:40Z")));
         assert_eq!(value.get("erstellt"), Some(&Value::str("2025-10-21T10:00:00Z")));

@@ -59,7 +59,10 @@ fn the_sums_equal_the_numbers_of_the_python_version() {
     let sessions = stats_report::load_sessions(&paths);
     let spans = playtime::spans(&paths);
 
-    let summary = report::summary(&sessions, &spans, None, own);
+    // ⚠ The contract counts are not compared with 4.12: it counted them per session, they now come from the
+    // contract log.
+    let log = mission_log::load(&paths);
+    let summary = report::summary(&sessions, &spans, None, own, &log);
     // Two zeros equal each other: the copy must hold something of the account.
     assert!(summary.recorded > 0 && summary.playtime > 0, "the copy holds nothing of the account {own:?}");
     let want = &py["summary"];
@@ -68,8 +71,6 @@ fn the_sums_equal_the_numbers_of_the_python_version() {
     assert_eq!(summary.sessions, n("sitzungen"));
     assert_eq!(summary.average, n("schnitt"));
     assert_eq!(summary.longest, n("laengste"));
-    assert_eq!(summary.contracts, n("auftraege"));
-    assert_eq!(summary.failed, n("fehlgeschlagen"));
     assert_eq!(summary.jumps, n("spruenge"));
     assert_eq!(summary.deaths, n("tode"));
     assert_eq!(summary.last_death, want["letzter_tod"].as_i64());
@@ -95,12 +96,8 @@ fn the_sums_equal_the_numbers_of_the_python_version() {
         assert_eq!(slot.total, total.as_i64().expect("n"));
     }
 
-    let log = mission_log::load(&paths);
-    let missions = report::missions(&sessions, &log, own);
+    let missions = report::missions(&log);
     let want = &py["missions"];
-    assert_eq!(missions.completed, want["abgeschlossen"].as_i64().expect("n"));
-    assert_eq!(missions.failed, want["fehlgeschlagen"].as_i64().expect("n"));
-    assert_eq!(missions.abandoned, want["abgebrochen"].as_i64().expect("n"));
     assert_eq!(missions.frequent, pairs(&want["haeufigste"]));
     let latest: Vec<(String, String, String)> = want["letzte"]
         .as_array()
@@ -176,12 +173,24 @@ fn the_sums_equal_the_numbers_of_the_python_version() {
     }
 
     // The export: the same numbers, the same rows.
-    let value = report::export_value(&sessions, &spans, None, own, "x", 0);
+    let value = report::export_value(&sessions, &spans, None, own, &log, "x", 0);
     let text = versekit_core::jsonio::dumps(&value, Some(1), false);
     let ours: Value = serde_json::from_str(&text).expect("json");
-    assert_eq!(ours["gesamt"], py["export"]["gesamt"]);
+    let without_contracts = |value: &Value| {
+        let mut value = value.clone();
+        let rows = match &mut value {
+            Value::Array(rows) => rows.iter_mut().collect(),
+            row => vec![row],
+        };
+        for row in rows.into_iter().filter_map(Value::as_object_mut) {
+            row.remove("auftraege");
+            row.remove("fehlgeschlagen");
+        }
+        value
+    };
+    assert_eq!(without_contracts(&ours["gesamt"]), without_contracts(&py["export"]["gesamt"]));
     assert_eq!(ours["waermekarte"], py["export"]["waermekarte"]);
-    assert_eq!(ours["sitzungen"], py["export"]["sitzungen"]);
+    assert_eq!(without_contracts(&ours["sitzungen"]), without_contracts(&py["export"]["sitzungen"]));
 
     let state = report::evaluation(&paths, None);
     let want = &py["state"];

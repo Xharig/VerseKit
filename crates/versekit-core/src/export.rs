@@ -576,10 +576,10 @@ fn read_catalog(paths: &Paths) -> Option<CatalogView> {
     Some(CatalogView { version: data.get("version").cloned().unwrap_or(Value::Null), blueprints })
 }
 
-/// The kind of a catalog entry as the full backup names it.
-fn kind_value(raw: &Value) -> Result<Value, String> {
+/// The kind of a catalog entry as the full backup names it; `sub` and `recipe_kind` tell a sight from a magazine.
+fn kind_value(raw: &Value, sub: &str, recipe_kind: &str) -> Result<Value, String> {
     match raw {
-        Value::Str(s) => Ok(Value::Str(blueprints::kind_readable(s))),
+        Value::Str(s) => Ok(Value::Str(blueprints::kind_readable(blueprints::kind_of(s, sub, recipe_kind)))),
         Value::Array(_) | Value::Object(_) => Err("Art ist nicht hashbar".into()),
         other => {
             let key = format!("art_{}", py_str(other));
@@ -658,7 +658,10 @@ pub fn complete(data: &Map, catalog: &CatalogView, now: i64) -> Result<Value, St
         let known = catalog.blueprints.get(key);
         let from_catalog = |name: &str| known.and_then(|k| get(k, name)).cloned();
         let kind = match known.and_then(|k| present(get(k, "a"))) {
-            Some(raw) => Some(kind_value(raw)?),
+            Some(raw) => {
+                let text = |name: &str| known.and_then(|k| get(k, name)).and_then(Value::as_str).unwrap_or_default();
+                Some(kind_value(raw, text("sub"), text("rezept_art"))?)
+            }
             None => None,
         };
         let fields = [

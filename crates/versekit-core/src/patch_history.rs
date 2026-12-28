@@ -68,6 +68,11 @@ pub fn rank(version: &str) -> Vec<u64> {
         .collect()
 }
 
+/// The sort key of one build: its version, then its change number.
+pub fn build_order(version: &str) -> (Vec<u64>, u64) {
+    (rank(version), build_number(version))
+}
+
 /// The change number at the end of a version (`12913470` in
 /// `4.10.2-live.12913470`), to order builds of one version by number and not
 /// by text (`live.10` after `live.9`); 0 without one.

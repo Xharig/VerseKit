@@ -23,12 +23,13 @@ use versekit_core::language::{Choice, set_thread_language};
 use super::*;
 
 /// Where each converted page draws its names, and how often.
-const PLACES: [(&str, &str, usize); 28] = [
-    ("blueprint_list.rs", include_str!("../blueprint_list.rs"), 2),
+const PLACES: [(&str, &str, usize); 29] = [
+    ("basetool_routes.rs", include_str!("../basetool_routes.rs"), 1),
+    ("blueprint_list.rs", include_str!("../blueprint_list.rs"), 3),
     ("hangar_loaners.rs", include_str!("../hangar_loaners.rs"), 2),
     ("stock_page/relocation.rs", include_str!("../stock_page/relocation.rs"), 1),
     ("stock_page/suggestions.rs", include_str!("../stock_page/suggestions.rs"), 1),
-    ("contract_finder_page.rs", include_str!("../contract_finder_page.rs"), 1),
+    ("contract_finder_page.rs", include_str!("../contract_finder_page.rs"), 3),
     ("rock_box.rs", include_str!("../rock_box.rs"), 1),
     ("contract_log.rs", include_str!("../contract_log.rs"), 1),
     ("crafting_page/history.rs", include_str!("../crafting_page/history.rs"), 2),
@@ -44,7 +45,7 @@ const PLACES: [(&str, &str, usize); 28] = [
     ("org_data_orders_page.rs", include_str!("../org_data_orders_page.rs"), 2),
     ("org_data_stock_page.rs", include_str!("../org_data_stock_page.rs"), 1),
     ("org_stock_page.rs", include_str!("../org_stock_page.rs"), 1),
-    ("patch_changes_page.rs", include_str!("../patch_changes_page.rs"), 1),
+    ("patch_changes_page.rs", include_str!("../patch_changes_page.rs"), 3),
     ("routes_page.rs", include_str!("../routes_page.rs"), 8),
     ("salvage_page.rs", include_str!("../salvage_page.rs"), 1),
     ("selling_page.rs", include_str!("../selling_page.rs"), 4),

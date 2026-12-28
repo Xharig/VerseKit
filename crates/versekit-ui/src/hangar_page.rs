@@ -26,6 +26,7 @@
 //! an import, a ship by hand, a wish and entering the page ask
 //! [`crate::slot_sync`] for the missing ones.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
@@ -34,7 +35,7 @@ use versekit_core::language::SpawnWithLanguage as _;
 use egui::{RichText, Role, Ui, WidgetInfo};
 use versekit_core::basetool::orgunits::label as unit_label;
 use versekit_core::basetool::scopes::SETTING_SHIPS;
-use versekit_core::cart::Sources as CartSources;
+use versekit_core::cart::{self, Sources as CartSources};
 use versekit_core::equipment;
 use versekit_core::fleet_analysis;
 use versekit_core::formats;
@@ -148,6 +149,11 @@ impl Tab {
     }
 }
 
+/// The slot data [`HangarState::to_get`] used, and per entry of a ship its number of parts to get.
+type ToGetKept = (Option<Arc<Stores>>, Vec<(Map, usize)>);
+/// Above this many kept entries all are worked out anew: every change of a plan adds one.
+const MOST_KEPT: usize = 512;
+
 /// What the hangar page and its settings hold.
 pub struct HangarState {
     receiver: Option<Receiver>,
@@ -174,6 +180,8 @@ pub struct HangarState {
     message: Option<(String, Tone)>,
     /// Slots per ship, looked up once (`slot_key` → what the files say).
     slots: HashMap<[String; 4], SlotInfo>,
+    /// What [`HangarState::to_get`] worked out: the slot data it used, and per entry its number.
+    to_get_kept: RefCell<ToGetKept>,
     /// The height each row had when it was last drawn, by ship.
     heights: HashMap<usize, f32>,
     /// The file dialog while it is open.
@@ -286,6 +294,7 @@ impl Default for HangarState {
             lti: false,
             message: None,
             slots: HashMap::new(),
+            to_get_kept: RefCell::default(),
             heights: HashMap::new(),
             dialog: None,
             names: ShipNames::detached(versekit_core::asop::read_keys(&SAMPLE_NAMES)),
@@ -538,6 +547,24 @@ impl HangarState {
         self.seen = (self.receiver.as_ref().map_or(0, |r| r.inbox.deliveries()), modified(file));
         self.heights.clear();
         self.names.reorder();
+    }
+
+    /// The parts a ship still has to get ([`cart::still_to_get`]), kept for the entry as it is and the slot data
+    /// read: looking up the slots of every ship with a plan is too much for each drawn frame.
+    fn to_get(&self, entry: &Map, sources: Option<&dyn CartSources>) -> usize {
+        if sources.is_none() || hangar::open_count(entry) == 0 {
+            return hangar::open_count(entry);
+        }
+        let mut kept = self.to_get_kept.borrow_mut();
+        if !kept.0.as_ref().is_some_and(|stores| Arc::ptr_eq(stores, &self.stores)) || kept.1.len() > MOST_KEPT {
+            *kept = (Some(Arc::clone(&self.stores)), Vec::new());
+        }
+        if let Some((_, open)) = kept.1.iter().find(|(of, _)| of == entry) {
+            return *open;
+        }
+        let open = cart::still_to_get(entry, sources);
+        kept.1.push((entry.clone(), open));
+        open
     }
 
     /// Looks up the slots of every ship not looked up yet.
@@ -1222,8 +1249,9 @@ enum Mark {
 const TICK: f32 = 14.0;
 
 impl Mark {
-    fn of(entry: &Map) -> Option<Mark> {
-        match hangar::open_count(entry) {
+    /// The mark of a ship with `open` parts still to get ([`HangarState::to_get`]).
+    fn of(entry: &Map, open: usize) -> Option<Mark> {
+        match open {
             0 if hangar::fully_fitted(entry) => Some(Mark::Fitted),
             0 => None,
             n => Some(Mark::Open(n)),
@@ -1340,7 +1368,7 @@ fn ship_row(
     // its own line below, right-aligned; nothing moves the controls.
     /// The least room left of the ready switch for what shares its line.
     const LEAST_LEFT: f32 = 220.0;
-    let mark = Mark::of(entry);
+    let mark = Mark::of(entry, state.to_get(entry, equip.as_ref().map(|(ctx, _)| ctx.sources)));
     let ready_label = t("s_hg_einsatzbereit");
     let gap = ui.spacing().item_spacing.x;
     let ready_width = small_width(ui, &ready_label) + gap + widgets::TOGGLE_SIZE.x;
@@ -2135,7 +2163,7 @@ fn show_planned(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: 
             if cell.add(bought).on_hover_text(t("s_hg_nach_meine_tip")).clicked() {
                 action = Some(WishAction::ToHangar);
             }
-            let open = hangar::open_count(&entry);
+            let open = state.to_get(&entry, sources);
             if open > 0 {
                 small(cell, &tf("s_hg_offen", &[("n", Arg::from(open))]), scheme.accent);
             }
@@ -2353,7 +2381,7 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sou
             state.moved = None;
         }
     }
-    ready_question(ui, scheme, state);
+    ready_question(ui, scheme, state, sources);
     state.unit_menu = state.unit_choices();
     state.loaners.follow(state.link.as_ref(), entered);
     // Everything below the head scrolls, in the room left.
@@ -2477,21 +2505,48 @@ fn ship_list_of(
     } else {
         tf("s_hg_meine_gefiltert", &[("n", Arg::from(shown.len())), ("alle", Arg::from(ships.len()))])
     };
+    let count = ships.len();
     // The head of the own ships like the one of the planned ones below them; on the hangar page the search stands
-    // in the same line, right above what it filters.
+    // in the same line, right above what it filters, and both stay while the ships scroll.
     if only.is_some() {
         widgets::heading(ui, scheme, &head);
+        ui.add_space(4.0);
+        ship_rows(ui, scheme, state, sources, count, &search, &shown, false);
     } else {
-        let count = ships.len();
-        list_head(ui, scheme, &head, count, &mut state.search, names);
+        crate::scrolling::pinned_head(
+            ui,
+            scheme,
+            "hangar-schiffe",
+            scheme.bg,
+            state,
+            |line, state| {
+                list_head(line, scheme, &head, count, &mut state.search, &mut state.names);
+                line.add_space(4.0);
+            },
+            |body, state, ()| ship_rows(body, scheme, state, sources, count, &search, &shown, true),
+        );
     }
-    ui.add_space(4.0);
-    if ships.is_empty() {
+}
+
+/// The ships under their heading: the source of their data and one card per ship, or why there is none. `count`:
+/// the ships of the hangar; `with_names`: with the foot about the names in the game.
+#[allow(clippy::too_many_arguments)]
+fn ship_rows(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut HangarState,
+    sources: Option<&dyn CartSources>,
+    count: usize,
+    search: &str,
+    shown: &[usize],
+    with_names: bool,
+) {
+    if count == 0 {
         widgets::empty_state(ui, scheme, "plane", &t("s_hg_leer"));
         return;
     }
     if shown.is_empty() {
-        let text = tf("s_hg_filter_leer", &[("text", Arg::from(search.as_str()))]);
+        let text = tf("s_hg_filter_leer", &[("text", Arg::from(search))]);
         widgets::empty_state(ui, scheme, "plane", &text);
         return;
     }
@@ -2504,11 +2559,11 @@ fn ship_list_of(
     };
     small(ui, &source, scheme.sub);
     // The in-game names belong to the hangar page, not to the mining ships of another page.
-    if only.is_none() {
+    if with_names {
         names_foot(ui, scheme, state);
     }
     ui.add_space(4.0);
-    ship_cards(ui, scheme, state, sources, &shown);
+    ship_cards(ui, scheme, state, sources, shown);
 }
 
 /// The line over the own ships: the heading with the count, the wide search and the button that writes the own
@@ -2648,7 +2703,7 @@ fn ship_cards(
                     hangar::note_switched_off(entry);
                 }
                 // The switch is set at once; with parts open the player is asked whether they count as fitted.
-                if on && hangar::open_count(entry) > 0 {
+                if on && cart::still_to_get(entry, sources) > 0 {
                     let (name, maker) = (hangar::field_text(entry, "name"), hangar::field_text(entry, "hersteller"));
                     question = Some(ReadyQuestion { index: i, name: name.to_string(), maker: maker.to_string() });
                 }
@@ -2714,10 +2769,10 @@ fn is_the_asked_ship(data: &Map, asked: &ReadyQuestion) -> bool {
 /// The question after a ship was put on ready with parts of its list open: tick them all off as fitted, or leave
 /// the list as it is ("No", Esc or a click beside the dialog; the switch stays on either way). Only while the
 /// ship is the one asked about and has parts open.
-fn ready_question(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
+fn ready_question(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: Option<&dyn CartSources>) {
     let Some(asked) = &state.ready_question else { return };
     let open = if is_the_asked_ship(&state.held.data, asked) {
-        hangar::ships(&state.held.data).get(asked.index).map_or(0, |entry| hangar::open_count(entry))
+        hangar::ships(&state.held.data).get(asked.index).map_or(0, |entry| state.to_get(entry, sources))
     } else {
         0
     };
@@ -3383,6 +3438,67 @@ mod tests {
         (state, dir)
     }
 
+    /// The mark of a ship and the shopping list say the same number of parts to get: a planned part that is the
+    /// factory part, or whose slot the ship does not have, counts in neither.
+    #[test]
+    fn the_mark_of_a_ship_and_the_shopping_list_count_the_same_parts() {
+        use versekit_core::cart::{Slot, SlotsOnly};
+        use versekit_core::language::{Choice, set_thread_language};
+        set_thread_language(Choice::De);
+        let start = r#"{"format": 1, "schiffe": [{"name": "Aegis Avenger Titan", "belegung": {
+            "c1": {"ref": "a", "name": "Frostline", "weg": "kaufen"},
+            "c2": {"ref": "f-cooler", "name": "Factory Cooler", "weg": "kaufen"},
+            "gone": {"ref": "x", "name": "Gone", "weg": "kaufen"}}}],
+            "wunsch": []}"#;
+        let (mut state, dir) = page_on("marke-wie-einkauf", start);
+        let slots = |ship: &Map, _: &Map| {
+            if hangar::field_text(ship, "name").is_empty() {
+                return Vec::new();
+            }
+            let slot = |path: &str, factory: &str| Slot {
+                path: path.into(),
+                kind: "Cooler".into(),
+                size: Some(1),
+                factory_ref: factory.into(),
+                factory_name: String::new(),
+            };
+            vec![slot("c1", "f-other"), slot("c2", "f-cooler")]
+        };
+        let sources = SlotsOnly(&slots);
+        let (open, _) = cart::invoice(&state.held.data, &sources).of_ships();
+        assert_eq!(open.len(), 1);
+        let expected = tf("s_hg_offen", &[("n", Arg::from(open.len()))]);
+
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let scheme = &versekit_core::theme::schemes()[0];
+        let mut shown = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show_page_with(ui, scheme, &mut state, Some(&sources));
+            });
+            shown = texts_with_clip(&output).into_iter().map(|(text, ..)| text).collect();
+            output.textures_delta.clear();
+        }
+        let marks: Vec<&String> = shown.iter().filter(|text| text.ends_with("noch zu besorgen")).collect();
+        assert_eq!(marks, [&expected], "{shown:?}");
+        // The number is kept from picture to picture, but not beyond a change of the plan.
+        let entry = hangar::ship_mut(&mut state.held.data, 0).expect("ship");
+        // Only the one part of the bill is ticked: the plan still has entries open, the bill none.
+        let Some((_, Value::Object(plan))) = entry.iter_mut().find(|(key, _)| key == "belegung") else {
+            panic!("plan")
+        };
+        let Some((_, Value::Object(part))) = plan.iter_mut().find(|(slot, _)| slot == "c1") else { panic!("part") };
+        versekit_core::jsonio::map_set(part, "erledigt", Value::Bool(true));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show_page_with(ui, scheme, &mut state, Some(&sources));
+        });
+        let after: Vec<String> = texts_with_clip(&output).into_iter().map(|(text, ..)| text).collect();
+        output.textures_delta.clear();
+        assert!(!after.iter().any(|text| text.ends_with("noch zu besorgen")), "{after:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_ship_that_uex_lists_twice_is_offered_once_in_the_field_to_enter_a_ship() {
         use versekit_core::paths::Host;
@@ -3929,7 +4045,7 @@ mod tests {
         ask(&mut state, &[("part-a", "Part A"), ("part-a", "Part A")]);
         assert!(state.lookup.job().is_some(), "the first frame starts the lookup");
         assert!(state.equipment.missing.is_empty());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while state.lookup.job().is_some() && std::time::Instant::now() < end {
             ask(&mut state, &[]);
             std::thread::sleep(std::time::Duration::from_millis(20));

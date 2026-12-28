@@ -212,11 +212,10 @@ Please stow your vehicles.
 We are investigating reports of login failures.
 
 # Ships and weapons of the sample of the changed game values, as the game names them.
-Behring M5A Cannon
 Drake Cutter
-DRAK_Cutter, DRAK_Cutter_Rn, DRAK_Cutter_Scout
-Example Ship
-Klaus & Werner Lumin V
+Drake Interplanetary Cutter
+Example Pistol
+Example Shield
 MISC Starlancer TAC
 
 # Lines of the error log, written as 4.12 writes them: the report is for the developer, no page shows them.
@@ -248,6 +247,7 @@ Quarry Helmet
 Recover the Lost Cargo
 Sr. Contractor
 Stanton (Crusader, Hurston)
+Stanton (Crusader)
 Clear the Occupied Outpost
 Collect Ore Samples
 Deliver Medical Supplies
@@ -271,3 +271,6 @@ People's Service Station Alpha
 Stanton System
 Teasa Spaceport Administration Office Level 3
 Universe System › Nyx › People's Service Station
+
+# The made-up description of the preview of the contract finder, written as the game writes its texts.
+Bring the convoy to ~mission(Destination|Address).

@@ -28,6 +28,7 @@ use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::account_stock::AccountStock;
 use versekit_core::armistice;
+use versekit_core::blueprints;
 use versekit_core::catalog_cache::{self, CatalogCache};
 use versekit_core::catalog_watch::{Item, Watch};
 use versekit_core::collection::{self, Catalog, Collection, Known};
@@ -156,7 +157,7 @@ fn meta_table(catalog: Option<&CatalogCache>) -> HashMap<String, (String, String
                 .map(|g| char::from(b'A' + g - 1));
             (
                 name_key(&b.name),
-                (versekit_core::blueprints::kind_readable(&b.kind), code(b.class.as_deref(), b.size, grade)),
+                (blueprints::kind_readable(blueprints::blueprint_kind(b)), code(b.class.as_deref(), b.size, grade)),
             )
         })
         .collect()
@@ -320,11 +321,17 @@ impl Run<'_> {
 
     fn status(&self, log_found: bool) -> Message {
         let key = if log_found { "ov_status" } else { "ov_status_ohne_log" };
-        let count = match &self.live {
-            Some(identity) => AccountStock::load(self.paths).find(identity).map_or(0, |a| a.count()),
-            None => collection::count(&self.data),
-        };
-        Phrase::new(key).with("0", count).with("1", clock()).into()
+        let load = || AccountStock::load(self.paths);
+        let count = versekit_core::blueprint_count::counted(&self.data, load, self.live.as_ref());
+        match count.account {
+            // Another account plays: its handle stands at its number.
+            Some(handle) => Phrase::new(if log_found { "ov_status_konto" } else { "ov_status_konto_ohne_log" })
+                .with("0", count.total)
+                .with("1", clock())
+                .with("2", versekit_core::streamer::private(handle))
+                .into(),
+            None => Phrase::new(key).with("0", count.total).with("1", clock()).into(),
+        }
     }
 
     /// Takes the finds of other accounts into their lists (`bestand-konten.json`), never into the collection. With
@@ -930,7 +937,7 @@ impl Periodic {
             .map(|b| Item {
                 key: b.key.clone(),
                 name: b.name.clone(),
-                kind: versekit_core::blueprints::kind_readable(&b.kind),
+                kind: blueprints::kind_readable(blueprints::blueprint_kind(b)),
             })
             .collect();
         if let Some(news) = catalog_news(self.watch.look(run.paths, &catalog.version, &items, &collection::now_text()))
@@ -1912,6 +1919,146 @@ mod tests {
         assert!(count(&run).is_some_and(|c| c.contains('2')), "{:?}", count(&run));
         assert_eq!(collection::count(&run.collection.load()), 0, "the collection of the own account stays empty");
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// One collection with a blueprint of every sort: a normal one, one with no known way, one whose name means two
+    /// items, one nothing knows and one stored under its old name. The overlay, the blueprint list, the crafting
+    /// page and the Stream Deck count the same blueprints, with and without `alle_bauplaene`.
+    #[test]
+    fn overlay_list_crafting_and_stream_deck_count_the_same_blueprints() {
+        use versekit_gamedata::craft_book::CraftBook;
+        use versekit_gamedata::values::{GameValues, ItemValues, MaterialKind, Recipe, RecipeTier, Slot, SlotOption};
+        use versekit_ui::blueprint_list::ListData;
+
+        let catalog = r#"{"version": "4.3.1", "bauplaene": {
+            "a": {"n": "Arrow", "a": "Rifle"},
+            "b": {"n": "Glacier", "a": "Cooler", "ohne_weg": true},
+            "c": {"n": "Main Powerplant", "a": "PowerPlant"},
+            "d": {"n": "Parallax Energy Assault Rifle", "a": "Rifle"},
+            "e": {"n": "Never Held", "a": "Rifle", "ohne_weg": true}}}"#;
+        let stored = ["Arrow", "Glacier", "Main Powerplant", "Mystery Thing", "Parallax"];
+        let mut values = GameValues::default();
+        let products = [
+            ("Arrow", 1.0),
+            ("Glacier", 2.0),
+            ("Main Powerplant", 3.0),
+            ("Main Powerplant", 4.0),
+            ("Parallax Energy Assault Rifle", 5.0),
+        ];
+        for (at, (name, amount)) in products.into_iter().enumerate() {
+            let guid = format!("item-{at}");
+            values.items.insert(
+                guid.clone(),
+                ItemValues { guid: guid.clone(), name: Some(name.into()), ..ItemValues::default() },
+            );
+            let option = SlotOption {
+                kind: MaterialKind::Resource,
+                material: Some("Iron".into()),
+                quantity: Some(amount),
+                ..SlotOption::default()
+            };
+            values.recipes.push(Recipe {
+                guid: format!("recipe-{at}"),
+                tag: format!("BP_CRAFT_test_{at}"),
+                product: Some(guid),
+                tiers: vec![RecipeTier {
+                    craft_time_seconds: Some(60),
+                    slots: vec![Slot { name: "Frame".into(), options: vec![option], modifiers: Vec::new() }],
+                }],
+                ..Recipe::default()
+            });
+        }
+        let book = CraftBook::build(&values);
+
+        for all in [false, true] {
+            let (dir, paths) = home(if all { "zahlen-alle" } else { "zahlen" });
+            paths.set_setting("alle_bauplaene", versekit_core::jsonio::Value::Bool(all));
+            std::fs::write(paths.app_file(versekit_core::injection::sources::CATALOG_412), catalog).expect("catalog");
+            let entries: Vec<String> = stored
+                .iter()
+                .map(|name| {
+                    let key = versekit_core::paths::name_key(name);
+                    format!(r#""{key}": {{"name": "{name}", "quelle": "log", "zeit": "2026-10-22 10:00:00"}}"#)
+                })
+                .collect();
+            let file = format!(r#"{{"version": 4, "bauplaene": {{{}}}}}"#, entries.join(","));
+            std::fs::write(paths.app_file(collection::FILE_NAME), file).expect("collection");
+
+            // The overlay: the collection as its start reads and aligns it.
+            let found = versekit_gamedata::list::list_catalog_offline(&paths).expect("catalog");
+            let cache_catalog = CacheCatalog(Some(&found));
+            let names = BackRoute { paths: &paths, archive: &NoArchive };
+            let exports = FileExports { paths: &paths, version: "5.0.0", clock: now_unix };
+            let collection = Collection {
+                paths: &paths,
+                catalog: &cache_catalog,
+                names: &names,
+                exports: &exports,
+                clock: collection::now_text,
+            };
+            let data = collection.load();
+            let (news, _told) = std::sync::mpsc::channel();
+            let mut run = Run {
+                paths: &paths,
+                collection,
+                data,
+                stamp: None,
+                seen: HashSet::new(),
+                meta: meta_table(Some(&found)),
+                pattern: phrases::pattern(&LogSource::sources_of(&paths).collect().0),
+                news,
+                wake: Box::new(|| {}),
+                said: false,
+                live: None,
+            };
+            assert_eq!(run.collection.align(&mut run.data), 1, "the old name gets its catalog name");
+            run.save();
+            let overlay = match run.status(true) {
+                Message::Phrase(p) => {
+                    p.args.iter().find(|(k, _)| k == "0").map(|(_, v)| format!("{v:?}")).expect("count")
+                }
+                other => panic!("no count: {other:?}"),
+            };
+
+            let list = ListData::load_with(&paths, found.clone());
+            let have = list.stock().expect("stock");
+            let shared = versekit_ui::crafting_page::Shared {
+                have,
+                names: list.held_names(),
+                catalog: &list.catalog,
+                account: None,
+            };
+            let head = versekit_ui::crafting_page::head_count(&book, &shared);
+            let deck = versekit_ui::deck_numbers::Cache::default().figures(&paths, 1_800_000_000);
+            let deck = deck["bauplaene_gesamt"]["zahl"].as_u64().expect("figure");
+            assert!(overlay.contains('5'), "alle={all}: overlay {overlay}");
+            assert_eq!((list.held_count(), head.total, deck), (5, 5, 5), "alle={all}: list, crafting, deck");
+            // What stands behind the number.
+            assert_eq!(head.ambiguous, ["Main Powerplant"], "alle={all}");
+            assert_eq!(head.without_recipe, ["Mystery Thing"], "alle={all}");
+            assert_eq!(list.count().without_entry, ["Mystery Thing"], "alle={all}");
+            let unknown = versekit_core::report_facts::unknown_blueprints(&paths, versekit_core::language::Lang::De);
+            assert_eq!(unknown.as_deref(), Some("Mystery Thing"), "alle={all}");
+            // One with no known way that is not held stays out without the switch.
+            let shown: Vec<&str> = list.catalog.blueprints.iter().map(|b| b.name.as_str()).collect();
+            assert!(shown.contains(&"Glacier"), "alle={all}: {shown:?}");
+            assert_eq!(shown.contains(&"Never Held"), all, "alle={all}: {shown:?}");
+
+            // A second account plays: the overlay counts its list and says whose it is; every other figure stays
+            // with the own collection.
+            let second = Identity { handle: Some("Zweitkonto".into()), id: Some("4711".into()) };
+            run.take_foreign(&[(second.clone(), vec![("Gamma Pistol".to_string(), None)])], "log", false);
+            run.live = Some(second);
+            let said = format!("{:?}", run.status(true));
+            assert!(said.contains("ov_status_konto") && said.contains("Zweitkonto"), "alle={all}: {said}");
+            let deck = versekit_ui::deck_numbers::Cache::default().figures(&paths, 1_800_000_000);
+            assert_eq!(deck["bauplaene_gesamt"]["zahl"].as_u64(), Some(5), "alle={all}: the own one on the key");
+            let mut list = ListData::load_with(&paths, found.clone());
+            assert_eq!((list.held_count(), list.account.clone()), (5, None), "alle={all}");
+            list.choose_account(Some("Zweitkonto".into()));
+            assert_eq!((list.held_count(), list.account.as_deref()), (1, Some("Zweitkonto")), "alle={all}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

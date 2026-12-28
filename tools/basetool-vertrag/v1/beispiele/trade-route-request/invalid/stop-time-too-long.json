@@ -1,0 +1,14 @@
+{
+  "ships": [
+    {
+      "shipType": {
+        "uexId": 18
+      }
+    }
+  ],
+  "stopTimes": {
+    "stopOverheads": {
+      "city": 121
+    }
+  }
+}

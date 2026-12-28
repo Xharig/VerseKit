@@ -23,7 +23,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use versekit_core::formats::{self, LocalTime};
 use versekit_core::language::{self, Arg, Lang, tf_in};
-use versekit_core::mission_log as log;
 use versekit_core::playtime;
 
 use super::SamplePage;
@@ -189,6 +188,20 @@ impl SamplePage {
         let tiles_wanted = self.start.is_some() && self.page.is_empty();
         let now_s = now_seconds();
         let hangar_start = self.contested.start();
+        // What runs changed: everything is counted again at once.
+        if tiles_wanted
+            && self.contracts.follow_open(None)
+            && let Some(o) = &mut self.overview
+        {
+            o.full_at = f64::NEG_INFINITY;
+        }
+        // The game started or ended: the tiles that say so are counted again at once.
+        if tiles_wanted
+            && self.game_state.take_news()
+            && let Some(o) = &mut self.overview
+        {
+            o.full_at = f64::NEG_INFINITY;
+        }
         if let (Some(o), Some(store)) = (&mut self.overview, &self.store)
             && o.lang == Some(lang)
             && now - o.full_at < GLANCE_SECONDS
@@ -321,7 +334,7 @@ fn stock(rows: &[versekit_core::stock::Row], lang: Lang) -> Glance {
     let total: f64 = places.values().sum();
     let mut sorted: Vec<(&str, f64)> = places.into_iter().collect();
     sorted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-    let scu = |amount: f64| format!("{} SCU", formats::fixed(lang, amount, if amount.fract() == 0.0 { 0 } else { 2 }));
+    let scu = |amount: f64| formats::quantity(lang, amount, false);
     let nowhere = language::t_in(lang, "s_uv_ohne_ort");
     let details = sorted
         .iter()
@@ -339,12 +352,13 @@ fn stock(rows: &[versekit_core::stock::Row], lang: Lang) -> Glance {
 }
 
 /// Running contracts, and how many ended well today.
-fn contracts(data: &LogData, today: String, lang: Lang) -> Option<Glance> {
+pub(super) fn contracts(data: &LogData, today: String, lang: Lang) -> Option<Glance> {
     if data.sample {
         return None;
     }
-    let open = data.missions.iter().filter(|m| m.state == log::RUNNING).count();
-    let done = data.missions.iter().filter(|m| m.state == log::COMPLETED && m.until.starts_with(&today)).count();
+    // Not known until the first look: better no card than a number the overlay would not say.
+    let open = data.running_count()?;
+    let done = data.missions.iter().filter(|m| m.completed_on(&today)).count();
     let line = if open == 1 {
         language::t_in(lang, "s_uv_offen_eins")
     } else {
@@ -353,32 +367,11 @@ fn contracts(data: &LogData, today: String, lang: Lang) -> Option<Glance> {
     Some(Glance::new(line, vec![tf_in(lang, "s_uv_heute_fertig", &[("done", Arg::from(done))])]))
 }
 
-/// Seconds played on each local day, split at midnight.
-fn per_day(sessions: &[(i64, i64)]) -> HashMap<String, i64> {
-    let mut days: HashMap<String, i64> = HashMap::new();
-    for &(from, to) in sessions {
-        let mut at = from;
-        while at < to {
-            let Some(t) = formats::local_time(at) else { break };
-            let into_day = i64::from(t.hour) * 3600 + i64::from(t.minute) * 60 + i64::from(t.second);
-            let end = to.min(at + 86_400 - into_day);
-            *days.entry(day_key(&t)).or_default() += end - at;
-            at = end.max(at + 1);
-        }
-    }
-    days
-}
-
-/// Hours on each of the last seven local days, today last.
+/// Hours on each of the last seven local days, today last ([`overview::played_by_day`]).
 fn week(sessions: &[(i64, i64)], now: i64) -> Vec<(usize, f32)> {
-    let days = per_day(sessions);
-    (0..7)
-        .rev()
-        .filter_map(|back| {
-            let t = formats::local_time(now - back * 86_400)?;
-            let seconds = days.get(&day_key(&t)).copied().unwrap_or(0);
-            Some((weekday(&t), seconds as f32 / 3600.0))
-        })
+    versekit_core::overview::played_by_day(sessions, now)
+        .into_iter()
+        .filter_map(|(from, seconds)| Some((weekday(&formats::local_time(from)?), seconds as f32 / 3600.0)))
         .collect()
 }
 
@@ -430,6 +423,123 @@ mod tests {
         assert_eq!(language::t_in(Lang::De, "s_uv_kommt"), NOT_YET);
     }
 
+    /// The bar of the overlay, the card of the overview and the contract log say the same about what runs, with and
+    /// without an overlay; an entry the logs never closed does not stand as running.
+    #[test]
+    fn the_card_and_the_log_show_as_running_what_the_overlay_shows() {
+        use versekit_core::jsonio::Value;
+        use versekit_core::language::{Choice, set_thread_language};
+        use versekit_core::live_contracts::{self, Check, Live};
+        use versekit_core::mission_log::{self, ContractBlueprints};
+        use versekit_core::paths::{ENV_INSTALL_DIR, Host, Paths};
+        use versekit_core::pypath::Flavor;
+
+        set_thread_language(Choice::De);
+        let f = Flavor::native();
+        let root = f.join(
+            &std::env::temp_dir().to_string_lossy(),
+            &format!("versekit-laufend-{}", versekit_core::testdir::run_tag()),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, game) = (f.join(&root, "home"), f.join_all(&root, &["StarCitizen", "LIVE"]));
+        std::fs::create_dir_all(&home).expect("folder");
+        std::fs::create_dir_all(&game).expect("folder");
+        let log = "<2026-10-01T10:00:00.000Z> OnClientSpawned\n\
+                   <2026-10-01T10:00:05.000Z> <SHUDEvent_OnNotification> Added notification \"Auftrag angenommen: Hunt: \" [1] MissionId: [m1], ObjectiveId: []\n";
+        std::fs::write(f.join(&game, "Game.log"), log).expect("file");
+        let host =
+            Host::new(f, &[(versekit_core::envvars::ENV_HOME, home.as_str()), (ENV_INSTALL_DIR, game.as_str())], &root);
+        let paths = Paths::new(host);
+        let entry = |name: &str, when: &str| {
+            vec![
+                ("name".to_string(), Value::str(name)),
+                ("wann".to_string(), Value::str(when)),
+                ("zustand".to_string(), Value::str(mission_log::RUNNING)),
+            ]
+        };
+        let entries = [
+            entry("Hunt", "2026-09-01T10:00:00"),
+            entry("Lost", "2026-09-02T10:00:00"),
+            entry("Hunt", "2026-10-01T10:00:05"),
+        ];
+        assert!(mission_log::save(&paths, &entries));
+
+        // The bar.
+        let blueprints = ContractBlueprints::default();
+        let check = Check { blueprints: &blueprints, has: &|_| false };
+        let mut live = Live::new();
+        let patterns = versekit_core::contracts::Patterns::build(&[]);
+        live.at_start(log, &patterns, &check, &Default::default(), &mut Vec::new());
+        let bar = live_contracts::running(&live.stand());
+        assert_eq!(bar, 1);
+
+        let unended = |data: &LogData| {
+            let mut found: Vec<(String, String)> = data
+                .missions
+                .iter()
+                .filter(|m| m.state == mission_log::RUNNING)
+                .map(|m| (m.name.clone(), m.when.clone()))
+                .collect();
+            found.sort();
+            found
+        };
+        let open = |name: &str, when: &str| (name.to_string(), when.to_string());
+
+        // The main window without an overlay: it reads the log beside the window.
+        let mut data = LogData::load(&paths);
+        data.set_overlay_runs(|| false);
+        let started = std::time::Instant::now();
+        while data.running_count().is_none() {
+            data.follow_open(None);
+            assert!(started.elapsed().as_secs() < 180, "the reading did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(data.running_count(), Some(bar));
+        assert_eq!(contracts(&data, String::new(), Lang::De).expect("card").line, "1 Auftrag offen");
+        assert_eq!(unended(&data), [open("Hunt", "2026-10-01T10:00:05")]);
+
+        // With an overlay: what it wrote, here a title that runs twice and one the contract log does not hold yet.
+        let open_of = |title: &str, count| live_contracts::Open { title: title.into(), count, bounty: false };
+        live_contracts::save_open(&paths, &[open_of("Hunt <EM4>[BP]</EM4>", 2), open_of("New", 1)]);
+        data.set_overlay_runs(|| true);
+        assert!(data.follow_open(None));
+        assert_eq!(contracts(&data, String::new(), Lang::De).expect("card").line, "3 Aufträge offen");
+        assert_eq!(unended(&data), [open("Hunt", "2026-09-01T10:00:00"), open("Hunt", "2026-10-01T10:00:05")]);
+    }
+
+    /// The card of the overview and the tiles of the stock write an amount as the stock page does.
+    #[test]
+    fn every_tile_writes_an_amount_as_the_stock_page_does() {
+        use versekit_core::stock::{Row, Store};
+        let row = |store, name: &str, amount: f64, piece| Row {
+            store,
+            index: 0,
+            name: name.to_string(),
+            amount,
+            piece,
+            quality: None,
+            place: "Levski".to_string(),
+            stolen: false,
+            cost: None,
+            item: false,
+            leftover: false,
+        };
+        let rows = [row(Store::Raw, "Gold", 1234.125, false), row(Store::Trade, "Juwel", 1500.0, true)];
+        for (lang, scu, pieces) in [(Lang::De, "1.234,125", "1.500"), (Lang::En, "1,234.125", "1,500")] {
+            let cards = [
+                stock(&rows, lang),
+                super::super::glance_tiles::storage_tile(&rows, lang, 6),
+                super::super::page_glance::storage_page(&rows, lang),
+            ];
+            for (at, card) in cards.iter().enumerate() {
+                let text = format!("{}\n{}", card.line, card.details.join("\n"));
+                assert!(text.contains(scu), "card {at}: {text}");
+                // Only the tile of the stock page lists the goods counted in pieces.
+                assert!(at < 2 || text.contains(pieces), "card {at}: {text}");
+            }
+        }
+    }
+
     #[test]
     fn the_play_time_counts_in_hours_not_days() {
         let all = [(1_000, 1_000 + 417 * 3600 + 12 * 60 + 59)];
@@ -476,10 +586,24 @@ mod tests {
         let Some(noon) = formats::local_time(1_761_040_800) else { return };
         let into = i64::from(noon.hour) * 3600 + i64::from(noon.minute) * 60 + i64::from(noon.second);
         let eleven = 1_761_040_800 - into + 23 * 3600;
-        let days = per_day(&[(eleven, eleven + 2 * 3600)]);
-        assert_eq!(days.values().copied().collect::<Vec<_>>().iter().sum::<i64>(), 7200);
-        assert_eq!(days.len(), 2, "{days:?}");
-        assert!(days.values().all(|s| *s == 3600), "{days:?}");
+        let days = versekit_core::overview::played_by_day(&[(eleven, eleven + 2 * 3600)], eleven + 3 * 3600);
+        let played: Vec<i64> = days.iter().map(|d| d.1).filter(|s| *s > 0).collect();
+        assert_eq!(played, [3600, 3600], "{days:?}");
+    }
+
+    /// The tile of the head of the overview and the tile "play time" count the same seven calendar days: a
+    /// session on the morning of the eighth day back, within 7 × 24 hours, counts in neither.
+    #[test]
+    fn both_play_time_tiles_count_the_same_seven_days() {
+        let Some(noon) = formats::local_time(1_761_040_800) else { return };
+        let into = i64::from(noon.hour) * 3600 + i64::from(noon.minute) * 60 + i64::from(noon.second);
+        // 18:00 today; the session eight days back ran from 19:00 to 20:00, 6 days and 23 hours ago.
+        let now = 1_761_040_800 - into + 18 * 3600;
+        let early = now - 7 * 86_400 + 3600;
+        let spans = [(early, early + 3600), (now - 3600, now)];
+        let of_tile = versekit_core::overview::playtime_week(&spans, now);
+        let of_bars: f32 = week(&spans, now).iter().map(|d| d.1).sum();
+        assert_eq!((of_tile, of_bars), (3600, 1.0));
     }
 
     #[test]
@@ -507,8 +631,8 @@ mod tests {
             ],
             Lang::De,
         );
-        assert_eq!(glance.line, "192,50 SCU an 2 Orten");
-        assert_eq!(glance.details, vec!["Area18: 180 SCU".to_string(), "Lorville: 12,50 SCU".to_string()]);
+        assert_eq!(glance.line, "192,5 SCU an 2 Orten");
+        assert_eq!(glance.details, vec!["Area18: 180 SCU".to_string(), "Lorville: 12,5 SCU".to_string()]);
         assert_eq!(stock(&[], Lang::De).line, "Noch nichts eingelagert");
         assert_eq!(stock(&[], Lang::En).line, "Nothing stored yet");
     }

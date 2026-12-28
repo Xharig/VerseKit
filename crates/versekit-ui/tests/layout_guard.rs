@@ -1990,7 +1990,7 @@ const LEAST_FILL: f32 = 0.65;
 const FILL_FROM_WIDTH: f32 = 320.0;
 
 /// Pages that keep a rule apart, each with its reason. A page here whose findings are gone has to leave the list.
-const RULE_EXCEPTIONS: [(&str, &str); 22] = [
+const RULE_EXCEPTIONS: [(&str, &str); 21] = [
     // The tab of the signature scanner has the tabs only with data: in the sample window its key shows the mining page.
     ("hf_signatur", "zeigt im Beispielfenster die Bergbau-Seite, Umbau ausstehend wie dort"),
     // Pages whose rebuild on the building blocks comes in 5.1.4 after this change (a session of its own): each leaves
@@ -2015,7 +2015,6 @@ const RULE_EXCEPTIONS: [(&str, &str); 22] = [
     ("hf_blickwinkel", "Umbau ausstehend: Karte über volle Breite"),
     ("hf_joysticks", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_ueber", "Umbau ausstehend (Auftrag Update & Über)"),
-    ("hf_patchaenderungen", "Umbau ausstehend (Auftrag Geänderte Spielwerte)"),
     ("hf_serverstatus", "Umbau ausstehend (Auftrag Serverstatus)"),
     ("hf_handlesuche", "Umbau ausstehend (Auftrag Handle-Suche)"),
     ("hf_danke", "Umbau ausstehend (Auftrag Danke & Lizenzen)"),

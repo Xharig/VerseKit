@@ -55,9 +55,10 @@ pub const SHIPS_FORMAT: i64 = versekit_core::ships::ERKUL_FILE_FORMAT;
 /// mining pods stand as ore (`erz`) beside the cargo, no longer in it; 4: ships whose cargo hangs on their modules
 /// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`; 6: the claim times and the
 /// expedite fee, `claim_warten`, `claim_pflicht` and `claim_gebuehr`, and the names of the ship in the RSI store,
-/// `shop`; 7: the career and the role of the ship, `karriere` and `rolle`). Its format is the one of erkul's file
+/// `shop`; 7: the career and the role of the ship, `karriere` and `rolle`; 8: the cargo grid of a crafting bench
+/// counts as one of a fabricator, so it does not leave the cargo out). Its format is the one of erkul's file
 /// and stays; a file with another mark is read again once (`values_store`).
-pub const VALUES_MARK: i64 = 7;
+pub const VALUES_MARK: i64 = 8;
 /// The format of [`PARTS_FILE`]: the one of `erkul-teile.json` with the class name and the tags a paint
 /// requires; a file of an older format is read again once (`values_store`).
 pub const PARTS_FORMAT: i64 = versekit_core::erkul_slots::GAME_PARTS_FORMAT;
@@ -520,7 +521,7 @@ fn cargo_outside_grids(catalogs: &Catalogs, ports: &[Json]) -> Option<f64> {
 }
 
 /// How many cargo grids of a port tree belong to a fabricator: a part that is a cargo grid entity at a port whose
-/// name says fabricator, or below one.
+/// name says fabricator, or below one, or whose class name says crafting bench.
 fn fabricator_grids(catalogs: &Catalogs, ports: &[Json]) -> u64 {
     fabricator_grids_below(catalogs, ports, false)
 }
@@ -536,7 +537,7 @@ fn fabricator_grids_below(catalogs: &Catalogs, ports: &[Json], in_fabricator: bo
             .to_ascii_lowercase();
         let name = port["name"].as_str().unwrap_or_default().to_ascii_lowercase();
         let in_fabricator = in_fabricator || name.contains("fabricator");
-        if in_fabricator && class.contains("cargogrid") {
+        if class.contains("cargogrid") && (in_fabricator || class.contains("craftingbench")) {
             count += 1;
         }
         count += fabricator_grids_below(
@@ -1131,6 +1132,44 @@ mod tests {
         };
         assert_eq!(cargo("testfreighter"), Some(Value::Float(456.0)));
         assert_eq!(cargo("testbarge"), None, "a grid of another port stays unreadable");
+    }
+
+    /// The cargo grid of a crafting bench is one of a fabricator, also where no port name says fabricator (the Anvil
+    /// Auxilia): the ship keeps its cargo. A second grid that cannot be read still leaves the cargo out.
+    #[test]
+    fn the_cargo_grid_of_a_crafting_bench_does_not_take_the_cargo_of_a_ship() {
+        let ship = |guid: &str, class: &str, issues: u64| {
+            serde_json::json!({"guid": guid, "className": class, "name": {"en": class}, "playability": "player",
+                               "cargoScu": 2.0, "cargoGridsWithIssue": issues})
+        };
+        let loadout = |guid: &str| {
+            serde_json::json!({"entityGuid": guid, "entityKind": "ship", "issues": [], "ports": [
+                {"name": "hardpoint_crafter", "types": [], "flags": [], "itemGuid": "bench", "ports": [
+                    {"name": "$slot_subitem_01", "types": [], "flags": [], "itemGuid": "grid", "ports": []}
+                ]}
+            ]})
+        };
+        let mut catalogs = Catalogs::default();
+        catalogs.add(&serde_json::json!({
+            "source": {"build": {"branch": "b", "changeNumber": "1"}},
+            "manufacturers": [],
+            "ships": [ship("s1", "TEST_Auxilia", 1), ship("s2", "TEST_Broken", 2)],
+            "items": [
+                {"guid": "bench", "className": "BaseBuilding_FPSCraftingBench", "type": "Container"},
+                {"guid": "grid", "className": "BaseBuilding_FPSCraftingBench_CargoGridEntity", "type": "Container"}
+            ],
+            "loadouts": [loadout("s1"), loadout("s2")]
+        }));
+        let file = ships_file(&catalogs);
+        let cargo = |key: &str| {
+            file.get("schiffe")
+                .and_then(|ships| ships.get(key))
+                .and_then(|ship| ship.get("werte"))
+                .and_then(|values| values.get("fracht"))
+                .cloned()
+        };
+        assert_eq!(cargo("testauxilia"), Some(Value::Float(2.0)));
+        assert_eq!(cargo("testbroken"), None, "one grid more than the bench's cannot be read");
     }
 
     /// The kind of shield of a ship comes from the shield controller in its loadout, also deeper in the tree; a ship

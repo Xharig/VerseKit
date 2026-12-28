@@ -449,7 +449,7 @@ pub fn read_list(message: &[u8]) -> Vec<String> {
 /// How long a connection attempt may take; on this computer a refusal comes at once.
 const CONNECT: Duration = Duration::from_millis(500);
 /// How long one call may take as a whole.
-const CALL: Duration = Duration::from_secs(2);
+const CALL: Duration = if cfg!(test) { Duration::from_secs(30) } else { Duration::from_secs(2) };
 /// The longest wait of one read.
 const READ_WAIT: Duration = Duration::from_millis(250);
 

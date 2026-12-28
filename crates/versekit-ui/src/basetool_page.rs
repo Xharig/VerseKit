@@ -51,13 +51,13 @@ use versekit_core::basetool::overview::{self, AreaCard, CARDS, DecisionCard, Dec
 use versekit_core::basetool::pacing;
 use versekit_core::basetool::refinery_area::RefineryArea;
 use versekit_core::basetool::scopes::{
-    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
-    Switches,
+    ROUTES_PLAN, SCOPES_DEMAND_DETAILS, SCOPES_ORGSTOCK_DETAILS, SCOPES_ORGSTOCK_WRITE, SCOPES_ORGUNITS, SCOPES_ROUTES,
+    SETTING_DEMAND, SETTING_LABEL, SETTING_NEW_SHIP_UNIT, SETTING_ORGSTOCK, SETTING_ORGSTOCK_WRITE, SETTING_REFINERY,
+    SETTING_REFINERY_UNIT, SETTING_ROUTES, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
 };
 use versekit_core::basetool::scopes::{
-    SCOPES_DEMAND_DETAILS, SCOPES_ORGSTOCK_DETAILS, SCOPES_ORGSTOCK_WRITE, SCOPES_ORGUNITS, SETTING_DEMAND,
-    SETTING_LABEL, SETTING_NEW_SHIP_UNIT, SETTING_ORGSTOCK, SETTING_ORGSTOCK_WRITE, SETTING_REFINERY,
-    SETTING_REFINERY_UNIT, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
+    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
+    Switches,
 };
 use versekit_core::basetool::secrets::{Backend, SystemSecrets};
 use versekit_core::basetool::ship_area::ShipArea;
@@ -397,6 +397,8 @@ impl Default for ConnectionState {
 /// What the player did this frame; applied after drawing.
 enum Act {
     Connect,
+    /// Add the rights of the trade routes to the connection there is.
+    Routes,
     Cancel,
     Disconnect,
     Copy(Copied, String),
@@ -472,6 +474,10 @@ impl ConnectionState {
             Act::Connect => {
                 self.said = None;
                 sync.connect();
+            }
+            Act::Routes => {
+                self.said = None;
+                sync.extend_routes();
             }
             Act::Cancel => sync.cancel_login(),
             Act::Disconnect => {
@@ -638,6 +644,18 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState) {
     let top = ui.cursor().min;
     connection_card(ui, scheme, page, &wire, &frame, &mut acts);
     ui.add_space(GAP);
+    if frame.connected && !frame.login_active() {
+        let text = if frame.status.catalog_refused {
+            Some(t("s_btv_katalogrechte_jetzt"))
+        } else {
+            let day = frame.status.catalog_until.as_deref().map(day_text);
+            day.map(|day| tf("s_btv_katalogrechte", &[("tag", Arg::from(day.as_str()))]))
+        };
+        if let Some(text) = text {
+            catalog_card(ui, scheme, &text, &mut acts);
+            ui.add_space(GAP);
+        }
+    }
     // The areas stand in two columns when there is room, one below the other
     // in the order of the list when not. Five cards: each as tall as its content, none stretched beside the fifth.
     if ui.available_width() >= 2.0 * crate::settings::SETTINGS_COLUMN_MIN + GAP {
@@ -653,6 +671,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState) {
             ui.add_space(GAP);
         }
     }
+    routes_card(ui, scheme, &wire, &frame, &mut acts);
     if frame.connected && frame.any_on && !frame.login_active() {
         sync_card(ui, scheme, page, &frame, state, &mut acts);
         // New terms are agreed to and the home location after a patch is chosen on the website; an account has its
@@ -818,8 +837,9 @@ fn message(page: &ConnectionState, f: &Frame) -> Option<String> {
         Some(Login::Denied) => Some(t("s_btv_abgelehnt")),
         Some(Login::Expired) => Some(t("s_btv_abgelaufen")),
         Some(Login::Failed(code)) => (!said_above(code)).then(|| error_text(code)),
+        Some(Login::Kept) if f.connected => Some(t("s_btv_erweitern_nichts")),
         // Connected: the state box above says it.
-        Some(Login::Connected | Login::Cancelled) | None => ended,
+        Some(Login::Connected | Login::Cancelled | Login::Kept) | None => ended,
     }
 }
 
@@ -936,6 +956,26 @@ fn askable(wire: &Wire, missing: &[String]) -> bool {
     missing.iter().any(|s| !refused.contains(s))
 }
 
+/// The one new login for the catalog rights.
+fn catalog_card(ui: &mut Ui, scheme: &Scheme, text: &str, acts: &mut Vec<Act>) {
+    widgets::card(ui, scheme, |ui| {
+        ui.set_width(ui.available_width());
+        small(ui, text, scheme.sub);
+        let word = t("s_btv_rechte_erweitern");
+        if ui.add(button(&word, ButtonKind::Normal, scheme)).clicked() {
+            acts.push(Act::Connect);
+        }
+    });
+}
+
+/// `YYYY-MM-DD` as the language writes a date.
+fn day_text(day: &str) -> String {
+    let mut parts = day.split('-');
+    let (year, month, date) = (parts.next(), parts.next(), parts.next());
+    let (Some(year), Some(month), Some(date)) = (year, month, date) else { return day.to_string() };
+    t("m_erster_datum").replace("%d", date).replace("%m", month).replace("%Y", year)
+}
+
 /// A permission that is missing: the hint and the button for a new login, or
 /// the hint that the Basetool does not offer it yet. Returns whether it
 /// showed anything.
@@ -962,6 +1002,43 @@ fn consent(
         acts.push(Act::Connect);
     }
     true
+}
+
+/// The trade routes: nothing is said about them until the Basetool offers them or granted the right to plan. Their
+/// rights come in a step of their own. What the Basetool refused to this program stays said, over a restart too, with
+/// a way to ask once more; nothing asks by itself.
+fn routes_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, acts: &mut Vec<Act>) {
+    if !f.connected || f.login_active() {
+        return;
+    }
+    let conn = wire.sync.connection();
+    let granted = f.granted.iter().any(|g| g == ROUTES_PLAN);
+    let offered = conn.offered_scopes().is_some_and(|all| all.iter().any(|s| s == ROUTES_PLAN));
+    if !granted && !offered {
+        return;
+    }
+    let refused = wire.sync.routes_refused();
+    let missing = missing_of(SCOPES_ROUTES, &f.granted);
+    let on = wire.sync.paths().on(SETTING_ROUTES);
+    widgets::card(ui, scheme, |ui| {
+        ui.set_width(ui.available_width());
+        switch_row(ui, scheme, on, ("s_btv_routen", "s_btv_routen_h"), SETTING_ROUTES, acts);
+        if !on || f.granted.is_empty() || !askable(wire, &missing) {
+            return;
+        }
+        // Without the right to plan none of the others is of use.
+        let known = missing.iter().any(|right| refused.contains(right) && (granted || right == ROUTES_PLAN));
+        let (text, word) = match (known, granted) {
+            (false, _) => ("s_btv_routen_recht", "s_btv_rechte_erweitern"),
+            (true, false) => ("s_btv_routen_gesperrt", "s_btv_routen_pruefen"),
+            (true, true) => ("s_btv_routen_teil", "s_btv_routen_pruefen"),
+        };
+        small(ui, &t(text), scheme.sub);
+        if ui.add(button(&t(word), ButtonKind::Normal, scheme)).clicked() {
+            acts.push(Act::Routes);
+        }
+    });
+    ui.add_space(GAP);
 }
 
 /// One area: the switch, what it does, and its one statement.
@@ -1848,6 +1925,70 @@ mod tests {
         wire.sync.pass_now().expect("pass");
         let (_, texts) = drawn(&mut page, 900.0);
         assert!(!shows(&texts, "s_btv_rechte_zusatz"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The trade routes: no word while the Basetool does not offer them, a button for the step of their own once it
+    /// does. A refusal is said and stays known after a restart, the rest is connected all the time.
+    #[test]
+    fn the_trade_routes_are_named_only_once_they_are_offered() {
+        for (name, offered, unreleased) in [("nie", false, false), ("da", true, false), ("ohne", true, true)] {
+            let (mut page, dir) = page(&format!("routen-{name}"));
+            let wire = wire_of(&page);
+            let ctx = egui::Context::default();
+            let mut scopes = vec!["exchange.orgstock.read", "exchange.orgstock.details", "exchange.joborders.read"];
+            if offered {
+                scopes.extend(SCOPES_ROUTES);
+            }
+            let demo = wire.demo.as_ref().expect("demo");
+            demo.script_offered(&scopes, unreleased);
+            page.apply(Act::Switch(SETTING_ORGSTOCK, true), &ctx, 0.0);
+            connect(&mut page);
+            wire.sync.pass_now().expect("pass");
+            let connected = || wire.sync.linked() && wire.sync.area_visible(SETTING_ORGSTOCK);
+            assert!(connected() && wire.sync.trade_routes().is_none(), "{name}: a login brings none of their rights");
+            let (_, texts) = drawn(&mut page, 900.0);
+            assert_eq!(shows_alone(&texts, "s_btv_routen"), offered, "{name}: {texts:?}");
+            assert_eq!(shows(&texts, "s_btv_routen_recht"), offered, "{name}: {texts:?}");
+            assert!(!shows(&texts, "s_btv_routen_gesperrt"), "{name}: nobody has asked yet");
+            let logins = || demo.seen().iter().filter(|line| line.ends_with("/device")).count();
+            assert_eq!(logins(), 1, "{name}: nobody is asked by himself");
+            if !offered {
+                let _ = std::fs::remove_dir_all(dir);
+                continue;
+            }
+            page.apply(Act::Routes, &ctx, 0.0);
+            let ended = |login: Option<&Login>| matches!(login, Some(Login::Connected | Login::Kept));
+            assert!(wait_for(20, || ended(wire.sync.login_state().get().1.as_deref()) && logins() > 1));
+            assert!(wait_for(20, || wire.sync.routes_refused().is_empty() != unreleased));
+            wire.sync.pass_now().expect("pass");
+            assert!(connected(), "{name}: connected as before");
+            assert_eq!(wire.sync.trade_routes().is_some(), !unreleased, "{name}");
+            // The page of the next start of the program: only what is kept is known.
+            let mut page = ConnectionState::new(Some(wire.clone()));
+            for turn in ["now", "after a restart"] {
+                let (_, texts) = drawn(&mut page, 900.0);
+                assert_eq!(shows(&texts, "s_btv_routen_gesperrt"), unreleased, "{name}, {turn}: {texts:?}");
+                assert_eq!(shows_alone(&texts, "s_btv_routen_pruefen"), unreleased, "{name}, {turn}: {texts:?}");
+                assert!(!shows(&texts, "s_btv_routen_recht"), "{name}, {turn}: nothing to ask for");
+                wire.sync.login_state().clear();
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Not connected: the card is not there, whatever the Basetool offers.
+    #[test]
+    fn without_a_connection_nothing_is_said_about_the_trade_routes() {
+        let (mut page, dir) = page("routen-ohne-verbindung");
+        let wire = wire_of(&page);
+        let demo = wire.demo.as_ref().expect("demo");
+        demo.script_offered(SCOPES_ROUTES, false);
+        let (_, texts) = drawn(&mut page, 900.0);
+        for key in ["s_btv_routen", "s_btv_routen_recht", "s_btv_routen_gesperrt"] {
+            assert!(!shows(&texts, key), "{key}: {texts:?}");
+        }
+        assert!(demo.seen().is_empty(), "{:?}", demo.seen());
         let _ = std::fs::remove_dir_all(dir);
     }
 

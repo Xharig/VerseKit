@@ -43,6 +43,10 @@
 //! cannot be read is left out. Both are counted and noted once per run of the
 //! program as a note (`Hinweis`) in the error log, never as an error.
 //!
+//! ⚠ With `transactionMode[Entities]` (goods carried by hand) the `quantity` is neither the pieces nor the SCU: six
+//! keys of 0.01 SCU stand there as `1`. Such a sale keeps its total and has no amount (0), so nothing is taken out
+//! of the stock for it and no price of one unit follows from it.
+//!
 //! A purchase of goods at a commodity terminal is a request alone as well (`SShopCommodityBuyRequest`: shop,
 //! total as `price`, the GUID of the good, the amount in cSCU) and is kept as `Requested`; the same line twice is
 //! one purchase. One whose price or amount cannot be read is left out.
@@ -217,7 +221,7 @@ pub struct Deal {
     pub class: String,
     /// The entity GUID the shop lists the item under; for goods the GUID of their `ResourceType`.
     pub guid: String,
-    /// Pieces; for goods SCU.
+    /// Pieces; for goods SCU. 0 where the log does not state it.
     pub quantity: u32,
     /// The price of the request for all pieces together: paid for a purchase, received for a sale.
     pub price_total: f64,
@@ -234,9 +238,10 @@ pub type Purchase = Deal;
 pub type Sale = Deal;
 
 impl Deal {
-    /// The price of one piece (of one SCU for goods); a fraction when the total does not divide.
+    /// The price of one piece (of one SCU for goods); a fraction when the total does not divide, 0 where the amount
+    /// is not known.
     pub fn unit_price(&self) -> f64 {
-        self.price_total / f64::from(self.quantity.max(1))
+        if self.quantity == 0 { 0.0 } else { self.price_total / f64::from(self.quantity) }
     }
 
     /// Goods of a commodity terminal, counted in SCU?
@@ -631,10 +636,13 @@ impl Reading {
         self.close_listing();
         let Some(c) = COMMODITY_SELL.captures(line) else { return };
         let Some(time) = seconds(time_of(line)) else { return };
-        let (Ok(price_total), Ok(scu)) = (c[3].trim().parse::<f64>(), c[5].trim().parse::<f64>()) else {
+        let entities = &c[6] == "Entities";
+        let scu = if entities { Ok(0.0) } else { c[5].trim().parse::<f64>() };
+        let (Ok(price_total), Ok(scu)) = (c[3].trim().parse::<f64>(), scu) else {
             return self.odd.count(line, true);
         };
-        if !price_total.is_finite() || price_total < 0.0 || !scu.is_finite() || scu < 1.0 || scu.fract() != 0.0 {
+        let amount_odd = !entities && (!scu.is_finite() || scu < 1.0 || scu.fract() != 0.0);
+        if !price_total.is_finite() || price_total < 0.0 || amount_odd {
             return self.odd.count(line, true);
         }
         let boxed = boxes_in(&line[c.get(0).map_or(0, |m| m.end())..])
@@ -1755,6 +1763,26 @@ mod tests {
             assert!(events.is_empty(), "{quantity}");
             assert_eq!((odd.unboxed, odd.unreadable), (0, 1), "{quantity}");
         }
+    }
+
+    #[test]
+    fn a_sale_of_goods_carried_by_hand_keeps_its_total_and_no_amount() {
+        let line = "<2026-12-25T02:10:48.842Z> [Notice] <CEntityComponentCommodityUIProvider::SendCommoditySellRequest> \
+             Sending SShopCommoditySellRequest - playerId[4711] shopId[99] \
+             shopName[SCShop_Levski_CargoOffice_Commodities] kioskId[77] amount[14520.000000] \
+             resourceGUID[0a3d65cd-c563-45e2-a7d5-d65bc58986b3] autoLoading[0] quantity[1] \
+             transactionMode[Entities] Cargo Box Data:  [Team_CoreGameplayFeatures][Shops][UI]\n";
+        let (events, odd) = parse_text_odd(line, Some(WHO));
+        let sold = sales(&events);
+        assert_eq!(sold.len(), 1);
+        assert_eq!((sold[0].quantity, sold[0].price_total), (0, 14_520.0));
+        assert!(sold[0].unit_price().abs() < f64::EPSILON, "no price of one unit");
+        assert!(odd.is_empty(), "the usual form of such a sale: {odd:?}");
+        assert_eq!(Deal::from_value(&sold[0].to_value()).as_ref(), Some(sold[0]), "kept in the journal");
+        // What was stored with an amount before stays as it is.
+        let mut stored = sold[0].clone();
+        stored.quantity = 1;
+        assert_eq!(Deal::from_value(&stored.to_value()), Some(stored));
     }
 
     /// A sell request of 30 SCU of gold from boxes whose cargo box data is `data` (empty: none at all).

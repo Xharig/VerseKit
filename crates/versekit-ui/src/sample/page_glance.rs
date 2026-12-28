@@ -23,6 +23,8 @@
 
 use std::collections::HashMap;
 
+use versekit_core::basket;
+use versekit_core::cart::SlotsOnly;
 use versekit_core::hangar;
 use versekit_core::jsonio::{Map, Value};
 use versekit_core::language::{Arg, Lang, relative_age_in, t_in, tf_in};
@@ -34,6 +36,7 @@ use versekit_core::{formats, overview, playtime, stock};
 use super::SamplePage;
 use super::glance::{Glance, Tone};
 use super::glance_tiles::storage_tile;
+use crate::shopping_page::{self, ToGet};
 
 /// How many detail lines a page offers at most; the tile cuts at its height.
 const MOST: usize = 12;
@@ -50,7 +53,6 @@ pub(super) fn storage_page(rows: &[stock::Row], lang: Lang) -> Glance {
         return tile;
     }
     // What the raw top did not name: goods and items by name, the most first.
-    let decimal = formats::decimal_mark(lang);
     let mut named: Vec<(String, f64, bool, String)> = Vec::new();
     for row in rows.iter().filter(|r| r.store == stock::Store::Trade) {
         let name = row.name.trim();
@@ -67,8 +69,8 @@ pub(super) fn storage_page(rows: &[stock::Row], lang: Lang) -> Glance {
         if tile.details.len() >= 10 {
             break;
         }
-        let unit = if piece { t_in(lang, "s_lg_stueck") } else { "SCU".to_string() };
-        let amount = stock::amount_text(amount, piece, decimal);
+        let unit = formats::unit_word(lang, piece);
+        let amount = formats::amount(lang, amount, "");
         let text =
             tf_in(lang, "s_uv_menge", &[("0", Arg::from(name)), ("1", Arg::from(amount)), ("2", Arg::from(unit))]);
         tile.details.push(if place.is_empty() { text } else { format!("{text} · {place}") });
@@ -89,7 +91,7 @@ pub(super) fn storage_page(rows: &[stock::Row], lang: Lang) -> Glance {
             break;
         }
         let place = if place.is_empty() { nowhere.clone() } else { place };
-        let scu = format!("{} SCU", stock::amount_text(amount, false, decimal));
+        let scu = formats::quantity(lang, amount, false);
         tile.details.push(tf_in(lang, "s_kt_wert", &[("0", Arg::from(place)), ("1", Arg::from(scu))]));
     }
     tile
@@ -108,9 +110,12 @@ pub(super) fn blueprint_pages(
         return None;
     }
     let keys: std::collections::HashSet<&str> = data.catalog.blueprints.iter().map(|b| b.key.as_str()).collect();
-    let total = data.catalog.blueprints.len();
-    let numbers = overview::blueprint_numbers(own, &|key| keys.contains(key), total, now);
-    let percent = numbers.mine as f64 * 100.0 / total.max(1) as f64;
+    let entries = data.catalog.blueprints.len();
+    let numbers = overview::blueprint_numbers(own, entries, now);
+    let held = own.iter().map(|(key, _)| (key.as_str(), key.as_str()));
+    let count = versekit_core::blueprint_count::count(held, Some(&|key| keys.contains(key).then_some(false)), None);
+    let total = count.of(entries);
+    let percent = (numbers.mine as f64 * 100.0 / total.max(1) as f64).min(100.0);
     let line =
         format!("{} {}", numbers.mine, tf_in(lang, "s_uv_von", &[("0", Arg::from(total)), ("1", Arg::from(percent))]));
     let kinds: Vec<String> = data
@@ -135,9 +140,9 @@ pub(super) fn blueprint_pages(
     for (key, period) in [("s_uv_heute", overview::Period::Today), ("s_uv_monat", overview::Period::Month)] {
         list.push(tf_in(lang, key, &[("0", Arg::from(overview::count_in(&came, period, now)))]));
     }
-    list.push(tf_in(lang, "s_uv_fehlen", &[("count", Arg::from(total.saturating_sub(numbers.mine)))]));
+    list.push(tf_in(lang, "s_uv_fehlen", &[("count", Arg::from(total.saturating_sub(count.total)))]));
     list.extend(kinds.iter().cloned());
-    let share = (numbers.mine as f64 / total.max(1) as f64) as f32;
+    let share = (numbers.mine as f64 / total.max(1) as f64).min(1.0) as f32;
     let mut list = glance(line.clone(), list).bar(share);
     if numbers.week > 0 {
         list = list.tone_at(0, Tone::Good);
@@ -153,8 +158,7 @@ pub(super) fn contract_page(page: &SamplePage, today: &str, lang: Lang) -> Optio
     }
     let running: Vec<&log::Mission> =
         data.missions.iter().filter(|m| m.state.is_empty() || m.state == log::RUNNING).collect();
-    let done: Vec<&log::Mission> =
-        data.missions.iter().filter(|m| m.state == log::COMPLETED && m.until.starts_with(today)).collect();
+    let done: Vec<&log::Mission> = data.missions.iter().filter(|m| m.completed_on(today)).collect();
     let line = if running.len() == 1 {
         t_in(lang, "s_uv_offen_eins")
     } else {
@@ -211,13 +215,20 @@ pub(super) fn hangar_numbers(data: &Map) -> HangarNumbers {
         if !name.is_empty() {
             out.names.push(name.to_string());
         }
-        let open = hangar::open_count(ship);
-        out.open_parts += open;
-        if open > 0 {
-            out.with_open.push((name.to_string(), open));
-        }
     }
     out
+}
+
+/// What is still to get, as the shopping list counts it. The slot data are read only where a ship has a plan.
+pub(super) fn to_get_of(data: &Map, paths: &Paths) -> ToGet {
+    let erkul = std::cell::OnceCell::new();
+    let slots = |ship: &Map, chosen: &Map| {
+        if chosen.is_empty() {
+            return Vec::new();
+        }
+        erkul.get_or_init(|| versekit_core::erkul_slots::ErkulData::load(paths)).cart_slots(ship, chosen)
+    };
+    shopping_page::to_get(data, &basket::load(paths), &SlotsOnly(&slots))
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -229,16 +240,13 @@ pub(super) struct HangarNumbers {
     pub timed: usize,
     pub shortest: Option<f64>,
     pub names: Vec<String>,
-    /// Planned parts not ticked off yet, in all and by ship.
-    pub open_parts: usize,
-    pub with_open: Vec<(String, usize)>,
     /// The ships on the list of planned ships, A to Z.
     pub planned: Vec<String>,
 }
 
 /// The hangar page: how many ships, how many with lifetime insurance and ready for use, the shortest
 /// insurance, then the names, and the ships planned.
-pub(super) fn hangar_glance(numbers: &HangarNumbers, lang: Lang) -> Glance {
+pub(super) fn hangar_glance(numbers: &HangarNumbers, to_get: &ToGet, lang: Lang) -> Glance {
     let planned: Vec<String> = numbers
         .planned
         .iter()
@@ -271,8 +279,8 @@ pub(super) fn hangar_glance(numbers: &HangarNumbers, lang: Lang) -> Glance {
         let key = if shortest == 1.0 { "s_kt_hangar_zeit_eins" } else { "s_kt_hangar_zeit" };
         details.push(tf_in(lang, key, &[("0", Arg::from(numbers.timed)), ("1", months)]));
     }
-    if numbers.open_parts > 0 {
-        details.push(tf_in(lang, "s_hg_offen", &[("n", Arg::from(numbers.open_parts))]));
+    if to_get.open > 0 {
+        details.push(tf_in(lang, "s_hg_offen", &[("n", Arg::from(to_get.open))]));
     }
     if !numbers.planned.is_empty() {
         details.push(planned_line);
@@ -282,20 +290,29 @@ pub(super) fn hangar_glance(numbers: &HangarNumbers, lang: Lang) -> Glance {
     glance(line, details)
 }
 
-/// The shopping list: the parts planned on the ships and not ticked off, in all and ship by ship.
-pub(super) fn shopping_glance(numbers: &HangarNumbers, lang: Lang) -> Glance {
-    if numbers.open_parts == 0 {
-        return glance(t_in(lang, "s_kt_teile_keine"), Vec::new());
+/// The shopping list: what is still to get for the ships, in all and ship by ship, what is open from the shops,
+/// and the ships the list cannot say anything about.
+pub(super) fn shopping_glance(to_get: &ToGet, lang: Lang) -> Glance {
+    let shops =
+        (to_get.from_shops > 0).then(|| tf_in(lang, "s_kt_teile_laeden", &[("0", Arg::from(to_get.from_shops))]));
+    let unknown = &to_get.without_slot_data;
+    let unknown = (!unknown.is_empty()).then(|| {
+        let key = if unknown.len() == 1 { "s_p9_ek_ohne_daten_eins" } else { "s_ek_ohne_daten" };
+        tf_in(lang, key, &[("n", Arg::from(unknown.len())), ("schiffe", Arg::from(unknown.join(", ")))])
+    });
+    if to_get.open == 0 {
+        return match (shops, unknown) {
+            (Some(shops), unknown) => glance(shops, unknown.into_iter().collect()),
+            (None, Some(unknown)) => glance(unknown, Vec::new()),
+            (None, None) => glance(t_in(lang, "s_kt_teile_keine"), Vec::new()),
+        };
     }
-    let details = numbers
-        .with_open
-        .iter()
-        .take(MOST)
-        .map(|(ship, open)| {
-            tf_in(lang, "s_kt_schiff_teile", &[("0", Arg::from(ship.as_str())), ("1", Arg::from(*open))])
-        })
-        .collect();
-    glance(tf_in(lang, "s_hg_offen", &[("n", Arg::from(numbers.open_parts))]), details)
+    let mut details: Vec<String> = shops.into_iter().collect();
+    details.extend(to_get.by_ship.iter().take(MOST).map(|(ship, open)| {
+        tf_in(lang, "s_kt_schiff_teile", &[("0", Arg::from(ship.as_str())), ("1", Arg::from(*open))])
+    }));
+    details.extend(unknown);
+    glance(tf_in(lang, "s_hg_offen", &[("n", Arg::from(to_get.open))]), details)
 }
 
 /// The crafting plan: the items noted for crafting or buying, with how many and what is to be done.
@@ -372,7 +389,6 @@ pub(super) fn farm_glance(page: &SamplePage, paths: &Paths, fleet: Option<&Map>,
         );
         return glance(said, Vec::new()).line_tone(Tone::Warn);
     }
-    let decimal = formats::decimal_mark(lang);
     let pieces = tf_in(lang, "s_kt_farm_stuecke", &[("0", Arg::from(list.posts))]);
     if list.missing.is_empty() {
         return glance(t_in(lang, "s_fl_alles_da"), vec![pieces]).line_tone(Tone::Good);
@@ -381,8 +397,7 @@ pub(super) fn farm_glance(page: &SamplePage, paths: &Paths, fleet: Option<&Map>,
     details.extend(list.missing.iter().take(MOST).map(|need| {
         // The unit of the material: goods counted in pieces say pieces, as the page does.
         let piece = data.is_piece(&need.material);
-        let unit = if piece { t_in(lang, "s_lg_stueck") } else { "SCU".to_string() };
-        let gap = format!("{} {unit}", stock::amount_text(need.missing, piece, decimal));
+        let gap = formats::quantity(lang, need.missing, piece);
         tf_in(lang, "s_kt_bedarf_fehlt", &[("0", Arg::from(need.material.as_str())), ("1", Arg::from(gap))])
     }));
     // A material in two qualities is one material that is missing.
@@ -396,7 +411,6 @@ pub(super) fn org_stock_glance(page: &SamplePage, lang: Lang) -> Glance {
     let Some(data) = page.org_stock.data() else {
         return glance(t_in(lang, "s_kt_staffel_leer"), Vec::new());
     };
-    let decimal = formats::decimal_mark(lang);
     let mut lots: Vec<&versekit_core::basetool::orgstock::Lot> = data.lots.iter().collect();
     lots.sort_by(|a, b| b.amount.total_cmp(&a.amount).then(a.name.cmp(&b.name)));
     let mut details: Vec<String> = page
@@ -407,8 +421,8 @@ pub(super) fn org_stock_glance(page: &SamplePage, lang: Lang) -> Glance {
         .collect();
     details.extend(lots.iter().take(MOST).map(|lot| {
         let piece = lot.piece();
-        let unit = if piece { t_in(lang, "s_lg_stueck") } else { "SCU".to_string() };
-        let amount = Arg::from(stock::amount_text(lot.amount, piece, decimal));
+        let unit = formats::unit_word(lang, piece);
+        let amount = Arg::from(formats::amount(lang, lot.amount, ""));
         let text =
             tf_in(lang, "s_uv_menge", &[("0", Arg::from(lot.name.as_str())), ("1", amount), ("2", Arg::from(unit))]);
         let place = lot.place.trim();
@@ -462,7 +476,8 @@ pub(super) fn statistics_glance(key: &str, paths: &Paths, lang: Lang) -> Option<
     if page == Page::Flight {
         return None;
     }
-    let report = Report::build(paths, None, None);
+    // Counted for the account the page counts for: the stored one, without looking through any log.
+    let report = Report::build(paths, versekit_core::logsource::stored_account(paths).as_deref(), None);
     let value = |label: &str, value: String| {
         tf_in(lang, "s_kt_wert", &[("0", Arg::from(t_in(lang, label))), ("1", Arg::from(value))])
     };
@@ -571,8 +586,14 @@ impl SamplePage {
                 std::sync::Arc::new(hangar::read(&file))
             });
             let numbers = data.as_ref().as_ref().map(hangar_numbers).unwrap_or_default();
-            out.insert("hf_hangar", hangar_glance(&numbers, lang));
-            out.insert("hf_einkaufsliste", shopping_glance(&numbers, lang));
+            // Worked out again only when the hangar, the basket or the slot data changed.
+            let mut files = vec![file.clone(), paths.app_file(basket::FILE)];
+            files.extend(versekit_core::erkul_slots::ErkulData::files(paths));
+            let to_get = self.to_get_memo.get(super::glance_tiles::stamps(&files), || {
+                data.as_ref().as_ref().map(|data| to_get_of(data, paths)).unwrap_or_default()
+            });
+            out.insert("hf_hangar", hangar_glance(&numbers, &to_get, lang));
+            out.insert("hf_einkaufsliste", shopping_glance(&to_get, lang));
             // The notes of the crafting plan live in the same file.
             let notes = data.as_ref().as_ref().map(notepad::notes).unwrap_or_default();
             out.insert("hf_herstellung", plan_glance(&notes, lang));
@@ -667,34 +688,170 @@ mod tests {
         let numbers = hangar_numbers(&data);
         assert_eq!((numbers.ships, numbers.lti, numbers.ready, numbers.timed), (4, 1, 1, 2));
         assert_eq!(numbers.shortest, Some(6.0));
-        let tile = hangar_glance(&numbers, Lang::De);
+        let none = ToGet::default();
+        let tile = hangar_glance(&numbers, &none, Lang::De);
         assert_eq!(tile.line, "4 Schiffe im Hangar");
         assert_eq!(tile.details[0], "1 mit LTI");
         assert_eq!(tile.details[1], "1 einsatzbereit");
         assert_eq!(tile.details[2], "2 mit Versicherung auf Zeit, die kürzeste noch 6 Monate");
         assert_eq!(&tile.details[3..], ["Carrack", "Cutlass Black", "Freelancer MAX", "Avenger Titan"]);
-        assert_eq!(hangar_glance(&HangarNumbers::default(), Lang::En).line, "No ships in the hangar yet");
+        assert_eq!(hangar_glance(&HangarNumbers::default(), &none, Lang::En).line, "No ships in the hangar yet");
         let one = HangarNumbers { ships: 1, names: vec!["Carrack".into()], ..HangarNumbers::default() };
-        assert_eq!(hangar_glance(&one, Lang::En).line, "1 ship in the hangar");
+        assert_eq!(hangar_glance(&one, &none, Lang::En).line, "1 ship in the hangar");
     }
 
+    /// The tiles count what is still to get as the shopping list does: a planned ship is a line of its own, a
+    /// factory part is none, a ticked part is done, and a ship without slot data is named instead of counted.
     #[test]
-    fn the_shopping_list_counts_the_parts_still_to_get_ship_by_ship() {
+    fn the_shopping_tile_counts_the_bill_of_the_shopping_list() {
+        use versekit_core::basket::{Basket, Item};
+        let dir = std::env::temp_dir().join(format!("versekit-besorgen-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::new(super::super::real_data::host_apart(&dir));
+        let slots = r#"{"format": 4, "spielversion": "4.0", "hersteller": {}, "schiffe": {"testship": {
+            "id": "test_ship", "name": "Test Ship", "plaetze": [], "slots": [
+            {"pfad": "c1", "art": "Cooler", "groesse": 2, "werk": {"ref": "f-cooler", "name": "Factory Cooler"}},
+            {"pfad": "c2", "art": "Cooler", "groesse": 2, "werk": {"ref": "f-cooler", "name": "Factory Cooler"}},
+            {"pfad": "s1", "art": "PowerPlant", "groesse": 1}]}}}"#;
+        std::fs::create_dir_all(
+            std::path::Path::new(&paths.app_file(versekit_core::ships::ERKUL_FILE)).parent().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(paths.app_file(versekit_core::ships::ERKUL_FILE), slots).unwrap();
         let data = ship(
             r#"{"format": 1, "schiffe": [
-            {"name": "Carrack", "belegung": {"a": {"ref": "x", "name": "X", "weg": "kaufen"}, "b": {"ref": "y", "erledigt": true}, "c": {"ref": "z", "weg": "kaufen"}}},
-            {"name": "Gladius", "belegung": {"a": {"ref": "x", "erledigt": true}}},
-            {"name": "Avenger Titan", "belegung": {"a": {"ref": "x", "weg": "kaufen"}}}]}"#,
+            {"name": "Test Ship", "belegung": {
+                "c1": {"ref": "a", "name": "Frostline", "weg": "kaufen"},
+                "c2": {"ref": "f-cooler", "name": "Factory Cooler", "weg": "kaufen"},
+                "s1": {"ref": "b", "name": "Core", "erledigt": true}}},
+            {"name": "Gladius", "belegung": {"a": {"ref": "x", "weg": "kaufen"}}}],
+            "wunsch": [{"name": "Carrack"}]}"#,
         );
-        let numbers = hangar_numbers(&data);
-        assert_eq!(numbers.open_parts, 3);
-        let tile = shopping_glance(&numbers, Lang::De);
-        assert_eq!(tile.line, "3 noch zu besorgen");
-        assert_eq!(tile.details, ["Carrack · 2 noch zu besorgen", "Avenger Titan · 1 noch zu besorgen"]);
-        assert_eq!(shopping_glance(&HangarNumbers::default(), Lang::En).line, "Nothing left to get");
-        // The hangar says it too, between the readiness and the names.
-        let hangar = hangar_glance(&numbers, Lang::De);
-        assert!(hangar.details.contains(&"3 noch zu besorgen".to_string()), "{hangar:?}");
+        let item = |name: &str, done| Item { reference: name.into(), name: name.into(), count: 1, done };
+        let basket = Basket { items: vec![item("Scope", false), item("Grip", true)], ..Basket::default() };
+        versekit_core::basket::save(&paths, &basket).unwrap();
+        let to_get = to_get_of(&data, &paths);
+        let erkul = versekit_core::erkul_slots::ErkulData::load(&paths);
+        let page_slots = |ship: &Map, chosen: &Map| erkul.cart_slots(ship, chosen);
+        let (still, _) = versekit_core::cart::invoice(&data, &SlotsOnly(&page_slots)).of_ships();
+        assert_eq!((to_get.open, to_get.from_shops), (still.len(), 1));
+        let tile = shopping_glance(&to_get, Lang::De);
+        assert_eq!(tile.line, "2 noch zu besorgen");
+        assert_eq!(
+            tile.details,
+            [
+                "Aus den Shops noch zu besorgen: 1",
+                "Carrack · 1 noch zu besorgen",
+                "Test Ship · 1 noch zu besorgen",
+                "Ein Schiff fehlt in der Rechnung (keine Steckplatz-Daten): Gladius",
+            ]
+        );
+        let hangar = hangar_glance(&hangar_numbers(&data), &to_get, Lang::De);
+        assert!(hangar.details.contains(&"2 noch zu besorgen".to_string()), "{hangar:?}");
+        assert_eq!(shopping_glance(&ToGet::default(), Lang::En).line, "Nothing left to get");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The completed contracts of the own account are one figure: statistics page and tile, contract log, finance
+    /// and the tiles of the contract log read the same entries, none of them the counts of the sessions, and the day
+    /// of a contract is the day on the clock of the player.
+    #[test]
+    fn every_display_counts_the_same_completed_contracts() {
+        use versekit_core::{formats, logsource, logtime};
+        let dir = std::env::temp_dir().join(format!("versekit-auftragszahl-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::new(super::super::real_data::host_apart(&dir));
+        let write = |file: &str, text: &str| std::fs::write(paths.app_file(file), text).unwrap();
+        write(logsource::ACCOUNTS_FILE, r#"{"a.log": [1, 10, "Spieler", "1111"], "c.log": [3, 30, "Bruder", "2222"]}"#);
+        paths.set_setting(logsource::ACCOUNT_SETTING, Value::str("Spieler"));
+        write(
+            versekit_core::mission_log::FILE,
+            r#"{"format": 2, "auftraege": [
+            {"name": "Late", "bis": "2026-10-01T23:30:00", "zustand": "abgeschlossen", "quelle": "a.log"},
+            {"name": "Noon", "bis": "2026-10-02T12:00:00", "zustand": "abgeschlossen", "quelle": "a.log"},
+            {"name": "Lost", "bis": "2026-10-02T12:00:00", "zustand": "fehlgeschlagen", "quelle": "a.log"},
+            {"name": "Other", "bis": "2026-10-02T12:00:00", "zustand": "abgeschlossen", "quelle": "c.log"}]}"#,
+        );
+        write(
+            versekit_core::play_stats::FILE,
+            &format!(
+                r#"{{"format": {}, "sitzungen": {{"1": {{"von": 1000, "bis": 4600, "account": "Spieler",
+                "auftraege": 40}}}}}}"#,
+                versekit_core::play_stats::FORMAT
+            ),
+        );
+        let local_day = |stamp: &str| {
+            let time = logtime::seconds(stamp).and_then(formats::local_time).expect("a stamp");
+            format!("{:04}-{:02}-{:02}", time.year, time.month, time.day)
+        };
+        let day = local_day("2026-10-02T12:00:00");
+        // Half an hour before midnight UTC is the next day east of Greenwich.
+        let today = 1 + usize::from(local_day("2026-10-01T23:30:00") == day);
+
+        let report = crate::statistics_page::Report::build(&paths, logsource::stored_account(&paths).as_deref(), None);
+        assert_eq!((report.summary.contracts, report.missions.completed), (2, 2), "statistics page");
+        let tile = statistics_glance("hf_st_uebersicht", &paths, Lang::De).expect("the overview");
+        let shown = tf_in(
+            Lang::De,
+            "s_kt_wert",
+            &[("0", Arg::from(t_in(Lang::De, "s_sx_auftraege"))), ("1", Arg::from("2".to_string()))],
+        );
+        assert!(tile.details.contains(&shown), "statistics tile: {:?}", tile.details);
+        let log = crate::contract_log::LogData::load(&paths);
+        let done = log.missions.iter().filter(|m| m.state == versekit_core::mission_log::COMPLETED).count();
+        assert_eq!(done, 2, "contract log");
+        assert_eq!(crate::finance_page::contracts_of(&paths).len(), 2, "finance");
+
+        let mut page = SamplePage::preview();
+        page.contracts = log;
+        let shown = tf_in(Lang::De, "s_uv_heute_fertig", &[("done", Arg::from(today))]);
+        let tile = contract_page(&page, &day, Lang::De).expect("contracts");
+        assert_eq!(tile.details[0], shown, "tile of the page");
+        // The card waits until what runs is known.
+        page.contracts.set_overlay_runs(|| false);
+        let started = std::time::Instant::now();
+        while page.contracts.running_count().is_none() {
+            page.contracts.follow_open(None);
+            assert!(started.elapsed().as_secs() < 180, "the reading did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let tile = super::super::glance::contracts(&page.contracts, day.clone(), Lang::De).expect("contracts");
+        assert_eq!(tile.details, [shown], "tile of the overview");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A session evaluated by an older version, whose log is gone, keeps its number of quantum jumps, and the page
+    /// and both tiles say it.
+    #[test]
+    fn an_old_session_without_a_log_shows_the_same_jumps_on_the_page_and_the_tiles() {
+        use versekit_core::logsource;
+        let dir = std::env::temp_dir().join(format!("versekit-altspruenge-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::new(super::super::real_data::host_apart(&dir));
+        std::fs::write(
+            paths.app_file(versekit_core::play_stats::FILE),
+            format!(
+                r#"{{"format": {}, "sitzungen": {{"1": {{"von": 1000, "bis": 4600, "account": "Spieler",
+                "spruenge": 7}}}}}}"#,
+                versekit_core::play_stats::FORMAT - 1
+            ),
+        )
+        .unwrap();
+        paths.set_setting(logsource::ACCOUNT_SETTING, Value::str("Spieler"));
+
+        let report = crate::statistics_page::Report::build(&paths, Some("Spieler"), None);
+        assert_eq!((report.summary.jumps, report.quantum.jumps), (7, 7), "statistics pages");
+        let value = |label: &str| {
+            tf_in(Lang::De, "s_kt_wert", &[("0", Arg::from(t_in(Lang::De, label))), ("1", Arg::from("7".to_string()))])
+        };
+        let overview = statistics_glance("hf_st_uebersicht", &paths, Lang::De).expect("the overview");
+        assert!(overview.details.contains(&value("s_sx_spruenge")), "{:?}", overview.details);
+        let quantum = statistics_glance("hf_st_quantum", &paths, Lang::De).expect("quantum");
+        assert_eq!(quantum.line, value("s_sq_angekommen"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -730,11 +887,13 @@ mod tests {
         let notes =
             [note("Frostline", 2, "", false), note("Arc Shield", 1, "kaufen", false), note("Helm", 1, "bauen", true)];
         let tile = plan_glance(&notes, Lang::De);
-        assert_eq!(tile.line, "Vorgemerkte Gegenstände: 3");
+        // The entries of the notes, not the planned parts of the crafting page: the parts of the ships are not
+        // among them, and a done or bought entry is.
+        assert_eq!(tile.line, "Einträge auf dem Merkzettel: 3");
         assert_eq!(tile.details, ["Frostline ×2 · bauen", "Arc Shield ×1 · kaufen", "Helm ×1 · fertig"]);
         assert_eq!(tile.tone_of(2), Tone::Good, "what is done stands in the accent");
         assert_eq!(tile.tone_of(0), Tone::Plain);
-        assert_eq!(plan_glance(&[], Lang::En).line, "Nothing planned yet. Plan items in Crafting.");
+        assert_eq!(plan_glance(&[], Lang::En).line, "Your notes are empty. Plan items in Crafting.");
     }
 
     #[test]

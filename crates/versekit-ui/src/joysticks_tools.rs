@@ -332,13 +332,18 @@ impl ToolsState {
                     widgets::heading(ui, scheme, &t("s_js_einlesen"));
                     ui.add(egui::Label::new(t("s_js_einlesen_waehlen")).wrap());
                     ui.add_space(8.0);
-                    egui::ScrollArea::vertical().max_height(LIST_ROOM).min_scrolled_height(LIST_ROOM).show(ui, |ui| {
-                        for entry in &profiles {
-                            if widgets::list_row(ui, scheme, false, entry).clicked() {
-                                chosen = Some(entry.clone());
+                    crate::widgets::scroll_area(
+                        ui,
+                        scheme,
+                        egui::ScrollArea::vertical().max_height(LIST_ROOM).min_scrolled_height(LIST_ROOM),
+                        |ui| {
+                            for entry in &profiles {
+                                if widgets::list_row(ui, scheme, false, entry).clicked() {
+                                    chosen = Some(entry.clone());
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                     ui.add_space(8.0);
                     cancel = ui.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked();
                 });

@@ -246,18 +246,19 @@ fn the_biometrics_card_shows_the_figure_its_injuries_and_the_values_beside_it() 
     assert!(find(&nodes, Role::Image, &figure_name).is_none(), "the card is gone");
 }
 
-/// The figure takes the colour of the health: the accent while well, red when low; the point of a part glows in the
-/// colour of the bed it needs.
+/// The body of the figure keeps the colour of the scheme and warns only once the health is under its threshold; a
+/// hurt part takes the colour of the bed it needs.
 #[test]
 fn the_figure_takes_the_colour_of_the_health_and_the_points_that_of_the_bed() {
     let scheme = versekit_core::theme::by_id("original").expect("scheme");
     let limits = Limits::default();
     let tint = |health| crate::biometrics_card::health_tint(scheme, health, &limits);
-    assert_eq!(tint(Some(1.0)), color(scheme.accent));
-    assert_eq!(tint(Some(0.45)), color(scheme.yellow));
+    let well = crate::biometrics_card::healthy_colour(scheme);
+    assert_eq!(tint(Some(1.0)), well);
+    assert_eq!(tint(Some(0.45)), well, "above the threshold");
     assert_eq!(tint(Some(0.2)), color(ORANGE));
     assert_eq!(tint(Some(0.1)), color(scheme.red));
-    assert_eq!(tint(None), color(scheme.sub));
+    assert_eq!(tint(None), well);
     use crate::biometrics_card::tier_tone;
     assert_eq!((tier_tone(3), tier_tone(2), tier_tone(1)), (Tone::Yellow, Tone::Orange, Tone::Red));
 }
@@ -417,7 +418,7 @@ fn drawn_texts(ctx: &egui::Context, board: &mut TelemetryBoard, width: f32) -> V
     fn collect(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) => {
-                into.push((text.galley.text().to_string(), egui::Rect::from_min_size(text.pos, text.galley.size())));
+                into.push((text.galley.text().to_string(), text.galley.rect.translate(text.pos.to_vec2())));
             }
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
             _ => {}
@@ -536,10 +537,7 @@ fn a_value_too_wide_for_its_tile_falls_back_to_the_short_one_and_is_never_cut() 
             let mut drawn: Vec<(String, egui::Rect)> = Vec::new();
             for clipped in &output.shapes {
                 if let egui::Shape::Text(text) = &clipped.shape {
-                    drawn.push((
-                        text.galley.text().to_string(),
-                        egui::Rect::from_min_size(text.pos, text.galley.size()),
-                    ));
+                    drawn.push((text.galley.text().to_string(), text.galley.rect.translate(text.pos.to_vec2())));
                 }
             }
             let value = drawn.iter().find(|(text, _)| *text == whole || *text == short);
@@ -580,7 +578,7 @@ fn drawn_in_box(
         if let egui::Shape::Text(text) = &clipped.shape {
             drawn.push((
                 text.galley.text().to_string(),
-                egui::Rect::from_min_size(text.pos, text.galley.size()),
+                text.galley.rect.translate(text.pos.to_vec2()),
                 text.galley.elided,
             ));
         }
@@ -774,7 +772,8 @@ fn with_the_telemetry_off_nothing_is_drawn_and_the_presets_are_saved_from_real_d
 fn rectangles(size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> Vec<(egui::Rect, egui::Color32)> {
     fn collect(shape: &egui::Shape, into: &mut Vec<(egui::Rect, egui::Color32)>) {
         match shape {
-            egui::Shape::Rect(rect) => into.push((rect.rect, rect.fill)),
+            // A picture is painted as a rectangle too: only the plain ones count here.
+            egui::Shape::Rect(rect) if rect.brush.is_none() => into.push((rect.rect, rect.fill)),
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
             _ => {}
         }
@@ -1045,4 +1044,139 @@ fn a_refusal_offers_the_field_and_a_pasted_passphrase_is_stored_and_never_shown(
     let delete = find(&nodes, Role::Button, &t("tm_kennwort_loeschen")).expect("the delete button");
     frame(&ctx, &mut board, click(delete));
     assert_eq!(store.load(SECRET).expect("store"), None);
+}
+
+/// No tile loses its title without saying so: every value, in every size of the board and in both languages, writes
+/// it, and a warning lamp writes it whole.
+#[test]
+fn every_tile_writes_its_title_in_every_size_of_the_board_and_in_both_languages() {
+    let _guard = crate::language_lock();
+    let ctx = context();
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        for entry in catalog::CATALOG {
+            for size in [(112.0, 112.0), (150.0, 150.0), (264.0, 112.0), (112.0, 264.0)] {
+                let reading = match entry.is_lamp() {
+                    true => Reading::Choice("tm_c_klein_an"),
+                    false => long_reading(entry),
+                };
+                let (room, drawn) = drawn_in_box(&ctx, entry, &reading, size);
+                let title = entry.title();
+                let (_, place, elided) = drawn
+                    .iter()
+                    .find(|(text, _, _)| *text == title)
+                    .unwrap_or_else(|| panic!("{choice:?} {} {size:?}: no title {title}: {drawn:?}", entry.key));
+                assert!(room.expand(0.5).contains_rect(*place), "{choice:?} {} {size:?}: {place:?}", entry.key);
+                assert!(!(entry.is_lamp() && *elided), "{choice:?} {} {size:?}: {title} is cut", entry.key);
+            }
+        }
+    }
+    set_thread_language(Choice::De);
+}
+
+/// The titles of the warning lamps: one writing on tiles of one size, in both languages, and on a tile with room that
+/// of the value below.
+#[test]
+fn the_warning_lamps_write_their_titles_alike_and_as_large_as_the_value_where_there_is_room() {
+    let _guard = crate::language_lock();
+    let ctx = context();
+    let scheme = versekit_core::theme::current();
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        for width in [70.0, 90.0, 104.0, 112.0, 150.0, 264.0] {
+            let sizes: Vec<f32> = catalog::LAMPS
+                .iter()
+                .map(|key| {
+                    let entry = catalog::entry(key).unwrap();
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        ui.allocate_ui(egui::vec2(width, 150.0), |tile| {
+                            let reading = Some(Reading::Choice("tm_c_klein_an"));
+                            reading_tile(tile, scheme, entry, reading, &Limits::default());
+                        });
+                    });
+                    output.textures_delta.clear();
+                    let title = entry.title();
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Text(text) if text.galley.text() == title => {
+                                Some(text.galley.job.sections[0].format.font_id.size)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("{choice:?} {key} {width}: no title"))
+                })
+                .collect();
+            assert!(sizes.iter().all(|size| *size == sizes[0]), "{choice:?} {width}: {sizes:?}");
+            if width >= 150.0 {
+                assert_eq!(sizes[0], crate::HEADING_SIZE, "{choice:?} {width}");
+            }
+        }
+    }
+    set_thread_language(Choice::De);
+}
+
+/// The colours of the pictures `add` paints.
+fn tints(ctx: &egui::Context, add: impl FnOnce(&mut Ui)) -> Vec<egui::Color32> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+        ..Default::default()
+    };
+    let mut add = Some(add);
+    let mut output = ctx.run_ui(input, |ui| {
+        if let Some(add) = add.take() {
+            add(ui);
+        }
+    });
+    output.textures_delta.clear();
+    fn collect(shape: &egui::Shape, into: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::Rect(rect) if rect.brush.is_some() => into.push(rect.fill),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let mut drawn = Vec::new();
+    output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut drawn));
+    drawn
+}
+
+/// A warning lamp has one colour in every state: the symbol of its tile, the lamp on the board of lamps and the key of
+/// the Stream Deck. The board carries the ten symbols.
+#[test]
+fn a_warning_lamp_has_one_colour_on_its_tile_and_on_the_deck() {
+    let _guard = crate::language_lock();
+    let scheme = versekit_core::theme::current();
+    let ctx = context();
+    let words = ["tm_c_normal", "tm_c_klein_an", "tm_c_klein_blinkt", "tm_c_gross_an", "tm_c_gross_blinkt", "tm_c_aus"];
+    for key in catalog::LAMPS {
+        let entry = catalog::entry(key).unwrap();
+        for word in words {
+            let reading = Reading::Choice(word);
+            let tone = look::lamp_tone(catalog::lamp_state_named(word));
+            let drawn = tints(&ctx, |ui| {
+                ui.allocate_ui(egui::vec2(150.0, 150.0), |tile| {
+                    reading_tile(tile, scheme, entry, Some(reading.clone()), &Limits::default());
+                });
+            });
+            assert_eq!(drawn, vec![crate::color(tone_colour(scheme, tone))], "{key} {word}");
+            let field = versekit_core::streamdeck::telemetry_field(
+                entry,
+                &reading,
+                versekit_core::language::Lang::De,
+                &Limits::default(),
+            );
+            assert_eq!(field["stufe"].as_str(), Some(tone.saved()), "{key} {word}");
+        }
+    }
+    let symbols = tints(&ctx, |ui| {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(310.0, 130.0));
+        lamp_board(ui, scheme, rect, [1; 10], 0.0, true);
+    });
+    assert_eq!(symbols.len(), catalog::LAMPS.len(), "each lamp of the board carries its symbol");
 }

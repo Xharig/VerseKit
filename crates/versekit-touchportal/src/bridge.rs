@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use versekit_core::language::Lang;
 use versekit_core::streamdeck::{self, Command, Phase};
 
 use crate::live;
@@ -132,6 +133,8 @@ pub struct Bridge {
     connected: Option<bool>,
     /// The revision of the state of VerseKit seen last.
     rev: Option<u64>,
+    /// The language VerseKit is set to, as its last state said.
+    lang: Option<Lang>,
     /// The value of each state Touch Portal was told last.
     told: HashMap<String, String>,
     /// What the stock was searched for last.
@@ -153,6 +156,7 @@ impl Bridge {
             Ok(None) => (true, None),
             Ok(Some(state)) => {
                 self.rev = Some(state.rev);
+                self.lang = Some(state.language());
                 (true, Some(live::values(Some(&state))))
             }
             Err(_) => (false, Some(live::values(None))),
@@ -187,7 +191,11 @@ impl Bridge {
     fn search(&mut self, verse: &mut dyn Source) -> Vec<Value> {
         self.since_search = 0;
         let stock = verse.own_stock().ok();
-        let values = live::search(stock.as_ref(), &self.query);
+        // A search before the first state reads it for the language.
+        if self.lang.is_none() {
+            self.lang = verse.state(None).ok().flatten().map(|state| state.language());
+        }
+        let values = live::search(stock.as_ref(), &self.query, self.lang.unwrap_or(Lang::En));
         self.changed(values)
     }
 

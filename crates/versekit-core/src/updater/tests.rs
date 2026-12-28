@@ -349,6 +349,7 @@ fn waiting_for_the_limit_of_github_is_a_note_and_no_error_to_report() {
 fn a_busy_server_is_only_a_note() {
     assert!(super::only_waiting(&FetchError::Failed("HTTP 504".into())), "504 passes by itself");
     assert!(super::only_waiting(&FetchError::Failed("HTTP 502".into())));
+    assert!(super::only_waiting(&FetchError::Failed("timeout: global".into())), "no answer in time passes too");
     assert!(!super::only_waiting(&FetchError::Failed("HTTP 404".into())), "a missing file is an error");
     assert!(!super::only_waiting(&FetchError::Failed("HTTP 5".into())));
     assert!(!super::only_waiting(&FetchError::Failed("kein json".into())));

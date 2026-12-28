@@ -112,7 +112,7 @@ pub fn start_tab(kind: versekit_core::streamdeck_panel::Kind, settings: &Value) 
 /// The version of VerseKit that brought this edition; the name of every shipped profile ends with it, so the player
 /// tells the new one from an old one. The generators of the profiles read it from here.
 #[cfg(test)]
-pub const PROFILE_VERSION: &str = "5.13";
+pub const PROFILE_VERSION: &str = "5.14";
 
 /// How long the next device waits at most for its offer after the one before: the Stream Deck program installs one
 /// profile at a time, and its question may stay open. A key of the plugin that appears on the device offered at least
@@ -160,6 +160,11 @@ pub struct Counted {
     pub sure: bool,
 }
 
+/// Seconds since 1970, as the marks of the switches keep them.
+fn unix_time() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// The plugin.
 pub struct Plugin {
     /// The UUID the Stream Deck program gave this run of the plugin.
@@ -174,12 +179,8 @@ pub struct Plugin {
     shown: HashMap<String, String>,
     /// Game actions held down by a key, by its context.
     held: HashMap<String, String>,
-    /// Page keys held down that also go back to the previous profile, by context: since when.
-    back_held: HashMap<String, Instant>,
-    /// Ways back asked for whose key still shows, by context: since when.
-    back_sent: HashMap<String, Instant>,
-    /// Keys whose way back led nowhere, by context: until when they say so.
-    back_failed: HashMap<String, Instant>,
+    /// The devices asked for their previous profile at the end of the game, not yet looked at.
+    end_sent: HashMap<String, Instant>,
     /// Devices whose last key of the plugin is gone, by id: since when.
     empty_since: HashMap<String, Instant>,
     /// Devices a profile was just entered on, waiting for its column of pages to set the first page.
@@ -243,6 +244,22 @@ pub struct Plugin {
     reply_hint: HashMap<String, (String, Instant)>,
     /// The code VerseKit gave for the last refusal of a game action (a text key of the answer of the game).
     last_refusal: Option<String>,
+    /// When the switch to the profile of the plugin is due after a start of the game.
+    launch_due: Option<Instant>,
+    /// Whether the state said last that the game runs.
+    game_running: bool,
+    /// Devices a switch at the start of the game was sent to and not seen yet.
+    launch_sent: std::collections::HashSet<String>,
+    /// Whether a start of the game was told in this run of the plugin.
+    launch_seen: bool,
+    /// The program last told as started was the shader run of the launcher: its end is no end of the game.
+    shader_run: bool,
+    /// What the process list holds of the game's program; a check puts its own answer here.
+    pub game_seen: fn() -> Option<Option<versekit_core::game_start::Seen>>,
+    /// Whether the marks were already looked at for an end of the game the plugin did not see.
+    missed_decided: bool,
+    /// From a start of the game told to the plugin until its end.
+    game_on: bool,
     /// The names of the pages of each shipped profile (`VerseKit-…-DE` → names in their order).
     pub pages: HashMap<String, Vec<String>>,
     /// The number of the last wish of VerseKit for a page of the device, switched or passed over.
@@ -445,19 +462,23 @@ pub const HOLD_HINT: Duration = Duration::from_secs(1);
 /// How long a key says what the game answered to its game action (a refusal of the telemetry), in its own words.
 pub const REPLY_HINT: Duration = Duration::from_secs(3);
 
-/// The setting of a page key that goes back to the previous profile when held for [`BACK_HOLD`].
-const SETTING_BACK: &str = "zurueck_lang";
-pub const BACK_HOLD: Duration = Duration::from_millis(700);
-/// A key still showing this long after it asked for the previous profile got none: the Stream Deck program knows a
-/// previous one only after the plugin switched there, not after the player did by hand.
-pub const BACK_WAIT: Duration = Duration::from_secs(1);
+/// A device still showing a profile of the plugin this long after it was asked for the previous one got none:
+/// the Stream Deck program knows a previous profile only after the plugin switched there. The wait is long: while
+/// the game closes, the program can take seconds to carry out the switch.
+pub const BACK_WAIT: Duration = Duration::from_secs(10);
 /// A device without a key of the plugin for this long was on another profile: the next key is an entry, not a change
 /// of page, which brings the keys of the new page at once.
 pub const ENTRY_GAP: Duration = Duration::from_secs(1);
+/// The time from a start of the game to the switch to the profile of the plugin: the keys a device shows are
+/// known by then.
+pub const LAUNCH_WAIT: Duration = Duration::from_secs(1);
+/// A mark of a switch older than this belongs to an earlier run of the game whose end the plugin did not see.
+const MARK_MAX_AGE: u64 = 12 * 3600;
+/// The time after a start of the plugin without a start of the game, before a mark of a switch counts as one
+/// whose end of the game the plugin did not see.
+pub const MISSED_WAIT: Duration = Duration::from_secs(10);
 /// The program of the game, as the Stream Deck program names it when it ends.
 pub const GAME_PROGRAM: &str = "StarCitizen.exe";
-/// How long such a key says that there is no previous profile.
-pub const BACK_HINT: Duration = Duration::from_secs(2);
 
 /// A dangerous game action held down.
 #[derive(Clone, Debug)]
@@ -572,6 +593,28 @@ fn event(name: &str, context: &str, payload: Value) -> Value {
     }
 }
 
+/// What a key of the game has to say beside its name.
+enum GameNote {
+    /// No action chosen yet.
+    Choose,
+    /// It cannot be sent: the text key and the symbol of the warning.
+    Blocked(&'static str, &'static str),
+    /// The action needs the radar, which has no power.
+    RadarOff,
+    /// A dangerous action: it must be held.
+    Hold,
+    /// Triggered through the telemetry of the game, without a key.
+    ViaGame,
+    /// Held with Alt Gr: the game may press the key alone.
+    Unsafe,
+    /// A bubble shield has no faces to move.
+    Bubble,
+    /// The key of the game.
+    Key(String),
+    /// A hand signal that plays only with a weapon drawn.
+    NeedsWeapon,
+}
+
 impl Plugin {
     pub fn new(uuid: &str, profiles: Vec<String>) -> Plugin {
         Plugin {
@@ -583,9 +626,15 @@ impl Plugin {
             bindings_mark: None,
             shown: HashMap::new(),
             held: HashMap::new(),
-            back_held: HashMap::new(),
-            back_sent: HashMap::new(),
-            back_failed: HashMap::new(),
+            end_sent: HashMap::new(),
+            launch_due: None,
+            game_running: false,
+            launch_sent: std::collections::HashSet::new(),
+            launch_seen: false,
+            shader_run: false,
+            game_seen: if cfg!(test) { || None } else { versekit_core::game_start::game_process_seen },
+            missed_decided: false,
+            game_on: false,
             empty_since: HashMap::new(),
             entering: Vec::new(),
             reported: Vec::new(),
@@ -652,16 +701,18 @@ impl Plugin {
     }
 
     /// A switch of `device` to `page` of the shipped profile `profile`, only where keys of the plugin show on that
-    /// device and its profile was not found unlinked. `watch`: the page differs for sure from the one shown, so a
+    /// device, it shows no profile of the player and its profile was not found unlinked. `watch`: the page differs for sure from the one shown, so a
     /// switch that brings no key tells an unlinked profile.
     fn switch_page(&mut self, device: &str, profile: &str, page: u64, watch: bool) -> Vec<Value> {
         self.switch_page_by(device, profile, page, watch, false)
     }
 
-    /// [`switch_page`](Self::switch_page); `by_hand` (a page key the player pressed) goes also to a device found
-    /// unlinked before: one slow switch must not stop every further one, and a switch that is seen links it again.
+    /// [`switch_page`](Self::switch_page); `by_hand` (a key the player pressed to switch) goes always, also from a
+    /// profile of the player and to a device found unlinked before: one slow switch must not stop every further one, and a switch that is seen links it again.
     fn switch_page_by(&mut self, device: &str, profile: &str, page: u64, watch: bool, by_hand: bool) -> Vec<Value> {
-        if (!by_hand && self.unlinked.iter().any(|d| d == device)) || !self.keys.values().any(|k| k.device == device) {
+        if !by_hand
+            && (self.unlinked.iter().any(|d| d == device) || !self.has_keys(device) || self.on_player_profile(device))
+        {
             return Vec::new();
         }
         if watch {
@@ -704,7 +755,147 @@ impl Plugin {
             self.device_page.insert(device.to_string(), page);
             // The profile there is linked after all: the automatic switches go there again.
             self.unlinked.retain(|d| d != device);
+            self.launch_sent.remove(device);
         }
+    }
+
+    /// Keeps that the profile `profile` of the plugin is installed for `device`; the event that saves it.
+    fn remember_profile(&mut self, device: &str, profile: &str) -> Option<Value> {
+        if self.global["profil_da"][device] == profile {
+            return None;
+        }
+        self.global["profil_da"][device] = json!(profile);
+        Some(self.save_global())
+    }
+
+    /// The game started: the switch is due in a moment, once.
+    fn game_starts(&mut self) {
+        self.game_on = true;
+        let due = self.now() + LAUNCH_WAIT;
+        self.launch_due.get_or_insert(due);
+    }
+
+    /// The switch after a start of the game, once a run and device: a device that has the profile of the plugin
+    /// and does not show it goes there. The mark says until the end of the game whether the device goes back then,
+    /// also over a new start of the plugin; a device that showed the profile already goes back too.
+    fn follow_launch(&mut self) -> Vec<Value> {
+        let now = self.now();
+        if !self.global_read || self.launch_due.is_none_or(|at| now < at) {
+            return Vec::new();
+        }
+        self.launch_due = None;
+        let time = unix_time();
+        let mut out = Vec::new();
+        let mut marked = false;
+        for device in self.devices.clone() {
+            let id = device.id.as_str();
+            let fresh = self.global["auto_spiel"][id]["seit"]
+                .as_u64()
+                .is_some_and(|since| time.saturating_sub(since) < MARK_MAX_AGE);
+            if fresh || VIRTUAL_KINDS.contains(&device.kind) {
+                continue;
+            }
+            let Some(profile) = self.global["profil_da"][id].as_str().map(String::from) else { continue };
+            if !self.profiles.contains(&profile) {
+                continue;
+            }
+            let back = self.table.auto_profile && !self.unlinked.iter().any(|d| d == id);
+            let switch = back && !self.shows_profile(id);
+            // A switch of an earlier start of this run stays noted.
+            let owed = self.global["auto_spiel"][id]["geschaltet"] == true;
+            self.global["auto_spiel"][id] = json!({"geschaltet": back || owed, "seit": time});
+            marked = true;
+            if !switch {
+                continue;
+            }
+            // The game has just started: the seat counts although the state may not say yet that it runs.
+            let page = self.pages.get(&profile).and_then(|names| self.start_page(names, true));
+            let mut payload = json!({"profile": profile_name(&profile)});
+            if let Some(page) = page {
+                payload["page"] = json!(page);
+            }
+            // The keys that come with it are no entry: no second switch to the first page.
+            self.empty_since.insert(id.to_string(), now);
+            self.entering.retain(|d| d != id);
+            self.switch_waiting.insert(id.to_string(), (page.map_or(0, |p| p as u64), now));
+            self.launch_sent.insert(id.to_string());
+            out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": id, "payload": payload}));
+            out.push(note(&format!("Spiel gestartet: {profile} auf Gerät {id}")));
+        }
+        if marked {
+            out.push(self.save_global());
+        }
+        out
+    }
+
+    /// Whether `device` shows a profile of the plugin: a key that names its profile is there.
+    fn shows_profile(&self, device: &str) -> bool {
+        self.keys.values().any(|k| k.device == device && k.settings["profil"].is_string())
+    }
+
+    /// Whether a key of the plugin shows on `device` that tells the plugin's own profile may be there: any but the key
+    /// that opens that profile, which lies on a profile of the player.
+    fn has_keys(&self, device: &str) -> bool {
+        self.keys.values().any(|k| k.device == device && k.action != Action::OpenProfile)
+    }
+
+    /// Whether `device` shows a profile of the player with the key that opens the one of the plugin: no switch of the
+    /// plugin's own accord takes the player away from there.
+    fn on_player_profile(&self, device: &str) -> bool {
+        !self.shows_profile(device) && self.keys.values().any(|k| k.device == device && k.action == Action::OpenProfile)
+    }
+
+    /// Does VerseKit say that the game runs?
+    fn game_reported(&self) -> bool {
+        self.missing.is_none() && self.state.as_ref().and_then(streamdeck::Readiness::of).is_some_and(|r| r.game_runs)
+    }
+
+    /// The page a profile of the plugin starts on, among the pages `names`: that of the seat the state reports while
+    /// the game runs (`running`), else the page on foot.
+    fn start_page(&self, names: &[String], running: bool) -> Option<usize> {
+        let seat = self
+            .state
+            .as_ref()
+            .filter(|_| running)
+            .and_then(streamdeck::device_page_of)
+            .and_then(|(_, page)| page.number_in(names));
+        seat.or_else(|| streamdeck::DevicePage::OnFoot.number_in(names))
+    }
+
+    /// The profile of the plugin for `device`: the one known to be installed there, else the shipped one of its kind.
+    fn profile_of_device(&self, device: &str) -> Option<String> {
+        let shipped = |profile: &String| self.profiles.contains(profile);
+        self.global["profil_da"][device].as_str().map(String::from).filter(shipped).or_else(|| {
+            let kind = self.devices.iter().find(|d| d.id == device)?.kind;
+            Some(shipped_profile(profile_base(kind)?, self.lang(), self.edition)).filter(shipped)
+        })
+    }
+
+    /// The key that opens the profile of the plugin, pressed on a profile of the player: the device goes there by a
+    /// switch of the plugin, so the Stream Deck program knows the way back. In a running game its end leads back.
+    fn open_profile(&mut self, context: &str, device: &str) -> Vec<Value> {
+        let Some(profile) = self.profile_of_device(device) else { return vec![Self::alert(context)] };
+        let running = self.game_reported();
+        let page = self.pages.get(&profile).and_then(|names| self.start_page(names, running)).unwrap_or(0) as u64;
+        // The player chose: a wish that waited for the keys to come up is dropped.
+        self.page_pending = None;
+        // Pressed while the profile is shown already, no key may come: that is no unlinked profile.
+        let watch = !self.shows_profile(device);
+        let mut out = self.switch_page_by(device, &profile, page, watch, true);
+        if !watch {
+            self.device_page.insert(device.to_string(), page);
+        }
+        // The keys that come with it are no entry: no second switch to the first page.
+        self.empty_since.insert(device.to_string(), self.now());
+        self.entering.retain(|d| d != device);
+        self.end_sent.remove(device);
+        if self.game_on && self.global_read {
+            let back = self.table.auto_profile || self.global["auto_spiel"][device]["geschaltet"] == true;
+            self.global["auto_spiel"][device] = json!({"geschaltet": back, "seit": unix_time()});
+            out.push(self.save_global());
+        }
+        out.push(note(&format!("Profil geöffnet: {profile} auf Gerät {device}")));
+        out
     }
 
     /// The switches not seen within [`SWITCH_WAIT`]: their device shows a profile the Stream Deck program does not
@@ -720,6 +911,14 @@ impl Plugin {
         let mut out = Vec::new();
         for device in late {
             self.switch_waiting.remove(&device);
+            // No key came after a start of the game: the profile may be gone. No later start asks for it.
+            if self.launch_sent.remove(&device)
+                && self.devices.iter().any(|d| d.id == device)
+                && let Some(installed) = self.global["profil_da"].as_object_mut()
+                && installed.remove(&device).is_some()
+            {
+                out.push(self.save_global());
+            }
             if !self.unlinked.contains(&device) {
                 self.unlinked.push(device.clone());
             }
@@ -868,12 +1067,28 @@ impl Plugin {
                     let kind = kind.filter(|_| payload["isInMultiAction"] != true)?;
                     place_updated_settings(&payload["settings"], kind, &payload["coordinates"], self.lang())
                 });
-                self.switch_seen(device);
+                let opener = action == Action::OpenProfile;
+                if !opener {
+                    self.switch_seen(device);
+                }
+                // A key that carries the edition of the plugin proves that profile is on this device.
+                let proof = (payload["settings"]["ausgabe"] == self.edition)
+                    .then(|| payload["settings"]["profil"].as_str())
+                    .flatten()
+                    .and_then(|p| crate::pack::packed_profile(p, self.edition))
+                    // A key copied to another kind of device proves nothing there.
+                    .filter(|profile| {
+                        kind.and_then(profile_base).is_some_and(|base| {
+                            [Lang::De, Lang::En].iter().any(|l| *profile == shipped_profile(base, *l, self.edition))
+                        })
+                    });
+                let installed = proof.and_then(|profile| self.remember_profile(device, &profile));
                 let now = self.now();
-                let offer_done = self
-                    .offer_waiting
-                    .as_ref()
-                    .is_some_and(|(waiting, at)| waiting == device && now.duration_since(*at) >= OFFER_SETTLED);
+                let offer_done = !opener
+                    && self
+                        .offer_waiting
+                        .as_ref()
+                        .is_some_and(|(waiting, at)| waiting == device && now.duration_since(*at) >= OFFER_SETTLED);
                 if offer_done {
                     self.offer_waiting = None;
                 }
@@ -885,15 +1100,17 @@ impl Plugin {
                     page: self.page_shown(device),
                 };
                 let line = format!("willAppear {} {context} Gerät {} {:?}", action.id(), key.device, controller);
-                if !self.keys.values().any(|k| k.device == device)
-                    && self.empty_since.remove(device).is_none_or(|at| now.saturating_duration_since(at) >= ENTRY_GAP)
-                {
-                    self.entering.push(device.to_string());
+                if !opener && !self.has_keys(device) {
+                    let away = self.empty_since.remove(device).map(|at| now.saturating_duration_since(at));
+                    if away.is_none_or(|gap| gap >= ENTRY_GAP) {
+                        self.entering.push(device.to_string());
+                    }
                 }
                 let column = key.settings.clone();
                 self.keys.insert(context.clone(), key);
                 self.shown.remove(&context);
                 let mut out = vec![note(&line), event("setTitle", &context, json!({"title": ""}))];
+                out.extend(installed);
                 out.extend(self.first_page(device, &column));
                 if let Some(settings) = updated {
                     out.push(note(&format!("Taste {context} auf den neuen Stand gebracht")));
@@ -909,9 +1126,11 @@ impl Plugin {
             "willDisappear" => {
                 let mut out = self.release(&context, verse);
                 if let Some(gone) = self.keys.remove(&context)
-                    && !self.keys.values().any(|k| k.device == gone.device)
+                    && gone.action != Action::OpenProfile
+                    && !self.has_keys(&gone.device)
                 {
                     self.entering.retain(|d| *d != gone.device);
+                    self.end_sent.remove(&gone.device);
                     self.empty_since.insert(gone.device, self.now());
                 }
                 self.shown.remove(&context);
@@ -920,8 +1139,6 @@ impl Plugin {
                 self.guarded.remove(&context);
                 self.tab_press.remove(&context);
                 self.hold_hint.remove(&context);
-                self.back_sent.remove(&context);
-                self.back_failed.remove(&context);
                 self.vitals_alarm.remove(&context);
                 out.extend(self.report_game_actions(verse));
                 out
@@ -939,7 +1156,17 @@ impl Plugin {
                 out.extend(self.report_game_actions(verse));
                 out
             }
-            "keyDown" => self.press(&context, verse),
+            "keyDown" => {
+                // A step of a multi action may be pressed without having appeared: the message itself says what it is.
+                let known = self.keys.get(&context);
+                let action = message["action"].as_str().and_then(Action::from_uuid).or_else(|| known.map(|k| k.action));
+                if action == Some(Action::OpenProfile) {
+                    let device =
+                        message["device"].as_str().map(String::from).or_else(|| known.map(|k| k.device.clone()));
+                    return self.open_profile(&context, &device.unwrap_or_default());
+                }
+                self.press(&context, verse)
+            }
             "keyUp" => self.release(&context, verse),
             "dialDown" => self.dial_press(&context, Phase::Down, verse),
             "dialUp" => self.dial_press(&context, Phase::Up, verse),
@@ -1000,9 +1227,25 @@ impl Plugin {
                 out.extend(self.offer_profiles(verse));
                 out
             }
+            "applicationDidLaunch" => {
+                // The launcher computes shaders with the program of the game; that run is not the game.
+                if payload["application"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(GAME_PROGRAM)) {
+                    self.shader_run = (self.game_seen)() == Some(Some(versekit_core::game_start::Seen::ShaderRun));
+                    if !self.shader_run {
+                        self.launch_seen = true;
+                        self.game_starts();
+                    }
+                }
+                Vec::new()
+            }
             "applicationDidTerminate" => {
                 let ended = payload["application"].as_str().unwrap_or("");
-                if ended.eq_ignore_ascii_case(GAME_PROGRAM) { self.leave_after_game() } else { Vec::new() }
+                let shaders_only = std::mem::take(&mut self.shader_run) && !self.game_on;
+                if ended.eq_ignore_ascii_case(GAME_PROGRAM) && !shaders_only {
+                    self.leave_after_game()
+                } else {
+                    Vec::new()
+                }
             }
             "systemDidWakeUp" => {
                 self.shown.clear();
@@ -1014,6 +1257,12 @@ impl Plugin {
 
     /// Asks VerseKit for the state; redraws what changed.
     pub fn poll(&mut self, verse: &mut dyn Verse) -> Vec<Value> {
+        let mut out = self.poll_state(verse);
+        out.extend(self.follow_missed_end());
+        out
+    }
+
+    fn poll_state(&mut self, verse: &mut dyn Verse) -> Vec<Value> {
         let since = if self.missing.is_none() { self.state.as_ref().map(|s| s.rev) } else { None };
         let before_lang = self.lang();
         let was_away = self.missing.is_some() || self.state.is_none();
@@ -1032,6 +1281,20 @@ impl Plugin {
                         self.table.save(file);
                     }
                 }
+                let auto = state.get(streamdeck::FIELD_AUTO_PROFILE).and_then(Value::as_bool);
+                if let Some(auto) = auto
+                    && auto != self.table.auto_profile
+                {
+                    self.table.auto_profile = auto;
+                    if let Some(file) = &self.table_file {
+                        self.table.save(file);
+                    }
+                }
+                let running = streamdeck::Readiness::of(&state).is_some_and(|r| r.game_runs);
+                if running && !self.game_running {
+                    self.game_starts();
+                }
+                self.game_running = running;
                 self.state = Some(state);
                 self.missing = None;
                 if was_away {
@@ -1125,13 +1388,10 @@ impl Plugin {
         contexts.iter().flat_map(|c| self.draw(c)).collect()
     }
 
-    /// What the field of a dial shows now: its look as a key, in the form the setting of VerseKit asks for, in the
-    /// picture of its series it stands at.
+    /// What the field of a dial shows now: its look as a key, in the picture of its series it stands at.
     fn dial_look(&self, context: &str, look: &Look) -> crate::render::DialLook {
         let warning =
             look.badge.as_ref().filter(|b| matches!(b.tone, Tone::Warning | Tone::Error)).map(|b| b.word.clone());
-        let compact =
-            self.state.as_ref().and_then(|s| s.get(streamdeck::FIELD_DIALS)).is_some_and(|d| d["kompakt"] == true);
         let motion = self.motion.get(context).and_then(|(frames, at, _)| frames.get(*at).copied()).unwrap_or_default();
         let game = self.keys.get(context).filter(|k| matches!(k.action, Action::GameAction | Action::Emote));
         let actions = game.map(Self::game_actions).unwrap_or_default();
@@ -1145,7 +1405,7 @@ impl Plugin {
         let value = match (bubble, on, shown.as_deref()) {
             (true, _, _) => Some(self.t("sd_z_rundum")),
             (false, None, Some(v)) => state.and_then(|s| streamdeck::telemetry_of(s, v)).map(|(text, _)| match v {
-                "ort" => crate::paint::place_on_dial(&text, compact),
+                "ort" => crate::paint::place_on_dial(&text),
                 _ => text,
             }),
             _ => None,
@@ -1166,7 +1426,6 @@ impl Plugin {
             value,
             on,
             warning,
-            compact,
             energy: self.keys.get(context).is_some_and(|k| k.settings["energie"] == true),
             motion,
             hold: look.hold,
@@ -1182,11 +1441,13 @@ impl Plugin {
         match action {
             Action::Contested => {
                 let cycle = state.and_then(|s| s.get("contested"));
-                let open = cycle.and_then(|c| c["offen"].as_bool());
+                let phase = cycle.and_then(streamdeck::hangar_phase);
                 let value = cycle.and_then(|c| c["sekunden"].as_u64()).map_or_else(none, streamdeck::clock);
-                let (line, tone) = match open {
-                    Some(true) => (self.t("sd_z_offen"), Tone::Accent),
-                    Some(false) => (self.t("sd_z_zu"), Tone::Muted),
+                let (line, tone) = match phase {
+                    Some(phase) => {
+                        let open = phase == versekit_core::contested::Phase::Open;
+                        (self.t(streamdeck::phase_word(phase)), if open { Tone::Accent } else { Tone::Muted })
+                    }
                     None => (self.t("sd_z_keine"), Tone::Muted),
                 };
                 crate::render::InfoLook {
@@ -1375,14 +1636,18 @@ impl Plugin {
                             share,
                         }
                     }
-                    None => crate::render::InfoLook {
-                        label,
-                        colour: "gruen",
-                        value: if chosen == "ort" { crate::paint::place_on_info(&value) } else { value },
-                        line: place,
-                        tone: Tone::Accent,
-                        share,
-                    },
+                    None => {
+                        let warning = Self::warning_tone(state, chosen).map(signal_look);
+                        let (tone, colour) = warning.unwrap_or((Tone::Accent, "gruen"));
+                        crate::render::InfoLook {
+                            label,
+                            colour,
+                            value: if chosen == "ort" { crate::paint::place_on_info(&value) } else { value },
+                            line: place,
+                            tone,
+                            share,
+                        }
+                    }
                 }
             }
             None => crate::render::InfoLook {
@@ -1434,9 +1699,6 @@ impl Plugin {
         look.hold = self.hold_progress(context);
         if self.hold_hint.contains_key(context) {
             look.badge = self.badge("sd_z_halten", true, Tone::Warning);
-        }
-        if self.back_failed.contains_key(context) {
-            look.badge = self.badge("sd_z_kein_voriges", false, Tone::Warning);
         }
         let panel = self.panel_picture(context);
         let Some(key) = self.keys.get(context) else { return Vec::new() };
@@ -1538,6 +1800,10 @@ impl Plugin {
             }
             return look;
         }
+        // It opens the profile also without VerseKit.
+        if action == Action::OpenProfile {
+            return look;
+        }
         // The version the plugin came with, also without VerseKit.
         if action == Action::Version {
             look.badge = Some(Badge {
@@ -1616,11 +1882,13 @@ impl Plugin {
             Action::Contested => match state.get("contested") {
                 Some(cycle) => {
                     // The name stays; below it the time left and the state: „55 min · OFFEN“.
-                    let open = cycle["offen"].as_bool().unwrap_or(false);
                     let seconds = cycle["sekunden"].as_u64().unwrap_or(0);
-                    look.badge = self
-                        .on_off(open, "sd_z_offen", "sd_z_zu")
-                        .map(|b| Badge { word: format!("{} · {}", duration(seconds), b.word), ..b });
+                    let badge = match streamdeck::hangar_phase(cycle) {
+                        Some(versekit_core::contested::Phase::Open) => self.badge("sd_z_offen", true, Tone::Accent),
+                        Some(phase) => self.badge(streamdeck::phase_word(phase), false, Tone::Muted),
+                        None => self.badge("sd_z_keine", false, Tone::Muted),
+                    };
+                    look.badge = badge.map(|b| Badge { word: format!("{} · {}", duration(seconds), b.word), ..b });
                 }
                 None => look.badge = self.badge("sd_z_keine", false, Tone::Muted),
             },
@@ -1667,19 +1935,23 @@ impl Plugin {
                 look.badge = match streamdeck::telemetry_of(state, chosen) {
                     Some((word, _)) => {
                         let word = if chosen == "ort" { crate::paint::place_on_key(&word) } else { word };
-                        Some(Badge { word, filled: true, tone: Tone::Accent })
+                        let tone = Self::warning_tone(Some(state), chosen).map_or(Tone::Accent, |t| signal_look(t).0);
+                        Some(Badge { word, filled: true, tone })
                     }
                     None => self.badge("sd_z_ab", false, Tone::Muted),
                 };
             }
-            // The shield of the game with the stars of the level; "WANTED" below it from level 1, nothing at 0.
+            // The shield of the game with the stars of the level; "CS" and the level below it from 1, nothing at 0.
             Action::CrimeStat => {
                 let symbol = streamdeck::telemetry_symbol(state, "straftat");
                 let level = symbol.as_deref().and_then(versekit_core::cig_icons::crimestat_level);
                 look.icon = symbol.as_deref().and_then(crate::render::known_icon).unwrap_or(Action::CrimeStat.icon());
                 look.badge = match level {
                     Some(0) => None,
-                    Some(_) => Some(Badge { word: self.t("sd_z_gesucht"), filled: true, tone: Tone::Accent }),
+                    Some(level) => {
+                        let word = format!("{} {level}", self.t("sd_rg_cs"));
+                        Some(Badge { word, filled: true, tone: Tone::Accent })
+                    }
                     None => self.badge("sd_z_ab", false, Tone::Muted),
                 };
             }
@@ -1822,72 +2094,127 @@ impl Plugin {
             && self.values().and_then(|s| streamdeck::telemetry_on(s, "strom_sensoren")) == Some(false)
     }
 
+    /// The action a press of this key sends now, where it switches between two: the second while its value reads
+    /// `aktion_bei`, else the first (the mode key: SCM from NAV, otherwise NAV; no known mode: the first).
+    fn pressed_action<'a>(&self, key: &'a Key) -> Option<&'a str> {
+        let first = key.settings["aktion"].as_str().filter(|a| !a.is_empty())?;
+        let second = key.settings["aktion_zweite"].as_str().filter(|a| !a.is_empty());
+        let on_second = second.is_some() && {
+            let id = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or("");
+            let reading = self.values().and_then(|s| streamdeck::telemetry_choice(s, id));
+            reading.is_some() && reading.as_deref() == key.settings["aktion_bei"].as_str()
+        };
+        Some(if on_second { second.unwrap_or(first) } else { first })
+    }
+
+    /// The one place that says what a key of the game tells beside its name: a warning, the key of the game or a
+    /// quiet hint. Every drawing of a key reads it.
+    fn game_note(&self, key: &Key) -> Option<GameNote> {
+        let actions = Self::game_actions(key);
+        let Some(first) = actions.first() else { return Some(GameNote::Choose) };
+        if let Some((text, icon)) = actions.iter().find_map(|a| self.game_block(a)) {
+            return Some(GameNote::Blocked(text, icon));
+        }
+        if self.radar_off(key) {
+            return Some(GameNote::RadarOff);
+        }
+        // The own choice of the key (`taste_anzeigen`) goes before the choice of VerseKit for all keys, which is
+        // kept while VerseKit is away.
+        let wanted = key.settings["taste_anzeigen"].as_bool().unwrap_or(self.table.keys_shown);
+        let pressed = self.pressed_action(key).filter(|_| key.controller == Controller::Keypad).unwrap_or(first);
+        let bound = match self.bindings.get(pressed) {
+            Some(binding) if !self.offline() => binding.key.clone(),
+            _ => self.table.get(pressed).map_or_else(String::new, |e| {
+                versekit_core::controls::input_readable(&e.input, Some(versekit_core::joysticks::Kind::Keyboard))
+            }),
+        };
+        // The key the player asked for goes before the quiet hints.
+        let shown = (wanted && !bound.is_empty()).then_some(bound);
+        if shown.is_none() && Self::dangerous(key) {
+            return Some(GameNote::Hold);
+        }
+        if shown.is_none() && actions.iter().all(|a| self.via_game(a)) {
+            return Some(GameNote::ViaGame);
+        }
+        if actions.iter().any(|a| self.bindings.get(a).is_some_and(|b| b.unsafe_key)) {
+            return Some(GameNote::Unsafe);
+        }
+        if self.moves_bubble_faces(&actions) {
+            return Some(GameNote::Bubble);
+        }
+        match shown {
+            Some(bound) => Some(GameNote::Key(bound)),
+            None => actions.iter().all(|a| versekit_core::streamdeck::needs_weapon(a)).then_some(GameNote::NeedsWeapon),
+        }
+    }
+
+    fn note_badge(&self, note: GameNote) -> Option<Badge> {
+        match note {
+            GameNote::Choose => self.badge("sd_ga_waehlen", false, Tone::Muted),
+            GameNote::Blocked(text, _) => Some(Badge { word: self.t(text), filled: false, tone: Tone::Warning }),
+            GameNote::RadarOff => self.badge("sd_z_radar_aus", false, Tone::Warning),
+            GameNote::Hold => self.badge("sd_z_halten", false, Tone::Muted),
+            GameNote::ViaGame => self.badge("sd_ga_ueber_spiel", false, Tone::Accent),
+            GameNote::Unsafe => self.badge("sd_ga_unsicher", false, Tone::Warning),
+            GameNote::Bubble => self.badge("sd_z_rundum", false, Tone::Muted),
+            GameNote::Key(word) => Some(Badge { word, filled: false, tone: Tone::Muted }),
+            GameNote::NeedsWeapon => self.badge("sd_z_mit_waffe", false, Tone::Muted),
+        }
+    }
+
+    /// What a key of the new deck says below its face: what the game answered to a press, a warning, the key of the
+    /// game where it is wanted. The quiet hints (hold, through the game) are not written there.
+    pub(super) fn face_note(&self, context: &str) -> Option<Badge> {
+        let key = self.keys.get(context)?;
+        if key.action == Action::PageSwitch {
+            let unlinked = self.unlinked.contains(&key.device);
+            return unlinked.then(|| self.badge("sd_z_nicht_verbunden", false, Tone::Warning)).flatten();
+        }
+        if let Some((word, _)) = self.reply_hint.get(context) {
+            return self.badge(word, true, Tone::Warning);
+        }
+        if self.hold_hint.contains_key(context) {
+            return self.badge("sd_z_halten", true, Tone::Warning);
+        }
+        let game_key = matches!(key.action, Action::GameAction | Action::Emote);
+        match self.game_note(key)? {
+            GameNote::Hold | GameNote::ViaGame => None,
+            // Only a key of the game waits for an action to be chosen.
+            GameNote::Choose if !game_key => None,
+            note => self.note_badge(note),
+        }
+    }
+
     fn game_look(&self, key: &Key, look: &mut Look) {
         let actions = Self::game_actions(key);
-        let Some(first) = actions.first() else {
-            look.badge = self.badge("sd_ga_waehlen", false, Tone::Muted);
-            return;
-        };
-        // The long name of the game only where the key brings no short name of its own; without VerseKit the name
-        // the table keeps, else the short name the plugin brings in the language of the table.
-        let short = key.settings["name"].as_str().is_some_and(|n| !n.trim().is_empty());
-        if !short {
-            let kept = self.table.get(first).map(|e| e.name.clone()).filter(|n| !n.is_empty());
-            let name = match self.bindings.get(first) {
-                Some(binding) if !self.offline() => Some(binding.name.clone()),
-                _ => kept.or_else(|| {
-                    versekit_core::streamdeck::short_name(first, self.lang())
-                        .map(|s| versekit_core::streamdeck::written(s, self.lang()))
-                }),
-            };
-            if let Some(name) = name {
-                look.label = self.fitted_name(first, name);
-            }
-        }
-        let blocked = actions.iter().find_map(|a| self.game_block(a));
-        match blocked {
-            Some((text, icon)) => {
-                look.icon = icon;
-                look.icon_tone = Tone::Warning;
-                look.badge = Some(Badge { word: self.t(text), filled: false, tone: Tone::Warning });
-            }
-            None if self.radar_off(key) => look.badge = self.badge("sd_z_radar_aus", false, Tone::Warning),
-            // A dangerous game action says that it must be held, instead of its key.
-            None if Self::dangerous(key) => look.badge = self.badge("sd_z_halten", false, Tone::Muted),
-            // Triggered through the telemetry of the game: the key says so instead of its key.
-            None if !actions.is_empty() && actions.iter().all(|a| self.via_game(a)) => {
-                look.badge = self.badge("sd_ga_ueber_spiel", false, Tone::Accent);
-            }
-            // A key held with Alt Gr: the game may press the key alone, so the key says so in the colour of warnings.
-            None if actions.iter().any(|a| self.bindings.get(a).is_some_and(|b| b.unsafe_key)) => {
-                look.icon_tone = Tone::Warning;
-                look.badge = self.badge("sd_ga_unsicher", false, Tone::Warning);
-            }
-            // The key of the game only where it is wanted; without it the name stands larger.
-            None => {
-                // The own choice of the key (`taste_anzeigen`) goes before the choice of VerseKit for all keys, which
-                // is kept while VerseKit is away.
-                let wanted = key.settings["taste_anzeigen"].as_bool().unwrap_or(self.table.keys_shown);
-                let shown = match self.bindings.get(first) {
-                    Some(binding) if !self.offline() => binding.key.clone(),
-                    _ => self.table.get(first).map_or_else(String::new, |e| {
-                        versekit_core::controls::input_readable(
-                            &e.input,
-                            Some(versekit_core::joysticks::Kind::Keyboard),
-                        )
+        if let Some(first) = actions.first() {
+            // The long name of the game only where the key brings no short name of its own; without VerseKit the
+            // name the table keeps, else the short name the plugin brings in the language of the table.
+            let short = key.settings["name"].as_str().is_some_and(|n| !n.trim().is_empty());
+            if !short {
+                let kept = self.table.get(first).map(|e| e.name.clone()).filter(|n| !n.is_empty());
+                let name = match self.bindings.get(first) {
+                    Some(binding) if !self.offline() => Some(binding.name.clone()),
+                    _ => kept.or_else(|| {
+                        versekit_core::streamdeck::short_name(first, self.lang())
+                            .map(|s| versekit_core::streamdeck::written(s, self.lang()))
                     }),
                 };
-                if self.moves_bubble_faces(&actions) {
-                    // A bubble shield has no faces to move: the key says so instead of its key.
-                    look.badge = self.badge("sd_z_rundum", false, Tone::Muted);
-                } else if wanted && !shown.is_empty() {
-                    look.badge = Some(Badge { word: shown, filled: false, tone: Tone::Muted });
-                } else if actions.iter().all(|a| versekit_core::streamdeck::needs_weapon(a)) {
-                    // A hand signal plays only with a weapon drawn: the key says so below its name.
-                    look.badge = self.badge("sd_z_mit_waffe", false, Tone::Muted);
+                if let Some(name) = name {
+                    look.label = self.fitted_name(first, name);
                 }
             }
         }
+        let Some(note) = self.game_note(key) else { return };
+        match &note {
+            GameNote::Blocked(_, icon) => {
+                look.icon = icon;
+                look.icon_tone = Tone::Warning;
+            }
+            GameNote::Unsafe => look.icon_tone = Tone::Warning,
+            _ => {}
+        }
+        look.badge = self.note_badge(note);
     }
 
     /// The name a game action key shows: the long name of the game where it stands whole on the key
@@ -1932,29 +2259,14 @@ impl Plugin {
             return Vec::new();
         }
         if key.action == Action::PageSwitch {
-            // The key of an area that also goes back: a tap switches, holding it goes to the previous profile, so
-            // nothing happens before the key comes up.
-            if key.settings[SETTING_BACK] == true {
-                self.back_held.insert(context.to_string(), self.now());
-                return Vec::new();
-            }
             return self.switch_by_key(context, &key);
         }
         // A value key may carry a game action (`aktion`): a press on the key sends it, the value stays on show.
         if key.action == Action::Telemetry
             && key.controller == Controller::Keypad
-            && let Some(action) = key.settings["aktion"].as_str().filter(|a| !a.is_empty())
+            && let Some(action) = self.pressed_action(&key)
         {
-            // A key with a second action switches: the first while the value reads other than `aktion_bei`, the
-            // second while it reads that (the mode key: SCM from NAV, otherwise NAV; no known mode: the first).
-            let second = key.settings["aktion_zweite"].as_str().filter(|a| !a.is_empty());
-            let on_second = second.is_some() && {
-                let id = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or("");
-                let state = self.values();
-                let reading = state.and_then(|s| streamdeck::telemetry_choice(s, id));
-                reading.is_some() && reading.as_deref() == key.settings["aktion_bei"].as_str()
-            };
-            return self.game_down(context, if on_second { second.unwrap_or(action) } else { action }, verse);
+            return self.game_down(context, action, verse);
         }
         // The colour is the plugin's own: the next one of the palette, kept in the global settings, also offline.
         if key.action == Action::Colour {
@@ -1993,6 +2305,7 @@ impl Plugin {
             | Action::Colour
             | Action::Telemetry
             | Action::PageSwitch
+            | Action::OpenProfile
             | Action::CrimeStat
             | Action::Pilot
             | Action::ContractCard
@@ -2152,46 +2465,11 @@ impl Plugin {
         self.draw(context)
     }
 
-    /// How far a key held down is filled (0 to 1): the ring of a dangerous game action, or the way back of a page
-    /// key; `None` where neither is held.
+    /// How far a dangerous game action held down is filled (0 to 1): its ring; `None` where none is held.
     fn hold_progress(&self, context: &str) -> Option<f32> {
-        let (since, full) = match self.guarded.get(context) {
-            Some(guard) => (guard.since, HOLD),
-            None => (*self.back_held.get(context)?, BACK_HOLD),
-        };
+        let since = self.guarded.get(context)?.since;
         let held = self.now().saturating_duration_since(since);
-        Some((held.as_secs_f32() / full.as_secs_f32()).min(1.0))
-    }
-
-    /// The page keys held for the way back are drawn anew as they fill; a way back that left its key showing is told
-    /// on the key.
-    fn follow_back(&mut self) -> Vec<Value> {
-        let now = self.now();
-        let mut out = Vec::new();
-        let held: Vec<String> = self.back_held.keys().cloned().collect();
-        for context in held {
-            out.extend(self.draw(&context));
-        }
-        let lost: Vec<String> = self
-            .back_sent
-            .iter()
-            .filter(|(_, at)| now.saturating_duration_since(**at) >= BACK_WAIT)
-            .map(|(c, _)| c.clone())
-            .collect();
-        for context in lost {
-            self.back_sent.remove(&context);
-            self.back_failed.insert(context.clone(), now + BACK_HINT);
-            out.push(note(&format!("Kein voriges Profil: {context} zeigt noch")));
-            out.push(Self::alert(&context));
-            out.extend(self.draw(&context));
-        }
-        let ended: Vec<String> =
-            self.back_failed.iter().filter(|(_, until)| **until <= now).map(|(c, _)| c.clone()).collect();
-        for context in ended {
-            self.back_failed.remove(&context);
-            out.extend(self.draw(&context));
-        }
-        out
+        Some((held.as_secs_f32() / HOLD.as_secs_f32()).min(1.0))
     }
 
     /// The dangerous game actions held down: once held for [`HOLD`] the action goes to the game (and is let go with
@@ -2237,24 +2515,6 @@ impl Plugin {
     /// A key let go: a game action held by it is released; a counted switch is switched or set back; an emote
     /// tapped goes back to its page; a dangerous game action let go too early sends nothing and says „HALTEN“.
     fn release(&mut self, context: &str, verse: &mut dyn Verse) -> Vec<Value> {
-        if let Some(since) = self.back_held.remove(context) {
-            let Some(key) = self.keys.get(context).cloned() else { return Vec::new() };
-            if self.now().saturating_duration_since(since) < BACK_HOLD {
-                let mut out = self.draw(context);
-                out.extend(self.switch_by_key(context, &key));
-                return out;
-            }
-            // Without a profile name the Stream Deck program goes back to the profile shown before. It answers
-            // nothing: a key that stays showing got none.
-            self.page_pending = None;
-            self.back_sent.insert(context.to_string(), self.now());
-            let mut out = vec![
-                json!({"event": "switchToProfile", "context": self.uuid, "device": key.device, "payload": {}}),
-                note(&format!("Zurück zum vorigen Profil auf Gerät {}", key.device)),
-            ];
-            out.extend(self.draw(context));
-            return out;
-        }
         if let Some(guard) = self.guarded.remove(context)
             && !guard.sent
         {
@@ -2336,13 +2596,7 @@ impl Plugin {
         let Some(names) = self.profiles.contains(&profile).then(|| self.pages.get(&profile)).flatten() else {
             return Vec::new();
         };
-        let seat = self
-            .state
-            .as_ref()
-            .filter(|s| self.missing.is_none() && streamdeck::Readiness::of(s).is_some_and(|r| r.game_runs))
-            .and_then(streamdeck::device_page_of)
-            .and_then(|(_, page)| page.number_in(names));
-        let Some(number) = seat.or_else(|| streamdeck::DevicePage::OnFoot.number_in(names)) else {
+        let Some(number) = self.start_page(names, self.game_reported()) else {
             return Vec::new();
         };
         let number = number as u64;
@@ -2355,20 +2609,89 @@ impl Plugin {
         out
     }
 
-    /// The game ended: every device the plugin switched and still shows goes back to the profile before. A switch of
-    /// the plugin stands above the profiles bound to programs until it asks for the previous one.
+    /// The game ended: the next start switches anew. A device the plugin switched and that still shows a profile of
+    /// the plugin is asked once for the previous one; a switch of the plugin stands above the profiles bound to
+    /// programs until then.
     fn leave_after_game(&mut self) -> Vec<Value> {
-        let devices: Vec<String> =
-            self.device_page.keys().filter(|d| self.keys.values().any(|k| k.device == **d)).cloned().collect();
+        let back: Vec<String> = self.marked().into_iter().filter(|d| self.shows_profile(d)).collect();
         self.page_pending = None;
+        self.launch_due = None;
+        self.game_on = false;
+        // The log of the game stays fresh for a while: a state still saying it runs is no new start.
+        self.game_running = true;
         let mut out = Vec::new();
-        for device in devices {
-            self.device_page.remove(&device);
-            self.switch_waiting.remove(&device);
+        for device in &back {
+            self.entering.retain(|d| d != device);
+            self.end_sent.insert(device.clone(), self.now());
             out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device, "payload": {}}));
-            out.push(note(&format!("Spiel beendet: zurück zum vorigen Profil auf Gerät {device}")));
+            out.push(note(&format!("Spiel beendet: Bitte um das vorige Profil auf Gerät {device}")));
+        }
+        let marked: Vec<String> =
+            self.global["auto_spiel"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        for device in &marked {
+            self.device_page.remove(device);
+            self.switch_waiting.remove(device);
+        }
+        out.extend(self.forget_marks());
+        out
+    }
+
+    /// Drops the marks of the run of the game and keeps that; nothing where there is none.
+    fn forget_marks(&mut self) -> Vec<Value> {
+        if self.global["auto_spiel"].as_object().is_none_or(|m| m.is_empty()) {
+            return Vec::new();
+        }
+        self.global["auto_spiel"] = json!({});
+        vec![self.save_global()]
+    }
+
+    /// A device still showing the profile [`BACK_WAIT`] after it was asked for the previous one: the program had
+    /// none. Only the log says so.
+    fn follow_end(&mut self) -> Vec<Value> {
+        let now = self.now();
+        let late: Vec<String> = self
+            .end_sent
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= BACK_WAIT)
+            .map(|(d, _)| d.clone())
+            .collect();
+        let mut out = Vec::new();
+        for device in late {
+            self.end_sent.remove(&device);
+            if self.shows_profile(&device) {
+                out.push(note(&format!("Gerät {device}: kein voriges Profil, das VerseKit-Profil bleibt")));
+            }
         }
         out
+    }
+
+    /// The devices whose mark says the plugin brought them to its profile.
+    fn marked(&self) -> Vec<String> {
+        self.global["auto_spiel"]
+            .as_object()
+            .map(|m| m.iter().filter(|(_, v)| v["geschaltet"] == true).map(|(d, _)| d.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// An end of the game the plugin did not see, looked at once: no start of the game was told for a while and
+    /// VerseKit, seeing the log, says the game does not run. Its marks would keep the next start from switching.
+    fn follow_missed_end(&mut self) -> Vec<Value> {
+        let stopped = self.global_read
+            && !self.missed_decided
+            && !self.launch_seen
+            && self.now() >= self.epoch + MISSED_WAIT
+            && self.missing.is_none()
+            && self
+                .state
+                .as_ref()
+                .and_then(streamdeck::Readiness::of)
+                .is_some_and(|r| !r.game_runs && r.log_found == Some(true));
+        if !stopped {
+            return Vec::new();
+        }
+        self.missed_decided = true;
+        // The state said before that the game runs: this is its end, seen before the program tells it.
+        if self.game_on { self.leave_after_game() } else { self.forget_marks() }
     }
 
     /// A new wish of VerseKit for a page of the device: it is carried out once no key is held down. The wish VerseKit
@@ -2592,12 +2915,11 @@ impl Plugin {
             || !self.dial_waiting.is_empty()
             || !self.guarded.is_empty()
             || !self.hold_hint.is_empty()
-            || !self.back_held.is_empty()
-            || !self.back_sent.is_empty()
-            || !self.back_failed.is_empty()
+            || !self.end_sent.is_empty()
             || !self.reply_hint.is_empty()
             || self.local_keys.count() > 0
             || !self.switch_waiting.is_empty()
+            || self.launch_due.is_some()
             || self.page_pending.is_some()
             || !self.vitals_alarm.is_empty()
             || self.moves()
@@ -2613,7 +2935,9 @@ impl Plugin {
         let switches = self.follow_switches();
         let mut out = switches;
         out.extend(self.follow_guards(verse));
-        out.extend(self.follow_back());
+        out.extend(self.follow_end());
+        out.extend(self.follow_launch());
+        out.extend(self.follow_missed_end());
         out.extend(self.carry_out_page_wish());
         let due: Vec<String> =
             self.motion.iter().filter(|(_, (_, _, at))| *at <= now).map(|(c, _)| c.clone()).collect();
@@ -3043,6 +3367,7 @@ impl Plugin {
             self.offer_waiting = None;
         }
         // Asked for by the player: every device meant gets its offer again, also one that had it.
+        let mut wished: Vec<String> = Vec::new();
         if let Some((nr, wanted)) = self.state.as_ref().and_then(streamdeck::profile_wish_of)
             && self.offer_wish != Some(nr)
         {
@@ -3053,6 +3378,7 @@ impl Plugin {
                 .filter(|d| wanted.as_ref().is_none_or(|id| *id == d.id))
                 .map(|d| offer_mark(&d.id, self.edition))
                 .collect();
+            wished.clone_from(&marks);
             self.offered.retain(|mark| !marks.contains(mark));
             self.offer_waiting = None;
         }
@@ -3087,11 +3413,21 @@ impl Plugin {
             if self.offered.contains(&mark) || self.offer_waiting.is_some() {
                 continue;
             }
+            // VerseKit opened this profile already, and there is only one device it can be for: not a second question.
+            let alone = self.devices.iter().filter(|d| profile_base(d.kind) == Some(base)).count() == 1;
+            let by_versekit = self.state.as_ref().map(streamdeck::profile_asked_of).unwrap_or_default();
+            if alone && !wished.contains(&mark) && by_versekit.iter().any(|b| b == base) {
+                self.offered.push(mark);
+                changed = true;
+                continue;
+            }
             self.offered.push(mark);
             self.offer_waiting = Some((device.id.clone(), now));
             changed = true;
             out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device.id, "payload": {"profile": profile_name(&profile)}}));
             out.push(note(&format!("switchToProfile {} für Gerät {}", profile_name(&profile), device.id)));
+            // VerseKit keeps it, so it does not open the same profile beside this question.
+            let _ = verse.command(&Command::ProfileAsked(device.id.clone()));
         }
         if changed {
             self.global["profil_angeboten"] = json!(self.offered);
@@ -3126,6 +3462,7 @@ pub fn telemetry_bar(share: Option<f64>, gauge: Option<streamdeck::TelemetryGaug
         Level::Red => Some("rot"),
         Level::Blue => Some("blau"),
         Level::Green => Some("gruen"),
+        Level::Muted => None,
     };
     let percent = |part: f32| (part * 100.0).round().clamp(0.0, 100.0) as u8;
     match gauge {
@@ -3143,6 +3480,17 @@ pub fn telemetry_bar(share: Option<f64>, gauge: Option<streamdeck::TelemetryGaug
     }
 }
 
+/// The tone of a key and the name of the colour of a dial for the state of a warning lamp.
+fn signal_look(tone: versekit_core::telemetry::look::Tone) -> (Tone, &'static str) {
+    use versekit_core::telemetry::look::Tone as Signal;
+    match tone {
+        Signal::Green => (Tone::Accent, "gruen"),
+        Signal::Yellow => (Tone::Warning, "gelb"),
+        Signal::Red => (Tone::Error, "rot"),
+        _ => (Tone::Muted, "gruen"),
+    }
+}
+
 /// The word and the tone of a health in per cent: good (green) from 60, hurt (yellow) from 30, critical (red) below.
 pub fn health_level(percent: u8) -> (&'static str, Tone) {
     match percent {
@@ -3152,12 +3500,13 @@ pub fn health_level(percent: u8) -> (&'static str, Tone) {
     }
 }
 
-/// Seconds as `1:05 h`, `12 min` or `45 s`.
+/// Seconds as `1:05 h`, `12 min` or `45 s`: the short form of [`streamdeck::clock`], cut off, never rounded up, so
+/// it names the same minute.
 pub fn duration(seconds: u64) -> String {
     if seconds >= 3600 {
         format!("{}:{:02} h", seconds / 3600, (seconds % 3600) / 60)
     } else if seconds >= 60 {
-        format!("{} min", seconds.div_ceil(60))
+        format!("{} min", seconds / 60)
     } else {
         format!("{seconds} s")
     }

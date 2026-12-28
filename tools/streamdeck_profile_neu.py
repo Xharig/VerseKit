@@ -11,7 +11,8 @@ Usage: py -I tools/streamdeck_profile_neu.py [--check] [--anfrage]
                   need a picture); `cargo test -p versekit-streamdeck static_key_pictures -- --ignored` draws them
                   into streamdeck-plugin/tasten-bilder/, the next run embeds them
   without a flag: writes streamdeck-plugin/profiles/VerseKit-StreamDeck-PlusXL-{DE,EN}.streamDeckProfile
-  --check:        builds in memory and only reports what is missing (nothing is written)
+  --check:        builds in memory and reports what is missing and which profile is outdated (nothing is written;
+                  exit code 1 with an outdated one)
 """
 import copy
 import io
@@ -56,6 +57,20 @@ def request_stem(lang, name, symbol):
 
 
 STEM = "VerseKit-StreamDeck-PlusXL"
+# The key back to the profile the player came from (`name|kind|key|symbol`), and the place of the layout it takes on
+# the devices with room for the whole layout: page, row, column.
+BACK = "Zurück|z|back|undo-2"
+BACK_PAGE, BACK_ROW, BACK_COL, BACK_TAKES = "Übersicht", 0, 6, "Auftrag|v|auftrag_fortschritt"
+NAMES_EN["Zurück"] = "Back"
+
+
+def rows_with_back(page):
+    """The rows of a page of the layout, the back key on its place."""
+    rows = [list(row) for row in page["rows"][:4]]
+    if page["name"] == BACK_PAGE:
+        assert rows[BACK_ROW][BACK_COL] == BACK_TAKES, rows[BACK_ROW][BACK_COL]
+        rows[BACK_ROW][BACK_COL] = BACK
+    return rows
 # The commit that still holds the Plus XL profile of the old edition (the base of the new layout).
 OLD_REF = "63dad5ab7"
 PLUGIN = "com.xharig.versekit"
@@ -263,8 +278,31 @@ class Builder:
                 self.used_images[image] = self.images[image]
         return action
 
+    def back_key(self, where):
+        """The key "Switch Profile" of the Stream Deck program with no device and no profile named: the player sets
+        nothing up."""
+        shown = shown_name("Zurück", self.lang)
+        stem = request_stem(self.lang, shown, "undo-2")
+        REQUESTS[stem] = {"datei": stem, "name": shown, "symbol": "undo-2"}
+        state = {"FontFamily": "", "FontSize": 9, "FontStyle": "", "FontUnderline": False, "OutlineThickness": 1,
+                 "ShowTitle": False, "Title": shown, "TitleAlignment": "bottom", "TitleColor": "#9ce430"}
+        picture = PICTURES / f"{stem}.png"
+        if picture.exists():
+            path = f"Images/vk-{stem}.png"
+            self.images[path] = self.used_images[path] = picture.read_bytes()
+            state["Image"] = path
+        program = "com.elgato.streamdeck.profile.rotate"
+        return {
+            "ActionID": action_id(where, "back"), "LinkedTitle": True, "Name": "Switch Profile",
+            "Plugin": {"Name": "Switch Profile", "UUID": program, "Version": "1.0"}, "Resources": None,
+            "Settings": {"DeviceUUID": "", "PageIndex": 1, "ProfileUUID": ""}, "State": 0, "States": [state],
+            "UUID": program,
+        }
+
     def key(self, token, context, col, row):
         """The action of a token; the keys of VerseKit itself are drawn after the design page too."""
+        if token == BACK:
+            return self.back_key(f"{context}/{col},{row}")
         action = self.key_plain(token, context, col, row)
         if action is not None and action["UUID"].rsplit(".", 1)[-1] in OWN_LOOK:
             settings = action.setdefault("Settings", {}) or {}
@@ -425,8 +463,6 @@ class Builder:
                 }
                 if inside:
                     settings["aktiv"] = True
-                if name == "VerseKit":
-                    settings["zurueck_lang"] = True
                 # The page of the area written small under its name: the page shown, or the first of the area.
                 under = page["name"] if inside else pages[first_of[name]][1]["name"]
                 under = {"Körper": "Vitals", "Zielhilfe": "Pips", "Flughilfe": "IFCS"}.get(under, under)
@@ -434,7 +470,7 @@ class Builder:
                 action = base_action("seitenwechsel", settings, shown, f"{context}/side{g_row}")
                 action["States"][0]["TitleColor"] = "#9ce430"
                 keypad[f"0,{g_row}"] = action
-            for row, tokens in enumerate(page["rows"][:4]):
+            for row, tokens in enumerate(rows_with_back(page)):
                 for col, token in enumerate(tokens):
                     made = self.key(token, context, col + 1, row)
                     if made is not None:
@@ -482,10 +518,22 @@ def main():
             encoding="utf-8")
         print(len(REQUESTS), "pictures requested")
         return
+    # Written only after both were read: the English one reads the German profile of the old edition too.
+    finish({PROFILES / f"{STEM}-{lang}.streamDeckProfile": data for lang, data in built.items()}, check)
+
+
+def finish(built, check):
+    """Writes the built profiles; with `check` nothing is written, and the program ends with 1 where a file on disk
+    is not what the layout and the names build now."""
     if not check:
-        # Written only after both were read: the English one reads the German profile of the old edition too.
-        for lang, data in built.items():
-            (PROFILES / f"{STEM}-{lang}.streamDeckProfile").write_bytes(data)
+        for path, data in built.items():
+            path.write_bytes(data)
+        return
+    outdated = [path.name for path, data in built.items() if not path.is_file() or path.read_bytes() != data]
+    for name in outdated:
+        print("outdated:", name)
+    if outdated:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

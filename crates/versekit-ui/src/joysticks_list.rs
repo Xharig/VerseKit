@@ -43,7 +43,7 @@ use versekit_core::theme::Scheme;
 
 use crate::joysticks_page::{GAP, LINE_GAP, cell, text_width};
 use crate::widgets::{self, ButtonKind};
-use crate::{color, control_radius};
+use crate::{color, control_radius, scrolling};
 
 /// How often it is looked whether the sources of the names and the saved files changed, in seconds.
 const KEY_SECONDS: f64 = 3.0;
@@ -692,8 +692,6 @@ fn controls_block(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, groups: &
         );
     });
     ui.add_space(GAP / 2.0);
-    let width = ui.available_width();
-    widgets::search_field(ui, &mut state.search, &t("s_pl_belegung"), scheme, width);
 }
 
 /// Does a row pass the filters: group, favourites, own, unbound, search?
@@ -718,9 +716,10 @@ fn row_frame() -> egui::Frame {
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 8, top: 4, bottom: 4 })
 }
 
-/// The names of the columns, above the rows of an open group.
+/// The names of the columns, above the rows of the groups.
 fn column_head(ui: &mut Ui, scheme: &Scheme) {
-    row_frame().show(ui, |ui| {
+    // The unseen border stands for the one of a row, so the columns are as far in as there.
+    row_frame().stroke(egui::Stroke::new(1.0, egui::Color32::TRANSPARENT)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (name, column) = widths(ui, ui.available_width());
         ui.horizontal_top(|ui| {
@@ -928,53 +927,93 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths, data
     let now = ui.input(|i| i.time);
     state.poll_files(now, paths);
     let groups = state.built.as_ref().map(|built| built.groups.clone()).unwrap_or_default();
-    controls_block(ui, scheme, state, &groups);
-    state.poll_saved(now, paths);
 
-    // The table of what is shown, made again only when its sources changed.
-    let (data_id, own, stored): (u64, &Own, &[Assigned]) = match (&state.shown, &state.saved) {
-        (Shown::Game, _) => (data.id, data.own, data.stored),
-        (Shown::Factory, _) => (0, &[], data.stored),
-        (Shown::Saved(_), Some(saved)) => (saved.id, &saved.own, &saved.stored),
-        (Shown::Saved(_), None) => (0, &[], &[]),
-    };
-    let key = (data_id, names.key.clone(), state.shown.clone(), language::current().code());
-    if state.built.as_ref().is_none_or(|built| built.key != key) {
-        let view = if state.shown == Shown::Factory {
-            controls::view(View::Default, &[], &names.profile)
-        } else {
-            controls::view(View::All, own, &names.profile)
-        };
-        let lines = build(&names, &view, own, stored);
-        let mut groups: Vec<(String, String, bool)> = Vec::new();
-        for line in &lines {
-            if !groups.iter().any(|(id, _, _)| *id == line.group) {
-                let (name, real) = group_name(&names, &line.group);
-                groups.push((line.group.clone(), name, real));
+    // The drop-downs scroll with the page; search, count and the names of the columns stay at the top.
+    controls_block(ui, scheme, state, &groups);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "joysticks",
+        scheme.surface,
+        state,
+        |ui, state| -> Option<(Built, TableHead)> {
+            let width = ui.available_width();
+            widgets::search_field(ui, &mut state.search, &t("s_pl_belegung"), scheme, width);
+            state.poll_saved(now, paths);
+
+            // The table of what is shown, made again only when its sources changed.
+            let (data_id, own, stored): (u64, &Own, &[Assigned]) = match (&state.shown, &state.saved) {
+                (Shown::Game, _) => (data.id, data.own, data.stored),
+                (Shown::Factory, _) => (0, &[], data.stored),
+                (Shown::Saved(_), Some(saved)) => (saved.id, &saved.own, &saved.stored),
+                (Shown::Saved(_), None) => (0, &[], &[]),
+            };
+            let key = (data_id, names.key.clone(), state.shown.clone(), language::current().code());
+            if state.built.as_ref().is_none_or(|built| built.key != key) {
+                let view = if state.shown == Shown::Factory {
+                    controls::view(View::Default, &[], &names.profile)
+                } else {
+                    controls::view(View::All, own, &names.profile)
+                };
+                let lines = build(&names, &view, own, stored);
+                let mut groups: Vec<(String, String, bool)> = Vec::new();
+                for line in &lines {
+                    if !groups.iter().any(|(id, _, _)| *id == line.group) {
+                        let (name, real) = group_name(&names, &line.group);
+                        groups.push((line.group.clone(), name, real));
+                    }
+                }
+                state.built = Some(Built { key, lines, groups });
             }
-        }
-        state.built = Some(Built { key, lines, groups });
-    }
-    let built = state.built.take()?;
-    if !state.group.is_empty() && !built.groups.iter().any(|(id, _, _)| *id == state.group) {
-        state.group.clear();
-    }
-    let request = draw_table(ui, scheme, state, paths, &built);
-    state.built = Some(built);
-    request
+            let built = state.built.take()?;
+            if !state.group.is_empty() && !built.groups.iter().any(|(id, _, _)| *id == state.group) {
+                state.group.clear();
+            }
+            let table = table_head(ui, scheme, state, paths, &built);
+            Some((built, table))
+        },
+        |ui, state, handed| -> Option<Request> {
+            let (built, table) = handed?;
+            let request = draw_table(ui, scheme, state, paths, &built, &table);
+            state.built = Some(built);
+            request
+        },
+    )
 }
 
-/// The count, the folding of all groups and the groups with their rows.
-fn draw_table(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths, built: &Built) -> Option<Request> {
+/// What the head of the table found out, for its rows.
+struct TableHead {
+    /// The rows that pass the filters, by their place in [`Built::lines`].
+    shown: Vec<usize>,
+    /// The groups with a row shown, by their place in [`Built::groups`].
+    visible: Vec<usize>,
+    favorites: Vec<String>,
+    /// Nothing is typed into the search.
+    unsearched: bool,
+}
+
+/// The count, the folding of all groups and, over an open group, the names of the columns.
+fn table_head(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths, built: &Built) -> TableHead {
     let needle = state.search.trim().to_lowercase();
     let favorites = state.favorites(paths).to_vec();
-    let shown: Vec<&Line> = built.lines.iter().filter(|line| passes(line, state, &favorites, &needle)).collect();
+    let shown: Vec<usize> = built
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| passes(line, state, &favorites, &needle))
+        .map(|(at, _)| at)
+        .collect();
     ui.add_space(GAP / 2.0);
     let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
     let key = if count == 1 { "s_js_aktionen_eins" } else { "s_js_aktionen" };
-    let visible: Vec<&(String, String, bool)> =
-        built.groups.iter().filter(|(id, _, _)| shown.iter().any(|line| line.group == *id)).collect();
-    let all_closed = !visible.is_empty() && visible.iter().all(|(id, _, _)| state.closed.contains(id));
+    let visible: Vec<usize> = built
+        .groups
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, _, _))| shown.iter().any(|&at| built.lines[at].group == *id))
+        .map(|(at, _)| at)
+        .collect();
+    let all_closed = !visible.is_empty() && visible.iter().all(|&at| state.closed.contains(&built.groups[at].0));
     ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::Label::new(RichText::new(tf(key, &[("0", Arg::from(count))])).small().color(color(scheme.sub)))
@@ -986,15 +1025,30 @@ fn draw_table(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths
                 if all_closed {
                     state.closed.clear();
                 } else {
-                    state.closed.extend(visible.iter().map(|(id, _, _)| id.clone()));
+                    state.closed.extend(visible.iter().map(|&at| built.groups[at].0.clone()));
                 }
             }
         }
     });
     ui.add_space(GAP / 2.0);
-    if shown.is_empty() {
+    if visible.iter().any(|&at| !state.closed.contains(&built.groups[at].0)) {
+        column_head(ui, scheme);
+    }
+    TableHead { shown, visible, favorites, unsearched: needle.is_empty() }
+}
+
+/// The groups with their rows.
+fn draw_table(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut ListState,
+    paths: &Paths,
+    built: &Built,
+    table: &TableHead,
+) -> Option<Request> {
+    if table.shown.is_empty() {
         // Not the search is to blame where nothing was typed: the choice above holds nothing.
-        let key = if needle.is_empty() { "s_js_nichts_sicht" } else { "s_js_nichts" };
+        let key = if table.unsearched { "s_js_nichts_sicht" } else { "s_js_nichts" };
         ui.add(egui::Label::new(RichText::new(t(key)).small().color(color(scheme.sub))).wrap());
         return None;
     }
@@ -1004,8 +1058,10 @@ fn draw_table(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths
     ui.add_space(GAP / 2.0);
     let mut request = None;
     let mut star_for = None;
-    for (group, name, real) in visible {
-        let rows: Vec<&&Line> = shown.iter().filter(|line| line.group == *group).collect();
+    for &at in &table.visible {
+        let (group, name, real) = &built.groups[at];
+        let rows: Vec<&Line> =
+            table.shown.iter().map(|&at| &built.lines[at]).filter(|line| line.group == *group).collect();
         let open = !state.closed.contains(group);
         ui.add_space(GAP / 2.0);
         if group_head(ui, scheme, name, *real, rows.len(), open) {
@@ -1018,7 +1074,6 @@ fn draw_table(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths
         if !open {
             continue;
         }
-        column_head(ui, scheme);
         for line in rows {
             // A row outside the window takes its room without being drawn: a table of hundreds of rows stays
             // fluid. Its height is the one it had when it was drawn last.
@@ -1029,7 +1084,7 @@ fn draw_table(ui: &mut Ui, scheme: &Scheme, state: &mut ListState, paths: &Paths
                 ui.add_space(LINE_GAP);
                 continue;
             }
-            let favorite = favorites.contains(&line.action);
+            let favorite = table.favorites.contains(&line.action);
             let (clicked, drawn) = table_row(ui, scheme, line, favorite, clickable);
             state.heights.insert(line.salt, drawn.max(1.0));
             ui.add_space(LINE_GAP);

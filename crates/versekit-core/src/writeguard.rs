@@ -27,6 +27,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
 use crate::pypath::Flavor;
 
@@ -34,6 +35,31 @@ thread_local! {
     static DENY: Cell<bool> = const { Cell::new(false) };
     static ALLOWED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static DENIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a sealed place is still away.
+type Away = Box<dyn Fn() -> bool + Send>;
+
+/// The places nothing is written into while they are away, for every thread of the process.
+static SEALED: Mutex<Vec<(String, Away)>> = Mutex::new(Vec::new());
+
+/// From now on nothing is written in `folder` or below it while `away` says so: a data folder on a drive that is not
+/// mounted, where the folder of the system disk stands in for it ([`crate::lost_storage`]). The last word for a
+/// folder counts.
+pub fn seal(folder: &str, away: impl Fn() -> bool + Send + 'static) {
+    let folder = normal(folder);
+    let mut sealed = SEALED.lock().unwrap_or_else(PoisonError::into_inner);
+    sealed.retain(|(known, _)| *known != folder);
+    sealed.push((folder, Box::new(away)));
+}
+
+fn sealed(path: &str) -> bool {
+    let sealed = SEALED.lock().unwrap_or_else(PoisonError::into_inner);
+    if sealed.is_empty() {
+        return false;
+    }
+    let (path, sep) = (normal(path), Flavor::native().sep());
+    sealed.iter().any(|(folder, away)| (path == *folder || path.starts_with(&format!("{folder}{sep}"))) && away())
 }
 
 /// Block writing in this thread (`true`) or allow it again.
@@ -95,6 +121,9 @@ pub fn would_refuse(path: &str) -> bool {
 
 /// Before every write access: error if locked.
 pub fn check(op: &str, path: &str) -> io::Result<()> {
+    if sealed(path) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "the drive of the data folder is not there"));
+    }
     if !DENY.with(Cell::get) || allowed(path) {
         return Ok(());
     }

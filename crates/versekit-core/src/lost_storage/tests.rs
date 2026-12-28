@@ -24,6 +24,8 @@ use super::*;
 use crate::legacy;
 use crate::paths::Host;
 use crate::pypath::Flavor;
+#[cfg(windows)]
+use crate::storage_move::{Choice, Outcome};
 
 fn scratch(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("versekit-ablage-fehlt-{name}-{}", crate::testdir::run_tag()));
@@ -200,6 +202,77 @@ fn a_fresh_machine_still_gets_its_default_folder() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A data folder that is not there, on a drive that can be asked: below `root` on Windows, where every path has a
+/// drive; elsewhere below the usual place for mount points, as only such a path has one.
+fn missing_on_a_drive(root: &str) -> String {
+    if cfg!(windows) {
+        return Flavor::native().join(root, "Weg");
+    }
+    format!("/mnt/versekit-pruefung-{}/Weg", crate::testdir::run_tag())
+}
+
+/// The data folder is the mount point of a drive that is not mounted: an empty folder of the system disk. Nothing is
+/// written into it, the player is told, and once something lies there (the drive is mounted) it is used again. Only
+/// below Windows' drives a test can make such a root.
+#[cfg(windows)]
+#[test]
+fn the_empty_mount_point_of_a_drive_that_is_not_there_takes_nothing() {
+    let root = scratch("leerer-einhaengepunkt");
+    let p = machine_on(&root, |host| host.with_unready_roots(usize::MAX));
+    let mount = Flavor::native().join(&root, "Stick");
+    fs::create_dir_all(&mount).unwrap();
+    point_to(&p, &mount);
+
+    assert_eq!(p.app_folder(), mount, "the place the pointer names");
+    assert!(!p.set_setting("sprache", Value::str("en")), "nothing is written there");
+    assert!(crate::jsonio::write_new(&Flavor::native().join(&mount, "bestand.json"), b"[]").is_err());
+    assert!(fs::read_dir(&mount).unwrap().next().is_none(), "the folder stays empty");
+    let lost = p.storage_lost().expect("the player is told");
+    assert!(lost.unreachable.is_some() && lost.missing == mount, "{lost:?}");
+
+    // The drive is mounted: its files lie there.
+    fs::write(Flavor::native().join(&mount, "bestand.json"), "[]").unwrap();
+    assert_eq!(p.app_folder(), mount);
+    assert!(p.set_setting("sprache", Value::str("en")), "written again");
+    assert_eq!(p.storage_lost(), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An empty folder under a mount place that is just the system disk, chosen on purpose: it is used, not taken for
+/// the mount point of a drive that is not there.
+#[cfg(windows)]
+#[test]
+fn an_empty_folder_chosen_on_purpose_is_not_taken_for_a_missing_drive() {
+    let root = scratch("bewusst-leer");
+    let p = machine_on(&root, |host| host.with_unready_roots(usize::MAX));
+    let chosen = Flavor::native().join(&root, "Daten");
+    fs::create_dir_all(&chosen).unwrap();
+    // Data of one's own stay behind, so the chosen folder gets no mark of the first backup and stays empty.
+    let old = p.app_folder();
+    fs::create_dir_all(&old).unwrap();
+    fs::write(Flavor::native().join(&old, "bestand.json"), "[1]").unwrap();
+    assert_eq!(p.apply_storage_move(&chosen, Choice::SwitchOnly), Outcome::Switched);
+
+    assert_eq!(p.app_folder(), chosen);
+    assert!(p.set_setting("sprache", Value::str("en")), "written there");
+    assert_eq!(p.storage_lost(), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Under Linux the drive may be mounted deeper than the usual mount place (`/mnt/nas/<share>`): any mounted folder
+/// on the way counts.
+#[test]
+fn a_file_system_mounted_below_the_mount_place_counts() {
+    let asked = |mounted: &'static str| move |place: &str| place == mounted;
+    let (folder, root) = ("/mnt/nas/share/VerseKit", "/mnt/nas");
+    for place in ["/mnt/nas", "/mnt/nas/share", "/mnt/nas/share/VerseKit"] {
+        assert!(mounted_on_the_way(Flavor::Posix, folder, root, &asked(place)), "{place}");
+    }
+    for place in ["/mnt", "/mnt/nas/other", "/mnt/nas/sha"] {
+        assert!(!mounted_on_the_way(Flavor::Posix, folder, root, &asked(place)), "{place}");
+    }
+}
+
 /// The texts of every pointer file of the machine, to see that none was written.
 fn pointer_texts(p: &Paths) -> Vec<Option<String>> {
     let (second, second_old) = p.second_pointer_places();
@@ -214,7 +287,7 @@ fn a_drive_that_is_not_ready_is_never_traded_for_another_data_folder() {
     let root = scratch("nicht-bereit");
     let p = machine_on(&root, |host| host.with_unready_roots(usize::MAX));
     let f = Flavor::native();
-    let weg = f.join(&root, "Weg");
+    let weg = missing_on_a_drive(&root);
     let earlier = f.join(&documents(&root), "Verse-Kit");
     data_folder(&earlier);
     point_to(&p, &weg);
@@ -261,7 +334,7 @@ fn a_drive_that_gets_ready_while_waited_for_counts_as_answering() {
     let root = scratch("wird-bereit");
     let p = machine_on(&root, |host| host.with_unready_roots(2));
     let f = Flavor::native();
-    let weg = f.join(&root, "Weg");
+    let weg = missing_on_a_drive(&root);
     let there = f.join(&documents(&root), NEW_FOLDER_NAME);
     data_folder(&there);
     point_to(&p, &weg);
@@ -279,7 +352,7 @@ fn the_other_pointer_does_not_step_in_for_a_drive_that_is_not_ready() {
     let root = scratch("anderer-zeiger");
     let p = machine_on(&root, |host| host.with_unready_roots(usize::MAX));
     let f = Flavor::native();
-    let (weg, other) = (f.join(&root, "Weg"), f.join(&root, "Andere"));
+    let (weg, other) = (missing_on_a_drive(&root), f.join(&root, "Andere"));
     data_folder(&other);
     put(&p.pointer_file(), &format!("{{\"ablage_ordner\": {}}}", json_text(&weg)));
     point_to(&p, &other);

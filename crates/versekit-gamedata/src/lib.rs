@@ -408,6 +408,7 @@ impl GameData {
     /// `auftragsruf.json` (see [`contract_reputation::from_catalogs`]); `contracts` is the catalog of the contract
     /// generators ([`GameData::contract_catalog`]), `keys` the keys the entries show ([`Catalog::shown_keys`]),
     /// `offered` where they are offered ([`Catalog::offered`], for the regions, [`contract_reputation::regions`]),
+    /// `offered_at` where they are taken ([`Catalog::offered_at`], [`contract_reputation::accept_regions`]),
     /// `corrections` the known errors, `amounts` the amounts of the gains read from the reward records
     /// ([`Catalog::reward_amounts`]), for the gains whose amount the catalog does not have.
     ///
@@ -420,6 +421,7 @@ impl GameData {
         contracts: &[u8],
         keys: &std::collections::HashMap<String, ShownKeys>,
         offered: &std::collections::HashMap<String, Offered>,
+        offered_at: &std::collections::HashMap<String, Offered>,
         corrections: &[corrections::Correction],
         amounts: &contract_reputation::Amounts,
     ) -> Result<contract_reputation::Contracts, Error> {
@@ -438,6 +440,7 @@ impl GameData {
                 .map_err(failed)?;
         let entries: serde_json::Value = serde_json::from_slice(contracts).map_err(failed)?;
         read.regions = contract_reputation::regions(&entries, keys, offered);
+        read.accept = contract_reputation::accept_regions(&entries, keys, offered, offered_at);
         Ok(read)
     }
 

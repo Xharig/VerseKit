@@ -106,6 +106,60 @@ fn game_actions(bytes: &[u8]) -> BTreeSet<String> {
     found
 }
 
+/// Actions and values the profiles of the other plugin of the game give a device, so VerseKit gives them too:
+/// on a device without the dials they stand on keys.
+#[test]
+fn no_device_lacks_what_the_other_plugin_gives_it() {
+    const SALVAGE_AND_SCAN: [&str; 5] = [
+        "v_salvage_cycle_modifiers_left",
+        "v_salvage_cycle_modifiers_right",
+        "v_salvage_cycle_modifiers_structural",
+        "v_inc_scan_focus_level",
+        "v_dec_scan_focus_level",
+    ];
+    const SPACING: [&str; 2] = ["v_salvage_decrease_beam_spacing", "v_salvage_increase_beam_spacing"];
+    let wanted: [(&str, Vec<&str>); 5] = [
+        ("MK2", [&SALVAGE_AND_SCAN[..], &SPACING[..]].concat()),
+        ("Neo", [&SALVAGE_AND_SCAN[..], &SPACING[..]].concat()),
+        ("Mini", [&SALVAGE_AND_SCAN[..], &["v_salvage_reset_gimbal", "emote_atease", "emote_angry"]].concat()),
+        ("XL", vec!["tractor_beam_vehicle_decrease_distance", "tractor_beam_vehicle_increase_distance"]),
+        ("Mobile", vec!["tractor_beam_vehicle_decrease_distance", "tractor_beam_vehicle_increase_distance"]),
+    ];
+    for lang in ["DE", "EN"] {
+        let profile = |device: &str| {
+            std::fs::read(folder().join(format!("VerseKit-StreamDeck-{device}-{lang}.streamDeckProfile")))
+                .expect("profile")
+        };
+        for (device, actions) in &wanted {
+            let there = game_actions(&profile(device));
+            let lacking: Vec<&&str> = actions.iter().filter(|a| !there.contains(**a)).collect();
+            assert!(lacking.is_empty(), "{device}-{lang}: {lacking:?}");
+        }
+        // Values the other plugin shows that only a tab of a dial has: the devices without dials show them on keys.
+        let shown: [(&str, &[&str]); 4] = [
+            ("XL", &["rolle", "fortbewegung"]),
+            ("Mobile", &["fortbewegung"]),
+            ("MK2", &["fortbewegung"]),
+            ("Neo", &["fortbewegung"]),
+        ];
+        for (device, values) in shown {
+            let keys = placed(&profile(device)).1;
+            for value in values {
+                let quoted = format!("\"{value}\"");
+                let there = keys.iter().any(|key| key.action["Settings"].to_string().contains(&quoted));
+                assert!(there, "{device}-{lang}: no key shows {value}");
+            }
+        }
+        for device in ["PlusXL", "XL"] {
+            let boost_off = placed(&profile(device))
+                .1
+                .iter()
+                .any(|key| key.action["Settings"].to_string().contains("\"gsafe_boost_aus\""));
+            assert!(boost_off, "{device}-{lang}: no key says that the boost switched G-Safe off");
+        }
+    }
+}
+
 #[test]
 fn every_key_and_dial_of_the_new_profiles_stands_inside_the_grid_of_its_device() {
     for (base, columns, rows, dials) in GRIDS {
@@ -277,10 +331,9 @@ fn every_game_action_of_the_profiles_of_edition_5_is_in_the_new_profile_of_the_d
 
 /// The keys of the Stream Deck program itself are functions too: what the profiles of edition 5 carry of them (the
 /// keys a hotkey presses and the address of a website; a hotkey without a key is a label and no function), the new
-/// profile carries. The way back to the player's own profile is the key of
-/// the area VerseKit held down, on every device.
+/// profile carries.
 #[test]
-fn the_keys_of_the_stream_deck_program_stay_and_every_profile_has_the_way_back() {
+fn the_keys_of_the_stream_deck_program_stay() {
     let own = |bytes: &[u8]| -> std::collections::BTreeSet<String> {
         placed(bytes)
             .1
@@ -308,20 +361,38 @@ fn the_keys_of_the_stream_deck_program_stay_and_every_profile_has_the_way_back()
             let new = std::fs::read(folder().join(&file)).expect("new");
             let missing: Vec<String> = own(&old).difference(&own(&new)).cloned().collect();
             assert!(missing.is_empty(), "{file}: {missing:?} of the old profile are not in the new one");
-            let areas: Vec<_> = placed(&new)
-                .1
-                .into_iter()
-                .filter(|k| k.action["UUID"] == Action::PageSwitch.uuid())
-                .filter(|k| {
-                    let name = k.action["Settings"]["name"].as_str().unwrap_or_default();
-                    // MK.2 has no key of the area VerseKit: its pages follow the area on foot.
-                    name == "VerseKit" || (base == "VerseKit-StreamDeck-MK2" && ["Zu Fuß", "On foot"].contains(&name))
-                })
-                .collect();
-            assert!(!areas.is_empty(), "{file}: no key of the area VerseKit");
-            for key in &areas {
-                assert_eq!(key.action["Settings"]["zurueck_lang"], true, "{file}: no way back on {}", key.action);
+        }
+    }
+}
+
+/// The way back is the key "Switch Profile" of the Stream Deck program with no target, so it needs no setup. The
+/// plugin cannot press it, and no other key of a profile asks for the previous one. The devices with room for the
+/// whole layout have it on the page VerseKit, the others on one page of every page of the layout.
+#[test]
+fn every_profile_has_the_back_key_without_a_target() {
+    for (base, ..) in GRIDS {
+        for lang in ["DE", "EN"] {
+            let file = format!("{base}-{lang}.streamDeckProfile");
+            let bytes = std::fs::read(folder().join(&file)).expect("profile");
+            let keys = placed(&bytes).1;
+            let back: Vec<_> =
+                keys.iter().filter(|k| k.action["UUID"] == "com.elgato.streamdeck.profile.rotate").collect();
+            for key in &back {
+                for target in ["DeviceUUID", "ProfileUUID"] {
+                    assert_eq!(key.action["Settings"][target], "", "{file}: a target in {}", key.action);
+                }
+                assert_eq!(key.action["States"][0]["Title"], if lang == "EN" { "Back" } else { "Zurück" }, "{file}");
+                let image = key.action["States"][0]["Image"].as_str().unwrap_or("");
+                assert!(!image.is_empty(), "{file}: a back key without a picture");
             }
+            let whole = ["-XL", "-Mobile", "-PlusXL"].iter().any(|kind| base.ends_with(kind));
+            if whole {
+                assert_eq!(back.len(), 1, "{file}: back keys");
+            } else {
+                assert!(back.len() >= 17, "{file}: {} back keys", back.len());
+            }
+            let long = keys.iter().any(|k| !k.action["Settings"]["zurueck_lang"].is_null());
+            assert!(!long, "{file}: a key still asks for the previous profile when held");
         }
     }
 }

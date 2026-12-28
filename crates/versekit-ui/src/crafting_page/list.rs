@@ -160,7 +160,7 @@ pub(super) fn split_sizes(text: &str) -> (Vec<i64>, String) {
     (sizes, rest)
 }
 
-/// Whether the search text finds the item: its name, its maker, its kind, the
+/// Whether the search text finds the item: its name, its maker, its kind (as the blueprint list finds it), the
 /// names of its category and subcategory, or a material of its recipe.
 pub(super) fn found(
     item: &CraftItem,
@@ -173,6 +173,7 @@ pub(super) fn found(
         || lower(&item.name).contains(text)
         || lower(&item.manufacturer).contains(text)
         || lower(&item.kind).contains(text)
+        || !item.catalog_kind.is_empty() && versekit_core::blueprints::hits_kind(item.shown_kind(), text)
         || lower(&names.path(place)).contains(text)
         || from_material.contains(item.name.as_str())
 }
@@ -511,9 +512,6 @@ fn ship_line(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, marks: &[Have]
 
 /// Everything above the list: search, buttons, categories, switches and filters.
 fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState) {
-    let width = ui.available_width();
-    widgets::search_field(ui, &mut state.search, &t("s_pl_herstellung"), scheme, width);
-    ui.add_space(4.0);
     ui.horizontal_wrapped(|row| {
         if row
             .add(widgets::Button::new(&t("s_fb_filter_leeren"), ButtonKind::Normal, scheme).icon("funnel-x"))
@@ -771,8 +769,49 @@ fn heading(ui: &Ui, scheme: &Scheme, rect: Rect, title: String) {
 }
 
 /// The list side of the page in `height` points: filters, the material lines
-/// of the search and the list. A click on an item chooses it.
+/// of the search and the list. A click on an item chooses it. The search stays
+/// while the list scrolls.
 pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, marks: &[Have], height: f32) {
+    crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "herstellung",
+        scheme.bg,
+        state,
+        |head, state| {
+            let top = head.cursor().min.y;
+            let width = head.available_width();
+            widgets::search_field(head, &mut state.search, &t("s_pl_herstellung"), scheme, width);
+            head.cursor().min.y - top
+        },
+        |body, state, search| {
+            body.add_space(4.0);
+            let above = list_head(body, scheme, state, marks);
+            let room = (height - search - above.used - 16.0).max(super::list_min(body));
+            if above.shown.is_empty() {
+                // Without the slots of the ship its line says why the list is empty, not "nothing found".
+                if above.no_material && state.ship_fit.0 != ShipFit::NoData {
+                    widgets::empty_state(body, scheme, "scan-search", &t("s_he_nichts"));
+                }
+                return;
+            }
+            list_area(body, scheme, state, marks, &above.shown, room);
+        },
+    );
+}
+
+/// What the lines above the list hand to it.
+struct Above {
+    /// The items that pass search and filters.
+    shown: Vec<usize>,
+    /// The search names no material.
+    no_material: bool,
+    /// The height the lines take.
+    used: f32,
+}
+
+/// The filters, the count of the hits and the lines about the ship and the materials.
+fn list_head(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, marks: &[Have]) -> Above {
     let top = ui.cursor().min.y;
     filters(ui, scheme, state);
     let (shown, material_hits) = matching(state, marks);
@@ -798,16 +837,7 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, mark
         let shown = RichText::new(line).small();
         crate::links::name_link_text(ui, &[crate::links::Kind::Ore], material, shown, Some(color(scheme.sub)));
     }
-    let used = ui.cursor().min.y - top;
-    let room = (height - used - 12.0).max(super::list_min(ui));
-    if shown.is_empty() {
-        // Without the slots of the ship its line says why the list is empty, not "nothing found".
-        if material_hits.is_empty() && state.ship_fit.0 != ShipFit::NoData {
-            widgets::empty_state(ui, scheme, "scan-search", &t("s_he_nichts"));
-        }
-        return;
-    }
-    list_area(ui, scheme, state, marks, &shown, room);
+    Above { shown, no_material: material_hits.is_empty(), used: ui.cursor().min.y - top }
 }
 
 /// The scrolling list: only the lines in sight are drawn.
@@ -851,7 +881,7 @@ fn list_area(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, marks: &[H
             let head = if at > 0 && matches!(all[at - 1], Line::Head(_)) { head_h } else { 0.0 };
             area = area.vertical_scroll_offset((tops[at] - head).max(0.0));
         }
-        let output = scroll_viewport(frame, scheme, area, |inner, viewport| {
+        let output = widgets::scroll_viewport(frame, scheme, area, |inner, viewport| {
             inner.set_height(total);
             inner.set_width(width);
             let origin = inner.max_rect().min;
@@ -897,36 +927,4 @@ fn list_area(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, marks: &[H
     if let Some(index) = clicked {
         state.choose(index);
     }
-}
-
-/// [`widgets::scroll_area`] for a list that draws only what is in sight: the
-/// same scroll bar, the closure gets the part in sight as well.
-fn scroll_viewport<R>(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    area: egui::ScrollArea,
-    add_contents: impl FnOnce(&mut Ui, Rect) -> R,
-) -> egui::scroll_area::ScrollAreaOutput<R> {
-    let content_visuals = ui.visuals().clone();
-    let radius = egui::CornerRadius::same(if scheme.square || scheme.flat_gauges {
-        0
-    } else {
-        (widgets::SCROLL_WIDTH / 2.0) as u8
-    });
-    ui.scope(|ui| {
-        ui.spacing_mut().scroll = widgets::scroll_style();
-        let v = ui.visuals_mut();
-        v.extreme_bg_color = color(scheme.scroll_groove);
-        v.widgets.inactive.bg_fill = color(scheme.scroll_grip);
-        v.widgets.hovered.bg_fill = color(scheme.scroll_grip_light);
-        v.widgets.active.bg_fill = color(scheme.scroll_grip_light);
-        for state in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-            state.corner_radius = radius;
-        }
-        area.show_viewport(ui, |ui, viewport| {
-            *ui.visuals_mut() = content_visuals;
-            add_contents(ui, viewport)
-        })
-    })
-    .inner
 }

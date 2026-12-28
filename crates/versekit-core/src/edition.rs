@@ -200,6 +200,7 @@ pub fn running_processes() -> Option<Vec<ProcessEntry>> {
 
 #[cfg(windows)]
 fn windows_processes() -> Option<Vec<ProcessEntry>> {
+    crate::game_start::note_process_list();
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -230,6 +231,7 @@ fn windows_processes() -> Option<Vec<ProcessEntry>> {
 
 #[cfg(target_os = "linux")]
 fn linux_processes() -> Option<Vec<ProcessEntry>> {
+    crate::game_start::note_process_list();
     let mut found = Vec::new();
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
@@ -349,12 +351,18 @@ mod tests {
     #[test]
     fn this_process_and_the_other_processes_of_its_own_program_file_are_not_a_second_build() {
         let own = Path::new("C:/Test/release/versekit.exe");
+        // Windows takes another case and other separators for the same file; elsewhere the same text is the same file.
+        let spelled = if cfg!(windows) { "c:\\test\\release\\VERSEKIT.exe" } else { "C:/Test/release/versekit.exe" };
         let list = [
             process(99, "versekit.exe", Some("C:/Test/release/versekit.exe")),
             process(98, "versekit.exe", Some("C:/Test/release/versekit.exe")),
-            process(97, "versekit.exe", Some("c:\\test\\release\\VERSEKIT.exe")),
+            process(97, "versekit.exe", Some(spelled)),
         ];
         assert!(live_programs(&list, 99, Some(own)).is_empty(), "the windows and the overlay of the same file");
+        if !cfg!(windows) {
+            let other = [process(96, "versekit.exe", Some("C:/Test/Release/versekit.exe"))];
+            assert_eq!(live_programs(&other, 99, Some(own)), [96], "another case names another file here");
+        }
         assert_eq!(live_programs(&list[..1], 1, None), [99], "without the own file only the own process is known");
         assert!(
             live_programs(&list[..1], 99, None).is_empty(),

@@ -1,0 +1,52 @@
+{
+  "items": [
+    {
+      "id": "8c2f3d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+      "source": "COMPUTED",
+      "stopReached": 2,
+      "endedAt": "2026-12-20T19:12:00Z",
+      "stops": [
+        {
+          "terminal": {
+            "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02",
+            "uexId": 89,
+            "name": "Admin - Baijini Point"
+          },
+          "place": {
+            "name": "Baijini Point",
+            "uex": {
+              "kind": "SPACE_STATION",
+              "id": 12
+            },
+            "guid": "8c1f0d2e-3b4a-4c5d-9e6f-7a8b9c0d1e2f",
+            "starmapName": "Baijini Point"
+          }
+        },
+        {
+          "terminal": {
+            "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f03",
+            "uexId": 90,
+            "name": "TDD - Area 18"
+          },
+          "place": {
+            "name": "Area 18",
+            "uex": {
+              "kind": "CITY",
+              "id": 1
+            },
+            "starmapName": null
+          }
+        }
+      ],
+      "ships": [
+        {
+          "shipTypeBt": "4d9fd150-6e72-4f81-a093-0e1f2a3b4c05",
+          "count": 2
+        }
+      ],
+      "figuresWithheld": false,
+      "earned": 81400,
+      "planned": 88000
+    }
+  ]
+}

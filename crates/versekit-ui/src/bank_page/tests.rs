@@ -188,7 +188,7 @@ fn bench(name: &str) -> Bench {
 impl Bench {
     /// Waits until the write and the history jobs are answered.
     fn settle(&mut self) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + crate::wait_limit();
         while (self.state.write_job.is_some() || self.state.history_job.is_some()) && Instant::now() < end {
             self.state.follow();
             std::thread::sleep(Duration::from_millis(20));

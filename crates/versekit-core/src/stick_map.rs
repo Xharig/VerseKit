@@ -132,6 +132,8 @@ pub enum Grip {
     WarthogThrottle,
     /// The VKB Gladiator NXT EVO for the right hand.
     GladiatorRight,
+    /// The VKB Gladiator NXT EVO for the left hand.
+    GladiatorLeft,
 }
 
 /// Which of the pictures of the maps the base of the SOL-R 2 wears (see [`Grip::picture_index`]).
@@ -139,7 +141,7 @@ pub const SOL_BASE_PICTURE: usize = 5;
 
 impl Grip {
     /// Every grip: the grip, the word the setting keeps, the key of its name.
-    pub const ALL: [(Grip, &'static str, &'static str); 11] = [
+    pub const ALL: [(Grip, &'static str, &'static str); 12] = [
         (Grip::AlphaPrimeLeft, "alpha_prime_l", "s_jk_g_alpha_l"),
         (Grip::AlphaPrimeRight, "alpha_prime_r", "s_jk_g_alpha_r"),
         (Grip::AcePedals, "ace_pedals", "s_jk_g_ace_pedals"),
@@ -151,6 +153,7 @@ impl Grip {
         (Grip::WarthogStick, "warthog_stick", "s_jk_g_warthog_stick"),
         (Grip::WarthogThrottle, "warthog_throttle", "s_jk_g_warthog_throttle"),
         (Grip::GladiatorRight, "gladiator_r", "s_jk_g_gladiator_r"),
+        (Grip::GladiatorLeft, "gladiator_l", "s_jk_g_gladiator_l"),
     ];
 
     /// Whether the map is that of pedals.
@@ -183,6 +186,7 @@ impl Grip {
                 | Grip::WarthogStick
                 | Grip::WarthogThrottle
                 | Grip::GladiatorRight
+                | Grip::GladiatorLeft
         )
     }
 
@@ -197,13 +201,14 @@ impl Grip {
             Grip::Twcs => TWCS_PIC.pixels,
             Grip::WarthogStick => WARTHOG_STICK_PIC.pixels,
             Grip::WarthogThrottle => WARTHOG_THROTTLE_PIC.pixels,
-            Grip::GladiatorRight => GLADIATOR_PIC.pixels,
+            Grip::GladiatorRight | Grip::GladiatorLeft => GLADIATOR_PIC.pixels,
         }
     }
 
     /// Which of the pictures of the maps the grip wears: 0 and 1 the left and the right Alpha, 2 the pedals, 3 and
     /// 4 the left and the right grip of the SOL-R 2 (its base is picture [`SOL_BASE_PICTURE`]), then the T.16000M
-    /// for the left hand and for the right hand, the TWCS, the Warthog stick, the Warthog throttle and the Gladiator.
+    /// for the left hand and for the right hand, the TWCS, the Warthog stick, the Warthog throttle and the Gladiator
+    /// for the right hand and for the left hand.
     pub fn picture_index(self) -> usize {
         match self {
             Grip::AlphaPrimeLeft => 0,
@@ -217,6 +222,7 @@ impl Grip {
             Grip::WarthogStick => 9,
             Grip::WarthogThrottle => 10,
             Grip::GladiatorRight => 11,
+            Grip::GladiatorLeft => 12,
         }
     }
 
@@ -234,6 +240,7 @@ impl Grip {
             Grip::WarthogStick => ("s_jk_g_warthog_stick", "s_jk_g_warthog_stick_h"),
             Grip::WarthogThrottle => ("s_jk_g_warthog_throttle", "s_jk_g_warthog_throttle_h"),
             Grip::GladiatorRight => ("s_jk_g_gladiator_r", "s_jk_g_gladiator_r_h"),
+            Grip::GladiatorLeft => ("s_jk_g_gladiator_l", "s_jk_g_gladiator_l_h"),
         }
     }
 
@@ -245,7 +252,7 @@ impl Grip {
             Grip::Twcs => "s_jk_g_modell_twcs",
             Grip::WarthogStick => "s_jk_g_modell_warthog_stick",
             Grip::WarthogThrottle => "s_jk_g_modell_warthog_throttle",
-            Grip::GladiatorRight => "s_jk_g_modell_gladiator",
+            Grip::GladiatorRight | Grip::GladiatorLeft => "s_jk_g_modell_gladiator",
             Grip::AlphaPrimeLeft | Grip::AlphaPrimeRight | Grip::AcePedals => "s_jk_g_modell",
         }
     }
@@ -255,7 +262,7 @@ impl Grip {
     pub fn numbers_hint_key(self) -> Option<&'static str> {
         match self {
             Grip::SolRLeft | Grip::SolRRight => Some("s_jk_g_sol_hinweis"),
-            Grip::GladiatorRight => Some("s_jk_g_hinweis_vkb"),
+            Grip::GladiatorRight | Grip::GladiatorLeft => Some("s_jk_g_hinweis_vkb"),
             Grip::T16000mLeft | Grip::T16000mRight | Grip::Twcs | Grip::WarthogStick | Grip::WarthogThrottle => {
                 Some("s_jk_g_hinweis_handbuch")
             }
@@ -351,6 +358,7 @@ impl Grip {
             Grip::WarthogStick => &WARTHOG_STICK_LAYOUT,
             Grip::WarthogThrottle => &WARTHOG_THROTTLE_LAYOUT,
             Grip::GladiatorRight => &GLADIATOR_LAYOUT,
+            Grip::GladiatorLeft => &GLADIATOR_LEFT_LAYOUT,
         }
     }
 
@@ -365,6 +373,7 @@ impl Grip {
         const WARTHOG_STICK: [Grip; 1] = [Grip::WarthogStick];
         const WARTHOG_THROTTLE: [Grip; 1] = [Grip::WarthogThrottle];
         const GLADIATOR: [Grip; 1] = [Grip::GladiatorRight];
+        const GLADIATOR_LEFT: [Grip; 1] = [Grip::GladiatorLeft];
         if sol_r_grip(name, id).is_some() {
             return &SOL;
         }
@@ -376,6 +385,7 @@ impl Grip {
             Some(Grip::WarthogStick) => &WARTHOG_STICK,
             Some(Grip::WarthogThrottle) => &WARTHOG_THROTTLE,
             Some(Grip::GladiatorRight) => &GLADIATOR,
+            Some(Grip::GladiatorLeft) => &GLADIATOR_LEFT,
             _ => &VIRPIL,
         }
     }
@@ -397,9 +407,9 @@ pub fn is_t16000m(name: &str, id: &str) -> bool {
 }
 
 /// The grip of a device that has one picture only and is told by its name: the TWCS throttle, the stick and the
-/// throttles of the Warthog (`Joystick - HOTAS Warthog`, `Throttle - HOTAS Warthog`) and the VKB Gladiator for the
-/// right hand (`VKBsim Gladiator NXT EVO R`). A device of another vendor than the one the name says, or a Gladiator
-/// for the left hand, is none of them.
+/// throttles of the Warthog (`Joystick - HOTAS Warthog`, `Throttle - HOTAS Warthog`) and the VKB Gladiator, whose
+/// hand is in its name (`VKBsim Gladiator NXT EVO R`, `… L`). A device of another vendor than the one the name says,
+/// or a Gladiator that names no hand, is none of them.
 pub fn known_grip(name: &str, id: &str) -> Option<Grip> {
     let upper = name.to_ascii_uppercase();
     if upper.contains("TWCS") {
@@ -414,7 +424,11 @@ pub fn known_grip(name: &str, id: &str) -> Option<Grip> {
     if upper.contains("GLADIATOR") && vendor_fits(id, VKB_VENDOR) {
         // The side is a word of its own in the name: `… EVO R`, `… EVO L SCG`.
         let words: Vec<&str> = upper.split(|c: char| !c.is_ascii_alphanumeric()).collect();
-        return (words.contains(&"R") && !words.contains(&"L")).then_some(Grip::GladiatorRight);
+        return match (words.contains(&"L"), words.contains(&"R")) {
+            (true, false) => Some(Grip::GladiatorLeft),
+            (false, true) => Some(Grip::GladiatorRight),
+            _ => None,
+        };
     }
     None
 }
@@ -1084,6 +1098,12 @@ const VKB_MARKS: [Mark; 3] = [
     m("button27", GLADIATOR_PIC.at(487.0, 655.0)),
     m("button29", GLADIATOR_PIC.at(542.0, 638.0)),
 ];
+/// The same three buttons on the Gladiator for the left hand: F2, F1 and F3 from left to right there too.
+const VKB_LEFT_MARKS: [Mark; 3] = [
+    m("button28", GLADIATOR_PIC.at(178.0, 638.0)),
+    m("button27", GLADIATOR_PIC.at(233.0, 655.0)),
+    m("button29", GLADIATOR_PIC.at(288.0, 682.0)),
+];
 /// The blocks of six buttons of the T.16000M: the round ones on the top row, the flat ones below.
 const T16R_HIGH_MARKS: [Mark; 6] = [
     m("button11", T16000M_RIGHT_PIC.at(90.0, 458.0)),
@@ -1123,7 +1143,7 @@ pub const TWCS_PIC: Pic = Pic { rect: (256.2, 182.0, 586.2, 409.4), pixels: (100
 pub const WARTHOG_STICK_PIC: Pic = Pic { rect: (256.2, 50.0, 586.2, 544.5), pixels: (640, 959) };
 /// Where the picture of the warthog throttle lies and how many pixels it has.
 pub const WARTHOG_THROTTLE_PIC: Pic = Pic { rect: (256.2, 120.0, 586.2, 462.5), pixels: (900, 934) };
-/// Where the picture of the gladiator lies and how many pixels it has.
+/// Where the picture of the gladiator lies and how many pixels it has, the same for both hands.
 pub const GLADIATOR_PIC: Pic = Pic { rect: (256.2, 87.0, 586.2, 508.7), pixels: (720, 920) };
 /// Where the picture of the t16000m right lies and how many pixels it has.
 pub const T16000M_RIGHT_PIC: Pic = Pic { rect: (271.2, 100.0, 571.2, 490.0), pixels: (700, 910) };
@@ -1213,6 +1233,29 @@ pub const GLADIATOR_LAYOUT: Layout = Layout {
         g(Element::Button, GLADIATOR_PIC.at(484.7, 654.5), (640.0, 390.4), &VKB_BASE_BUTTONS).marked(&VKB_MARKS),
         g(Element::Toggle, GLADIATOR_PIC.at(603.1, 718.6), (640.0, 472.8), &VKB_EN1),
         g(Element::Toggle, GLADIATOR_PIC.at(486.8, 775.0), (640.0, 530.4), &VKB_SW1),
+    ],
+};
+
+/// The VKB Gladiator NXT EVO for the left hand: the mirror of the one for the right hand. The numbers stay; on
+/// the base the buttons F2, F1, F3 and the wheels Sw1, En1 stand in the same order from left to right on both.
+pub const GLADIATOR_LEFT_LAYOUT: Layout = Layout {
+    picture: GLADIATOR_PIC.rect,
+    base: None,
+    left_hand: true,
+    groups: &[
+        g(Element::Hat, GLADIATOR_PIC.at(493.9, 93.7), (602.4, 68.8), &HAT1),
+        g(Element::Button, GLADIATOR_PIC.at(479.1, 190.2), (602.4, 176.0), &PRESS_3),
+        g(Element::Trigger, GLADIATOR_PIC.at(569.2, 248.7), (602.4, 208.8), &VKB_RAPID),
+        g(Element::Hat, GLADIATOR_PIC.at(414.2, 145.1), (602.4, 266.4), &VKB_A3),
+        g(Element::Trigger, GLADIATOR_PIC.at(507.2, 273.0), (602.4, 398.4), &WS_TRIGGER_VKB),
+        g(Element::Hat, GLADIATOR_PIC.at(416.4, 335.3), (602.4, 456.0), &VKB_THUMB),
+        g(Element::Hat, GLADIATOR_PIC.at(401.6, 71.9), (60.4, 58.0), &VKB_A4),
+        g(Element::Button, GLADIATOR_PIC.at(369.8, 108.5), (60.4, 190.0), &PRESS_4),
+        g(Element::Pinkie, GLADIATOR_PIC.at(241.6, 498.8), (60.4, 250.4), &PRESS_5),
+        g(Element::Axes, GLADIATOR_PIC.at(353.7, 624.2), (60.4, 283.2), &VKB_AXES),
+        g(Element::Button, GLADIATOR_PIC.at(235.3, 654.5), (60.4, 390.4), &VKB_BASE_BUTTONS).marked(&VKB_LEFT_MARKS),
+        g(Element::Toggle, GLADIATOR_PIC.at(116.9, 718.6), (60.4, 472.8), &VKB_SW1),
+        g(Element::Toggle, GLADIATOR_PIC.at(233.2, 775.0), (60.4, 530.4), &VKB_EN1),
     ],
 };
 
@@ -1455,7 +1498,7 @@ mod tests {
         assert_eq!(Grip::from_word(Grip::AcePedals.word()), Some(Grip::AcePedals));
         assert!(Grip::AcePedals.is_pedals() && !Grip::AlphaPrimeLeft.is_pedals());
         let pictures: Vec<usize> = Grip::ALL.iter().map(|(grip, ..)| grip.picture_index()).collect();
-        assert_eq!(pictures, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11], "each grip has a picture of its own");
+        assert_eq!(pictures, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12], "each grip has a picture of its own");
         assert!(pictures.iter().all(|index| *index != SOL_BASE_PICTURE), "the base of the SOL-R 2 is picture 5");
     }
 
@@ -2178,13 +2221,14 @@ mod tests {
     fn the_further_devices_have_each_of_their_numbers_once() {
         let all = |from: u32, to: u32| (from..=to).collect::<Vec<u32>>();
         let throttle: Vec<u32> = all(1, 32).into_iter().filter(|n| ![1, 15, 16, 17, 29, 30].contains(n)).collect();
-        let cases: [(Grip, Vec<String>); 6] = [
+        let cases: [(Grip, Vec<String>); 7] = [
             (Grip::T16000mLeft, wanted_inputs(&all(1, 16), true, &["x", "y", "rotz", "slider1"])),
             (Grip::T16000mRight, wanted_inputs(&all(1, 16), true, &["x", "y", "rotz", "slider1"])),
             (Grip::Twcs, wanted_inputs(&all(1, 14), true, &["x", "y", "rotz", "slider1"])),
             (Grip::WarthogStick, wanted_inputs(&all(1, 19), true, &["x", "y"])),
             (Grip::WarthogThrottle, wanted_inputs(&throttle, false, &["rotz", "z", "slider1"])),
             (Grip::GladiatorRight, wanted_inputs(&all(1, 29), true, &["x", "y", "rotz", "slider1"])),
+            (Grip::GladiatorLeft, wanted_inputs(&all(1, 29), true, &["x", "y", "rotz", "slider1"])),
         ];
         for (grip, wanted) in cases {
             let drawn = drawn_inputs(grip);
@@ -2210,8 +2254,8 @@ mod tests {
         assert_eq!(drawn_inputs(Grip::T16000mLeft), drawn_inputs(Grip::T16000mRight));
     }
 
-    /// The further devices are told by their names and by the vendor in the id; the hand of the T.16000M and the
-    /// left Gladiator are not guessed.
+    /// The further devices are told by their names and by the vendor in the id; the hand of the T.16000M
+    /// and that of a Gladiator that names none are not guessed.
     #[test]
     fn the_further_devices_are_told_by_their_names_and_their_vendors() {
         let thrustmaster = "{0402044F-0000-0000-0000-504944564944}";
@@ -2223,13 +2267,42 @@ mod tests {
         assert_eq!(known_grip("Throttle - HOTAS Warthog", virpil), None, "another vendor");
         assert_eq!(known_grip("VKBsim Gladiator NXT EVO R", vkb), Some(Grip::GladiatorRight));
         assert_eq!(known_grip("VKBsim Gladiator NXT EVO R SCG", vkb), Some(Grip::GladiatorRight));
-        assert_eq!(known_grip("VKBsim Gladiator NXT EVO L", vkb), None, "no picture for the left hand");
+        assert_eq!(known_grip("VKBsim Gladiator NXT EVO L", vkb), Some(Grip::GladiatorLeft));
+        assert_eq!(known_grip("VKBsim Gladiator NXT EVO L SCG", vkb), Some(Grip::GladiatorLeft));
+        assert_eq!(known_grip("VKBsim Gladiator NXT EVO", vkb), None, "the name says no hand");
+        assert_eq!(known_grip("VKBsim Gladiator NXT EVO L", thrustmaster), None, "another vendor");
         assert_eq!(known_grip("VKBsim Gladiator NXT EVO R", thrustmaster), None, "another vendor");
         assert_eq!(known_grip("T.16000M", thrustmaster), None, "its hand is the player's to name");
         assert!(is_t16000m("T.16000M", thrustmaster) && is_t16000m("T16000M FCS", ""));
         assert!(!is_t16000m("T.16000M", vkb) && !is_t16000m("TWCS Throttle", thrustmaster));
         assert!(Grip::T16000mRight.is_right_hand() && !Grip::T16000mLeft.is_right_hand());
-        assert!(Grip::GladiatorRight.is_right_hand());
+        assert!(Grip::GladiatorRight.is_right_hand() && !Grip::GladiatorLeft.is_right_hand());
+    }
+
+    /// The Gladiator for the left hand is the mirror of the one for the right hand, with the same number on the same
+    /// control; on the base the buttons and the wheels keep their order from left to right.
+    #[test]
+    fn the_gladiator_for_the_left_hand_is_the_mirror_with_the_base_in_the_same_order() {
+        let place = |grip: Grip, input: &str| -> (f32, f32) {
+            grip.layout().groups.iter().find(|g| g.controls.iter().any(|c| c.input == input)).expect(input).anchor
+        };
+        let (left, _, right, _) = GLADIATOR_PIC.rect;
+        for control in GLADIATOR_LAYOUT.inputs() {
+            // The two wheels change places in the mirror; the buttons of the base have marks of their own.
+            if ["button23", "button24", "button25", "button26"].contains(&control.input) {
+                continue;
+            }
+            let (rx, ry) = place(Grip::GladiatorRight, control.input);
+            let (lx, ly) = place(Grip::GladiatorLeft, control.input);
+            assert!((lx - (left + right - rx)).abs() < 0.1 && (ly - ry).abs() < 0.1, "{}", control.input);
+        }
+        for grip in [Grip::GladiatorLeft, Grip::GladiatorRight] {
+            assert!(place(grip, "button23").0 < place(grip, "button25").0, "{grip:?}: Sw1 stands left of En1");
+            let marks: Vec<(&str, f32)> =
+                grip.layout().groups.iter().flat_map(|g| g.marks.iter().map(|m| (m.input, m.at.0))).collect();
+            assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), ["button28", "button27", "button29"]);
+            assert!(marks.windows(2).all(|two| two[0].1 < two[1].1), "{grip:?}: F2, F1, F3 from left to right");
+        }
     }
 
     /// The hat of the Warthog throttle is a point of view from the factory on: its four buttons and the directions
@@ -2258,6 +2331,7 @@ mod tests {
             Grip::WarthogStick,
             Grip::WarthogThrottle,
             Grip::GladiatorRight,
+            Grip::GladiatorLeft,
         ] {
             let layout = grip.layout();
             let (el, et, er, eb) = layout.extent();

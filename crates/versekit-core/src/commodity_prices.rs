@@ -154,6 +154,17 @@ impl Prices {
         self.goods.is_empty()
     }
 
+    /// Prices made up for a test.
+    #[cfg(test)]
+    pub fn from_forms(forms: &[(&str, f64, f64)]) -> Prices {
+        let mut goods: OrderedMap<Vec<Form>> = OrderedMap::new();
+        for (name, buy, sell) in forms {
+            let form = Form { name: (*name).to_string(), buy: *buy, sell: *sell };
+            goods.entry_or_default(&norm_material(name)).push(form);
+        }
+        Prices { goods }
+    }
+
     /// What this raw material costs and brings, or `None` without data for it.
     ///
     /// A price to buy of `0` does not mean "free" but "not for sale": whoever

@@ -112,6 +112,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "steuerung_sicherung.json",
     "steuerung_gedaechtnis.json",
     "auftraege-ausgeblendet.json",
+    "auftraege-laufend.json",
     "auftragslog.bak.json",
     "auftragslog.json",
     "auftragsruf.json",
@@ -637,7 +638,9 @@ fn network_drive(_path: &str) -> bool {
 /// then.
 pub fn remove(paths: &Paths) -> Result<Removal, Refused> {
     let mut out = Removal::default();
-    for place in places(paths)? {
+    let places = places(paths)?;
+    forget_in_keyring(paths);
+    for place in places {
         if place.kind == Kind::Network {
             continue;
         }
@@ -657,6 +660,22 @@ pub fn remove(paths: &Paths) -> Result<Removal, Refused> {
         }
     }
     Ok(out)
+}
+
+/// Takes the program's secrets out of the keyring (Secret Service), where Linux keeps them instead of a file: the
+/// token and key of the Basetool and the UEX token. Not on Windows, not for a copy of the data, and not when the
+/// variable names another place for the secrets.
+fn forget_in_keyring(paths: &Paths) {
+    if cfg!(windows) || paths.host.copy.is_some() || paths.host.var_set(envvars::ENV_SECRETS).is_some() {
+        return;
+    }
+    use secrets::SecretStore as _;
+    let store = secrets::SystemSecrets::from_host(&paths.host);
+    for name in [secrets::REFRESH_SECRET, crate::basetool::key::KEY_SECRET, crate::uex_token::SECRET] {
+        if let Err(error) = store.delete(name) {
+            crate::errors::note("data_removal.keyring", &error.to_string());
+        }
+    }
 }
 
 /// The switch of the program that makes a backup of the own data next to the data folder, writes the full path of

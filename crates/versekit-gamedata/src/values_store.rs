@@ -209,7 +209,14 @@ pub struct Stamp {
     attempt: u64,
     /// `archive` or `scmdb`.
     source: String,
+    /// Which values of the items the reading gave ([`ITEM_VALUES_MARK`]); 0 in a cache without the field.
+    #[serde(default)]
+    values_mark: i64,
 }
+
+/// Which values of the items the archive reading gives (1: cooling, power, drive speed and fuel use of coolers,
+/// power plants and quantum drives). A cache of the archive with another mark is read again once.
+const ITEM_VALUES_MARK: i64 = 1;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Stored {
@@ -452,6 +459,11 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                     let file = folder.join(crate::ship_slots::SHIPS_FILE);
                     file.exists() && values_mark_of(&file) != Some(crate::ship_slots::VALUES_MARK)
                 });
+            // The same for the item values that came later: the cache itself says which it holds.
+            let item_values_outdated = stamp.source == "archive"
+                && !archive.is_empty()
+                && supply.game_closed()
+                && stamp.values_mark != ITEM_VALUES_MARK;
             // The files beside the cache cannot be written either where the cache cannot: held values are not due
             // for what is missing beside them, or the archive would be read at every ask.
             if held {
@@ -473,6 +485,7 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                 || traits_missing
                 || parts_outdated
                 || ship_values_outdated
+                || item_values_outdated
         }
     };
     let source = stored.as_ref().map(|s| s.stamp.source.clone()).unwrap_or_default();
@@ -614,6 +627,7 @@ impl Rebuild {
                 filled,
                 attempt: if asked { now() } else { 0 },
                 source: if source == Source::Archive { "archive" } else { "scmdb" }.into(),
+                values_mark: ITEM_VALUES_MARK,
             },
             values,
         };
@@ -994,6 +1008,7 @@ mod tests {
             filled: true,
             attempt: 1,
             source: "archive".into(),
+            values_mark: ITEM_VALUES_MARK,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         // A cache from before 5.2.0 has no slots of the ships beside it: they are read once.
@@ -1040,6 +1055,48 @@ mod tests {
         let changed = start(Some(&dir), &file, Arc::new(Offline));
         assert!(changed.values.is_some(), "the old values are shown while the new ones are read");
         assert!(changed.rebuild.is_some());
+    }
+
+    #[test]
+    fn a_cache_without_the_newer_item_values_is_read_again_once() {
+        let dir = folder("marke");
+        let file = dir.join(CACHE_FILE).to_string_lossy().into_owned();
+        fs::write(dir.join(ARCHIVE_NAME), b"archive").unwrap();
+        let ships = format!(r#"{{"format": 4, "werte_stand": {}, "schiffe": {{}}}}"#, crate::ship_slots::VALUES_MARK);
+        fs::write(dir.join(crate::ship_slots::SHIPS_FILE), ships).unwrap();
+        for name in [crate::refining_processes::FILE, versekit_core::mining_gear::FILE] {
+            fs::write(dir.join(name), b"{}").unwrap();
+        }
+        fs::write(dir.join(versekit_core::shops::ITEM_TRAITS_FILE), b"{}").unwrap();
+        let (path, size, modified) = archive_stamp(Some(&dir));
+        let write = |source: &str, values_mark: i64| {
+            let stamp = Stamp {
+                format: CACHE_FORMAT,
+                archive: path.clone(),
+                size,
+                modified,
+                filled: true,
+                attempt: 1,
+                source: source.into(),
+                values_mark,
+            };
+            write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
+        };
+        write("archive", ITEM_VALUES_MARK);
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_none(), "current: nothing is read");
+        write("archive", 0);
+        let old = start(Some(&dir), &file, Arc::new(Offline));
+        assert!(old.values.is_some(), "the old values are shown meanwhile");
+        assert!(old.rebuild.is_some(), "read again once");
+        assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "but not while the game runs");
+        write("scmdb", 0);
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_none(), "scmdb gives these values itself");
+        // A cache written without the field at all.
+        write("archive", ITEM_VALUES_MARK);
+        let without = fs::read_to_string(&file).unwrap().replace(&format!(",\"values_mark\":{ITEM_VALUES_MARK}"), "");
+        assert!(!without.contains("values_mark"));
+        fs::write(&file, without).unwrap();
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some());
     }
 
     /// The format is read from the first bytes of the file as the reading writes it: were it written in another
@@ -1175,6 +1232,7 @@ mod tests {
             filled: false,
             attempt: 0,
             source: source.into(),
+            values_mark: ITEM_VALUES_MARK,
         };
         write_cache(&file, &Stored { stamp: stamp("archive"), values: values.clone() }).unwrap();
         let kept = kept_for_archive(&dir, &file).expect("the values of this archive");
@@ -1205,6 +1263,7 @@ mod tests {
             filled: true,
             attempt: 1,
             source: "archive".into(),
+            values_mark: ITEM_VALUES_MARK,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         // The slot file is missing, but the game runs: nothing is read now.
@@ -1259,6 +1318,7 @@ mod tests {
                 filled: true,
                 attempt: 0,
                 source: "scmdb".into(),
+                values_mark: ITEM_VALUES_MARK,
             },
             values: GameValues::default(),
         };
@@ -1279,6 +1339,7 @@ mod tests {
             filled: false,
             attempt: now().saturating_sub(RETRY_SECONDS + 10),
             source: "archive".into(),
+            values_mark: ITEM_VALUES_MARK,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         assert!(start(None, &file, Arc::new(Offline)).rebuild.is_none(), "no network: asking again is pointless");

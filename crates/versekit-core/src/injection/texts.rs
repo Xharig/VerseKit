@@ -47,6 +47,9 @@ pub struct Words {
     pub rep_min: &'static str,
     pub rep_max: &'static str,
     pub rank_gone: &'static str,
+    /// A rank without a name: `{n}` is its reputation.
+    pub rep_from: &'static str,
+    pub rep_below: &'static str,
     pub payout: &'static str,
     /// Said before an amount that is only a guide: `Belohnung: ca. 34.000 aUEC`.
     pub approx: &'static str,
@@ -116,6 +119,8 @@ pub const GERMAN: Words = Words {
     rep_min: "Min. Reputation",
     rep_max: "Max. Reputation",
     rank_gone: "Rang nicht erreichbar",
+    rep_from: "ab {n} Ruf",
+    rep_below: "unter 0 Ruf",
     payout: "Belohnung",
     approx: "ca.",
     gain: "Rufpunkte",
@@ -174,6 +179,8 @@ pub const ENGLISH: Words = Words {
     rep_min: "Min. reputation",
     rep_max: "Max. reputation",
     rank_gone: "Rank cannot be reached",
+    rep_from: "from {n} reputation",
+    rep_below: "below 0 reputation",
     payout: "Payout",
     approx: "approx.",
     gain: "Reputation gain",
@@ -438,7 +445,9 @@ pub fn build_block(entry: &Map, ctx: &BlockContext<'_>) -> String {
         )));
     }
     if truthy(get(entry, "uec")) {
-        z.push(format!("# {}: {} aUEC", words.payout, digits_of(get(entry, "uec"), words)));
+        // A payout line of the terms stands for a base value: the amount of the entry is one too.
+        let about = if ctx.base_payout.is_empty() { String::new() } else { format!("{} ", words.approx) };
+        z.push(format!("# {}: {about}{} aUEC", words.payout, digits_of(get(entry, "uec"), words)));
     } else {
         z.extend(ctx.base_payout.iter().cloned());
     }

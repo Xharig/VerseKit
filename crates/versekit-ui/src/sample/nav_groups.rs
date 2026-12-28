@@ -171,10 +171,32 @@ fn a_click_on_a_group_name_opens_its_first_page_while_nothing_is_known() {
 fn a_click_on_a_group_name_opens_the_page_used_last() {
     let _language = crate::language_lock();
     let stored = concat!(
-        "{\"bereich_zuletzt\": {\"industrie\": \"hf_auftragslog\"}, ",
+        "{\"bereich_zuletzt\": {\"industrie\": \"hf_herstellung\"}, ",
         "\"bereich_zaehler\": {\"industrie\": {\"hf_liste\": 9}}}"
     );
-    assert_eq!(page_after_head_click("kopf-zuletzt", stored, "hf_gruppe_industrie"), "hf_auftragslog");
+    assert_eq!(page_after_head_click("kopf-zuletzt", stored, "hf_gruppe_industrie"), "hf_herstellung");
+}
+
+/// Settings stored while "hf_auftragslog" stood in the industry group: the industry head opens the page of its own group
+/// used most, and the pin of the log stays.
+#[test]
+fn settings_stored_with_the_log_in_the_industry_group_still_hold() {
+    let _language = crate::language_lock();
+    let stored = concat!(
+        "{\"bereich_zuletzt\": {\"industrie\": \"hf_auftragslog\"}, ",
+        "\"bereich_zaehler\": {\"industrie\": {\"hf_auftragslog\": 9, \"hf_herstellung\": 2}}, ",
+        "\"karten_angeheftet\": [\"auftragslog\"], \"startseite\": \"hf_auftragslog\"}"
+    );
+    let (mut page, dir) = real_page("log-moved", stored, &[]);
+    assert_eq!(page.start_page, "hf_auftragslog", "the start page stays");
+    let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
+    assert!(file.contains("\"karten_angeheftet\": [\"auftragslog\"]"), "the pin stays: {file}");
+    page.open_overview();
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    click(&ctx, &mut page, &t("hf_gruppe_industrie").to_uppercase());
+    assert_eq!(page.page_key(), "hf_herstellung");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -182,9 +204,9 @@ fn without_a_last_page_a_click_on_a_group_name_opens_the_page_used_most() {
     let _language = crate::language_lock();
     let stored = concat!(
         "{\"bereich_zuletzt\": {\"industrie\": \"hf_gibt_es_nicht\"}, ",
-        "\"bereich_zaehler\": {\"industrie\": {\"hf_liste\": 1, \"hf_auftragslog\": 4}}}"
+        "\"bereich_zaehler\": {\"industrie\": {\"hf_liste\": 1, \"hf_herstellung\": 4}}}"
     );
-    assert_eq!(page_after_head_click("kopf-meist", stored, "hf_gruppe_industrie"), "hf_auftragslog");
+    assert_eq!(page_after_head_click("kopf-meist", stored, "hf_gruppe_industrie"), "hf_herstellung");
 }
 
 #[test]
@@ -198,9 +220,9 @@ fn a_page_opened_by_the_menu_is_the_one_the_group_name_opens_next_time_and_is_wr
     assert_eq!(page.page_key(), "hf_auftragslog");
     let file = || std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
     settle(&ctx, &mut page);
-    assert!(file().contains("\"industrie\": \"hf_auftragslog\""), "{}", file());
+    assert!(file().contains("\"auftraege_npcs\": \"hf_auftragslog\""), "{}", file());
     page.open_overview();
-    click(&ctx, &mut page, &t("hf_gruppe_industrie").to_uppercase());
+    click(&ctx, &mut page, &t("hf_gruppe_npcs").to_uppercase());
     assert_eq!(page.page_key(), "hf_auftragslog", "the group name leads back to it");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -287,13 +309,14 @@ fn the_settings_have_their_pages_in_the_order_of_the_menu() {
 fn the_menu_is_sorted_by_activity_and_every_page_stands_once() {
     let _language = crate::language_lock();
     let expected: [(&str, Vec<&str>); 9] = [
-        ("hf_gruppe_industrie", vec!["hf_liste", "hf_auftragslog", "hf_herstellung", "hf_bergbau", "hf_bergung"]),
+        ("hf_gruppe_industrie", vec!["hf_liste", "hf_herstellung", "hf_bergbau", "hf_bergung"]),
         ("hf_gruppe_handelgeld", vec!["hf_laeden", "hf_verkauf", "hf_finanzen", "hf_bank"]),
         ("hf_gruppe_flotte", vec!["hf_hangar", "hf_meinlager", "hf_staffellager", super::ORG_STOCK_PAGE]),
         (
             "hf_gruppe_npcs",
             vec![
                 super::CONTRACT_FINDER_PAGE,
+                "hf_auftragslog",
                 "hf_wikelo",
                 "hf_auftraege_bt",
                 super::ORG_ORDERS_PAGE,
@@ -436,4 +459,91 @@ fn the_settings_stand_as_one_entry_and_their_pages_as_tabs() {
     let texts = settle(&ctx, &mut page);
     assert!(shows(&texts, &t("hf_toene")), "the search shows the page: {texts:?}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Every way of jumping to a page, from a tile of the overview, a clicked name, the menu of the overlay and a page name
+/// of 4.12: with the switch on the group of the page folds, with it off every group stays as it was, open or folded.
+#[test]
+fn a_jump_folds_the_group_of_the_page_only_while_the_switch_is_on() {
+    use crate::widgets::{nav_section_open, set_nav_section_open};
+
+    type Jump = fn(&egui::Context, &mut SamplePage);
+    let tile: Jump = |ctx, page| {
+        page.open_overview();
+        let texts = settle(ctx, page);
+        let title = t("hf_hangar");
+        // Right of the menu, which names the page too.
+        let (_, at) = texts
+            .iter()
+            .find(|(text, at)| *text == title && at.x > 260.0)
+            .unwrap_or_else(|| panic!("no tile: {texts:?}"));
+        let at = *at + vec2(6.0, 6.0);
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, page, vec![Event::PointerMoved(at)]);
+        frame(ctx, page, vec![button(true)]);
+        frame(ctx, page, vec![button(false)]);
+    };
+    let name: Jump = |ctx, _| crate::links::ask(ctx, crate::links::Kind::Ore, "Gold");
+    let overlay: Jump = |ctx, page| {
+        let signals = super::MainSignals::default();
+        signals.note(super::Signal::OpenMining);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| signals.apply(ui.ctx(), page));
+        output.textures_delta.clear();
+    };
+    let old_name: Jump = |ctx, page| assert!(page.open_page_named(ctx, "lager"));
+    let ways = [("tile", tile), ("name", name), ("overlay", overlay), ("old name", old_name)];
+
+    let _language = crate::language_lock();
+    for folds in [true, false] {
+        for (way, jump) in ways {
+            // Off, a group folded before the jump stays folded too.
+            for open_before in [true, false] {
+                let settings = format!(
+                    "{{\n  \"karten_angeheftet\": [\"hangar\"], \"menue_beim_sprung_zuklappen\": {folds}\n}}\n"
+                );
+                let (mut page, dir) = real_page("sprung", &settings, &[]);
+                page.open_overview();
+                let ctx = egui::Context::default();
+                crate::install(&ctx);
+                settle(&ctx, &mut page);
+                for (group, _) in super::NAV {
+                    set_nav_section_open(&ctx, &t(group), open_before);
+                }
+                jump(&ctx, &mut page);
+                settle(&ctx, &mut page);
+                assert_ne!(page.page_key(), "", "{way}: a page was jumped to");
+                let target = super::group_of(page.page_key()).expect("a page of the menu");
+                let what = format!("{way}, switch {folds}, open before {open_before}");
+                assert_eq!(nav_section_open(&ctx, &t(target)), open_before && !folds, "{what}");
+                for (group, _) in super::NAV.iter().filter(|(group, _)| *group != target) {
+                    assert_eq!(nav_section_open(&ctx, &t(group)), open_before, "{what}: {group}");
+                }
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+}
+
+/// The switch is on unless switched off, is written with the settings and read again at the next start.
+#[test]
+fn the_switch_of_the_folding_on_a_jump_is_kept() {
+    let _language = crate::language_lock();
+    let (mut page, dir) = real_page("sprung-schalter", "", &[]);
+    assert!(page.jump_folds, "on as before");
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    settle(&ctx, &mut page);
+    page.jump_folds = false;
+    settle(&ctx, &mut page);
+    let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
+    assert!(file.contains("\"menue_beim_sprung_zuklappen\": false"), "{file}");
+    let (again, other) = real_page("sprung-gelesen", &file, &[]);
+    assert!(!again.jump_folds, "read again");
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(other);
 }

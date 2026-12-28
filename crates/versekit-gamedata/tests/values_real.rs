@@ -82,6 +82,31 @@ fn the_m5a_cannon_matches_erkul() {
 
 #[test]
 #[ignore = "reads the game data"]
+fn every_craftable_cooler_power_plant_and_drive_has_its_own_values() {
+    let values = values();
+    for (attach_type, stats) in [
+        ("Cooler", &[Stat::CoolingRate][..]),
+        ("PowerPlant", &[Stat::PowerOutput][..]),
+        ("QuantumDrive", &[Stat::DriveSpeed, Stat::QuantumFuelRequirement][..]),
+    ] {
+        let parts: Vec<_> = values
+            .recipes
+            .iter()
+            .filter_map(|recipe| values.product(recipe))
+            .filter(|item| item.attach_type.as_deref() == Some(attach_type))
+            .collect();
+        for stat in stats {
+            let with: Vec<f64> = parts.iter().filter_map(|item| item.stat(*stat)).collect();
+            let low = with.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = with.iter().copied().fold(0.0, f64::max);
+            println!("{attach_type} {stat:?}: {} of {}, {low} to {high}", with.len(), parts.len());
+            assert!(!parts.is_empty() && with.len() == parts.len() && low > 0.0, "{attach_type} {stat:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "reads the game data"]
 fn the_corrections_of_versekit_apply() {
     let mut values = values();
     let report = corrections::apply(&mut values, &corrections::built_in());

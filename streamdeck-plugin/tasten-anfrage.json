@@ -55,6 +55,11 @@
   "symbol": "search"
  },
  {
+  "datei": "de_undo_2_zurück",
+  "name": "Zurück",
+  "symbol": "undo-2"
+ },
+ {
   "datei": "de_users_staffellager",
   "name": "Staffellager",
   "symbol": "users"
@@ -118,6 +123,11 @@
   "datei": "en_search_handle",
   "name": "Handle",
   "symbol": "search"
+ },
+ {
+  "datei": "en_undo_2_back",
+  "name": "Back",
+  "symbol": "undo-2"
  },
  {
   "datei": "en_users_org_storage",

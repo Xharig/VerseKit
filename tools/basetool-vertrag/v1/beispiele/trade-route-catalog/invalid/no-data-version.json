@@ -1,0 +1,105 @@
+{
+  "starSystems": [
+    {
+      "bt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e02",
+      "uexId": 64,
+      "name": "Pyro"
+    },
+    {
+      "bt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e01",
+      "uexId": 68,
+      "name": "Stanton"
+    }
+  ],
+  "jumpConnections": [
+    {
+      "ends": [
+        {
+          "systemBt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e02",
+          "gateway": {
+            "name": "Stanton Gateway",
+            "uex": {
+              "kind": "SPACE_STATION",
+              "id": 71
+            },
+            "starmapName": null
+          }
+        },
+        {
+          "systemBt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e01",
+          "gateway": {
+            "name": "Pyro Gateway",
+            "uex": {
+              "kind": "SPACE_STATION",
+              "id": 70
+            },
+            "starmapName": null
+          }
+        }
+      ],
+      "largestShipSize": "L"
+    }
+  ],
+  "terminals": [
+    {
+      "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02",
+      "uexId": 89,
+      "name": "Admin - Baijini Point",
+      "place": {
+        "name": "Baijini Point",
+        "uex": {
+          "kind": "SPACE_STATION",
+          "id": 12
+        },
+        "guid": "8c1f0d2e-3b4a-4c5d-9e6f-7a8b9c0d1e2f",
+        "starmapName": "Baijini Point"
+      },
+      "starSystemBt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e01",
+      "locationKind": "SPACE_STATION",
+      "loadingModes": [
+        "AUTO_LOAD",
+        "LOADING_DOCK"
+      ],
+      "maxBoxScu": 32,
+      "refuelling": true,
+      "armistice": true,
+      "monitored": null
+    }
+  ],
+  "categories": [
+    {
+      "bt": "2b7dbf3e-4c50-4d6f-8e71-8c9d0e1f2a03",
+      "name": "Metal",
+      "parentBt": null
+    }
+  ],
+  "commodities": [
+    {
+      "bt": "3c8ec04f-5d61-4e70-9f82-9d0e1f2a3b04",
+      "uexId": 41,
+      "name": "Iron",
+      "categoryBt": "2b7dbf3e-4c50-4d6f-8e71-8c9d0e1f2a03",
+      "illegal": false,
+      "warnings": []
+    }
+  ],
+  "shipTypes": [
+    {
+      "bt": "4d9fd150-6e72-4f81-a093-0e1f2a3b4c05",
+      "uexId": 18,
+      "name": "Freelancer MAX",
+      "scu": 120,
+      "defaultDriveBt": "5ea0e261-7f83-4092-b1a4-1f2a3b4c5d06"
+    }
+  ],
+  "quantumDrives": [
+    {
+      "bt": "5ea0e261-7f83-4092-b1a4-1f2a3b4c5d06",
+      "uexId": 1421,
+      "name": "Voyage",
+      "size": 2,
+      "itemClass": "CIVILIAN",
+      "grade": "A"
+    }
+  ]
+}

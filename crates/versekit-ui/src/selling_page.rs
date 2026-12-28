@@ -41,12 +41,13 @@ use versekit_core::mining_data::MiningData;
 use versekit_core::paths::Paths;
 use versekit_core::selling::{self, Place, Selling, Update};
 use versekit_core::stock::{self, TRADE_FILE};
-use versekit_core::stock_data::{MINING_FILE, StockData, norm_material, py_float};
+use versekit_core::stock_data::{StockData, norm_material, py_float};
 use versekit_core::stock_fetch;
 use versekit_core::theme::{Color, Scheme};
 
 use crate::color;
 use crate::layout::{self, GAP};
+use crate::scrolling;
 use crate::selling_route::{self, Inputs, RouteState};
 use crate::trade::{self, Job, Polled};
 use crate::widgets::{self, ButtonKind};
@@ -317,7 +318,7 @@ impl SellingState {
         self.narrow();
         self.cargo = stock::load(&paths.app_file(TRADE_FILE), "trade_cargo.load");
         self.stock = StockData::load(|name| paths.app_file(name));
-        self.mining = MiningData::load(&paths.app_file(MINING_FILE));
+        self.mining = MiningData::load_of(&paths);
         self.mineable = selling::mineable_keys(&self.mining);
         self.sizes = selling::piece_sizes(&paths);
         self.live = stock_fetch::live_build(&paths);
@@ -413,10 +414,15 @@ impl SellingState {
 
     /// The size of one piece, when the good is counted in pieces and the size is known.
     fn piece_size(&self, good: &str) -> Option<f64> {
-        if !self.stock.is_piece(good) {
+        if !self.stock.is_piece_good(good) {
             return None;
         }
         self.sizes.get(&norm_material(good)).copied()
+    }
+
+    /// The size of a piece for every chosen good counted in pieces.
+    fn route_pieces(&self) -> HashMap<String, f64> {
+        self.picks.iter().filter_map(|name| Some((name.clone(), self.piece_size(name)?))).collect()
     }
 
     fn mining_filter(&self, name: &str) -> bool {
@@ -511,7 +517,7 @@ impl SellingState {
         }
         let factor = if cscu { 1.0 / stock::CSCU } else { stock::CSCU };
         for (name, text) in &mut self.amounts {
-            if self.stock.is_piece(name) || stock::is_calculation(text) {
+            if self.stock.is_piece_good(name) || stock::is_calculation(text) {
                 continue;
             }
             if let Some(value) = py_float(&text.replace(',', ".")) {
@@ -539,7 +545,7 @@ impl SellingState {
 
     /// How the amount of a good is typed: pieces for a piece good, else SCU or cSCU as Mein Lager is set.
     fn unit_of(&self, good: &str) -> Unit {
-        if self.stock.is_piece(good) {
+        if self.stock.is_piece_good(good) {
             Unit::Piece
         } else if self.cscu {
             Unit::Cscu
@@ -768,8 +774,11 @@ fn picker(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
     if state.view == View::Route {
         ui.add_space(4.0);
         let amounts = state.scu_amounts();
+        let pieces = state.route_pieces();
         let inputs = Inputs {
             data: &state.data,
+            full: state.full.as_ref(),
+            pieces: &pieces,
             picks: &state.picks,
             amounts: &amounts,
             nqa: state.nqa,
@@ -886,8 +895,11 @@ fn results(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
                 Mode::Sell if state.picks.is_empty() => sell_overview(ui, scheme, state),
                 Mode::Sell if state.view == View::Route => {
                     let amounts = state.scu_amounts();
+                    let pieces = state.route_pieces();
                     let inputs = Inputs {
                         data: &state.data,
+                        full: state.full.as_ref(),
+                        pieces: &pieces,
                         picks: &state.picks,
                         amounts: &amounts,
                         nqa: state.nqa,
@@ -923,10 +935,22 @@ fn top_toggle(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
 
 /// The best prices per SCU of what is asked for; goods that no terminal asks are left out.
 fn sell_overview(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) -> Option<String> {
-    let lang = language::current();
     trade::quiet(ui, scheme, &t("s_hd_leer_hint"));
     ui.add_space(4.0);
-    top_toggle(ui, scheme, state);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "selling-sell-top",
+        scheme.field,
+        state,
+        |ui, state| top_toggle(ui, scheme, state),
+        |ui, state, ()| sell_top(ui, scheme, state),
+    )
+}
+
+/// The rows of [`sell_overview`] for the goods the toggle above asks for.
+fn sell_top(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) -> Option<String> {
+    let lang = language::current();
     let mut scu: Vec<(f64, String)> = Vec::new();
     let mut pieces: Vec<(f64, String)> = Vec::new();
     for name in state.data.goods() {
@@ -1033,7 +1057,16 @@ fn sell_places(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
     }
     let wanted = state.picks.len();
     for (n, place) in places.iter().take(MAX_PLACES).enumerate() {
-        place_card(ui, scheme, lang, n, place, wanted, &Amounts { scu: &amounts, pieces: &counts }, &bought);
+        place_card(
+            ui,
+            scheme,
+            lang,
+            n,
+            place,
+            wanted,
+            &Amounts { scu: &amounts, pieces: &counts, sizes: &state.route_pieces() },
+            &bought,
+        );
         ui.add_space(GAP);
     }
 }
@@ -1042,6 +1075,8 @@ fn sell_places(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
 struct Amounts<'a> {
     scu: &'a HashMap<String, f64>,
     pieces: &'a HashMap<String, f64>,
+    /// SCU per piece of the chosen goods counted in pieces.
+    sizes: &'a HashMap<String, f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1130,8 +1165,9 @@ fn place_card(
                         g.label(formats::amount(lang, amount, &t("s_vk_scu_kurz")));
                     }
                 });
+                let size = amounts.sizes.get(&hit.good).copied();
                 right(grid, |g| {
-                    g.label(trade::plain(lang, hit.price));
+                    g.label(selling_route::price_text(lang, hit.price, size));
                 });
                 right(grid, |g| {
                     if amount.is_some() {
@@ -1180,10 +1216,22 @@ fn buy_view(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) -> Option<St
 }
 
 fn buy_overview(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) -> Option<String> {
-    let lang = language::current();
     trade::quiet(ui, scheme, &t("s_hd_k_leer_hint"));
     ui.add_space(4.0);
-    top_toggle(ui, scheme, state);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "selling-buy-top",
+        scheme.field,
+        state,
+        |ui, state| top_toggle(ui, scheme, state),
+        |ui, state, ()| buy_top(ui, scheme, state),
+    )
+}
+
+/// The rows of [`buy_overview`] for the goods the toggle above asks for.
+fn buy_top(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) -> Option<String> {
+    let lang = language::current();
     // (cheapest price, name, best price somebody pays)
     let mut rows: Vec<(f64, String, f64)> = Vec::new();
     for name in state.data.buy_goods() {
@@ -1684,6 +1732,7 @@ mod tests {
 
     #[test]
     fn the_countdown_ripens_from_muted_over_gold_to_green_and_is_never_red() {
+        let _own_scheme = crate::language_lock();
         let scheme = versekit_core::theme::current();
         assert_eq!(countdown_colour(35 * 60), Some(color(scheme.sub)), "far away");
         assert_eq!(countdown_colour(20 * 60), Some(color(scheme.gold)), "something happens");

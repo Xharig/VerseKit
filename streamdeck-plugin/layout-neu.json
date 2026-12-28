@@ -199,7 +199,7 @@
       ],
       [
        "Bereit|a|v_flightready",
-       "Ping|a|v_invoke_ping",
+       "G-Safe weg|l|!gsafe_boost_aus",
        "Frachtplatz|a|!v_atc_loading_area_request|package",
        "Bremse|a|v_space_brake",
        "Rückblick|a|v_view_look_behind",
@@ -638,7 +638,7 @@
      "rows": [
       [
        "Kontostand|v|konto",
-       "Umsatz heute|v|!umsatz",
+       "Ergebnis heute|v|!umsatz",
        "Baupläne|v|!bauplaene",
        "Neu heute|v|!neu",
        "Raffinerie|v|!raffinerie",
@@ -679,7 +679,7 @@
      "rows": [
       [
        "Kontostand|v|konto",
-       "Umsatz Woche|v|!umsatz_monat",
+       "Ergebnis Woche|v|!umsatz_monat",
        "Farbe|f|farbe",
        "Letztes Schiff|v|!schiff",
        "CrimeStat|v|!straftat",

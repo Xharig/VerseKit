@@ -260,6 +260,9 @@ const LAUNCHER: &str = "rsi launcher.exe";
 const GAME: &str = "starcitizen.exe";
 
 #[cfg(windows)]
+pub(crate) use system::process_start;
+
+#[cfg(windows)]
 mod system {
     use super::{Environment, GAME, LAUNCHER, NAME, Started};
     use crate::autostart::windows as registry;
@@ -322,6 +325,11 @@ mod system {
             std::net::TcpStream::connect_timeout(&crate::telemetry::ADDRESS, std::time::Duration::from_millis(300))
                 .is_ok()
         }
+    }
+
+    /// When the process `pid` started, in whole seconds since 1970.
+    pub(crate) fn process_start(pid: u32) -> Option<u64> {
+        start_of(pid).map(|at| at as u64)
     }
 
     /// When the process `pid` started (Unix seconds).

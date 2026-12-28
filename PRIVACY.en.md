@@ -190,7 +190,10 @@ cleared afterwards. Where the report is not sent (see below), nothing is counted
 
 It is sent at start; after that VerseKit looks every hour whether the day's
 report has arrived. It only remembers the day once the receiver has accepted
-it (`nutzung_zuletzt`).
+it (`nutzung_zuletzt`). Because the report already goes out at the start,
+VerseKit keeps in your settings whether a Stream Deck or Touch Portal plugin was
+connected and which version the Stream Deck plugin had (`nutzung_plugins`), and
+reports what the earlier run saw.
 
 Plus the **country** that Cloudflare detects on every request by itself, only
 the country code, no city, no region. No ID, no name, no RSI handle, no paths.
@@ -347,6 +350,27 @@ never in a file, a backup, a log or the diagnosis. The loaners the Basetool
 gives you come with the hangar sync and are kept in the state file; the switch
 *Show loaners* (on by default) shows them in My hangar. Both are only read,
 nothing is written.
+
+**Trade routes:** Only with a connected Basetool and the switch *Trade routes*
+(on by default). Signing in never asks for the permissions. You grant them with
+the button *Grant permission* only, once the Basetool offers them. Then the tab *Trade runs* under *Trade* also shows the trade routes of the Basetool.
+When you open it, VerseKit reads the lists to choose from (systems, terminals, goods,
+ship types, drives) and the times per stop you set there. Only what you start
+yourself goes there: a search with what you entered (ship types, drive, start,
+destination, start money, free space and filters), the code of a shared route,
+name and note of a route you save or rename, replacing and deleting one,
+during a flight every step, every tick with amount and price and every mark
+"sold out", and a stop report (terminal, good, value) you send. VerseKit never
+calculates or reports by itself. What comes back are the routes with their
+prices and times, your saved routes, your current flight with cargo and money,
+your ended flights, your own reports and the averages of all members, without
+names. **All of it stays in memory only**, never in a file, a backup or a
+problem report; the error log holds at most the error code, never a route name
+or a share code. Your settings hold only the switch, which of these permissions
+the Basetool refused for VerseKit, and ids: those of a saving that got no
+answer yet and of a start that led to no flight yet, so that nothing happens
+twice after a restart. In place of the route name there is only a checksum. The
+ids go when you disconnect.
 
 **Cartel Bank:** Only with its own switch *Show the Cartel Bank*. VerseKit reads the
 accounts you may view in the Basetool (name, number, kind, unit, balance,

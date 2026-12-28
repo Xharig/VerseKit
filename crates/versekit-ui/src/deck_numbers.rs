@@ -21,9 +21,9 @@
 //!
 //! Every part is worked out again only when its files changed (their time of change and size are looked at, nothing
 //! is loaded for that): the money when the data folder changed, the blueprints when the collection file, the catalog
-//! cache or the game archive changed. The blueprints are counted with the functions of the list itself
-//! ([`ListData::held_keys`]), so the key and the page always show the same number; the catalog is loaded only for
-//! that count and dropped at once: only the keys held and the total stay.
+//! cache or the game archive changed. The blueprints are counted as the list counts them ([`ListData::have`]: every
+//! entry of the collection), so the key and the page always show the same number; the catalog is loaded only for
+//! the total and dropped at once: only the keys held and the total stay.
 
 use std::collections::HashSet;
 use std::fs;
@@ -56,6 +56,8 @@ pub struct Cache {
     /// The blueprints held at the first count of this run: what is "new in this session" is counted from it.
     baseline: Option<HashSet<String>>,
     total: Option<usize>,
+    /// The number of blueprints held, as [`ListData::held_count`] gives it.
+    count: usize,
 }
 
 fn file_stamp(path: &str) -> Option<Stamp> {
@@ -93,7 +95,7 @@ impl Cache {
         if !self.held.is_empty() || self.total.is_some() {
             let new = self.baseline.as_ref().map_or(0, |start| self.held.difference(start).count());
             if let Some(total) = self.total {
-                out.insert("bauplaene_gesamt".into(), json!({"zahl": self.held.len(), "von": total}));
+                out.insert("bauplaene_gesamt".into(), json!({"zahl": self.count, "von": total}));
             }
             out.insert("bauplaene_neu".into(), json!({"zahl": new}));
         }
@@ -130,13 +132,14 @@ impl Cache {
             }
             self.held = held;
             self.total = Some(total);
+            self.count = list.held_count();
         }
     }
 }
 
 /// The blueprints held and the total of the catalog, as the list counts them.
 pub fn count_blueprints(list: &ListData) -> (HashSet<String>, usize) {
-    (list.held_keys(), list.catalog.blueprints.len())
+    (list.have.clone(), list.count().of(list.catalog.blueprints.len()))
 }
 
 #[cfg(test)]
@@ -154,27 +157,26 @@ mod tests {
     }
 
     #[test]
-    fn the_key_counts_the_blueprints_held_like_the_page_and_ignores_keys_the_catalog_does_not_know() {
+    fn the_key_counts_every_blueprint_held_like_the_page() {
         // Two of three blueprints held, and a key of the collection the catalog has no hit for.
         let list = list(&["arrow", "glacier", "tarantula"], &["arrow", "glacier", "gone_from_the_game"]);
         let (held, total) = count_blueprints(&list);
-        assert_eq!((held.len(), total), (2, 3));
-        assert_eq!(held.len(), list.held_count(), "the key and the page count with the same function");
-        // The way of the first draft counted the keys of the collection: three, not what the page shows.
-        assert_ne!(list.have.len(), held.len());
+        // The one without an entry stands in both numbers, as on the page.
+        assert_eq!((held.len(), total), (3, 4));
+        assert_eq!(held.len(), list.held_count(), "the key and the page count the same entries");
     }
 
     #[test]
-    fn new_in_this_session_counts_only_blueprints_the_catalog_knows() {
+    fn new_in_this_session_counts_every_blueprint_gained() {
         let before = list(&["arrow", "glacier", "tarantula"], &["arrow"]);
         let mut cache = Cache::default();
         let (start, _) = count_blueprints(&before);
         cache.baseline = Some(start);
-        // A key without a hit comes into the collection, and a known one: only the known one is new.
+        // A key without a hit comes into the collection, and a known one: both are new.
         let after = list(&["arrow", "glacier", "tarantula"], &["arrow", "glacier", "unknown_one"]);
         let (held, _) = count_blueprints(&after);
         cache.held = held;
         let new = cache.baseline.as_ref().map_or(0, |start| cache.held.difference(start).count());
-        assert_eq!(new, 1);
+        assert_eq!(new, 2);
     }
 }

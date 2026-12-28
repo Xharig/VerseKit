@@ -329,6 +329,7 @@ pub struct Button<'a> {
     flag: Option<&'a str>,
     spoken: Option<&'a str>,
     tint: Option<Color>,
+    dashed: bool,
 }
 
 /// Size of the icon left of a button's label, and the gap after it.
@@ -348,7 +349,15 @@ impl<'a> Button<'a> {
             flag: None,
             spoken: None,
             tint: None,
+            dashed: false,
         }
+    }
+
+    /// A dashed border while the button is blocked: for something that is not there, such as a device that is
+    /// not connected.
+    pub fn dashed(mut self) -> Self {
+        self.dashed = true;
+        self
     }
 
     /// The label (and icon) of a blocked button in `tint` instead of the muted text, e.g. a countdown that ripens.
@@ -479,7 +488,15 @@ impl Widget for Button<'_> {
                 let colors = blocked_colors(self.scheme);
                 let stroke = Stroke::new(1.0, color(colors.border));
                 let radius = control_radius(self.scheme);
-                ui.painter().rect(rect.shrink(1.0), radius, color(colors.fill), stroke, StrokeKind::Inside);
+                if self.dashed {
+                    let r = rect.shrink(1.5);
+                    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                    let stroke = Stroke::new(1.0, color(colors.text));
+                    ui.painter().rect_filled(r, radius, color(colors.fill));
+                    ui.painter().extend(egui::Shape::dashed_line(&corners, stroke, 5.0, 4.0));
+                } else {
+                    ui.painter().rect(rect.shrink(1.0), radius, color(colors.fill), stroke, StrokeKind::Inside);
+                }
                 place(ui, rect, galley, self.tint.unwrap_or(colors.text));
             }
             response.widget_info(|| WidgetInfo::labeled(Role::Button, false, self.spoken.unwrap_or(self.text)));
@@ -729,6 +746,8 @@ fn search_icon(ui: &mut Ui, field: &Response, scheme: &Scheme) {
 /// color (the full accent while it has the cursor), a magnifier at the left and a slightly lighter ground.
 /// Every search of a page is drawn with it, never with a plain field.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, scheme: &Scheme, width: f32) -> Response {
+    #[cfg(test)]
+    crate::scrolling::probe::note(ui, hint);
     let look = SearchLook::begin(ui, scheme);
     let edit = text_field(text, hint, scheme).id_salt(("field", hint)).margin(search_margin()).desired_width(width);
     let mut response = ui.add(edit);
@@ -2017,6 +2036,8 @@ pub fn checked_field(
 /// Lucide arrow for the direction. Number columns are right-aligned.
 /// Returns whether it was clicked.
 pub fn sort_head(ui: &mut Ui, scheme: &Scheme, text: &str, sorted: Option<bool>, numbers: bool) -> bool {
+    #[cfg(test)]
+    crate::scrolling::probe::note(ui, text);
     let add = |ui: &mut Ui| {
         let label = ui.add(egui::Label::new(RichText::new(text).strong()).sense(Sense::click()));
         crate::highlight::mark(ui, scheme, label.rect, &[text]);
@@ -3563,13 +3584,66 @@ pub fn scroll_style() -> ScrollStyle {
 
 /// Shows a scroll area whose bar uses the scheme's scroll colors: groove,
 /// grip, light grip while hovered or dragged. The content keeps the normal
-/// colors.
+/// colors. A long area gets the button back to the top
+/// ([`crate::scrolling::to_top`]) and room for it below its last row.
 pub fn scroll_area<R>(
     ui: &mut Ui,
     scheme: &Scheme,
     area: ScrollArea,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> ScrollAreaOutput<R> {
+    let mut content = ui.scope_id();
+    let shown = scroll_area_bare(ui, scheme, area, |ui| {
+        let added = crate::scrolling::in_view(ui, |ui| crate::scrolling::with_foot(ui, add_contents));
+        content = crate::scrolling::follow_to_top(ui);
+        added
+    });
+    crate::scrolling::to_top(ui, scheme, &shown, content);
+    shown
+}
+
+/// [`scroll_area`] for a list that draws only what is in sight: the closure gets the part in sight as well.
+pub fn scroll_viewport<R>(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    area: ScrollArea,
+    add_contents: impl FnOnce(&mut Ui, Rect) -> R,
+) -> ScrollAreaOutput<R> {
+    let mut content = ui.scope_id();
+    let shown = scroll_styled(ui, scheme, |ui, visuals| {
+        area.show_viewport(ui, |ui, viewport| {
+            *ui.visuals_mut() = visuals;
+            let added = crate::scrolling::in_view(ui, |ui| add_contents(ui, viewport));
+            content = crate::scrolling::follow_to_top(ui);
+            // The rows are placed by the list itself: the room below them is added to its height.
+            let height = ui.min_rect().height();
+            let room = crate::scrolling::foot_room(height, viewport.height());
+            ui.expand_to_include_y(ui.min_rect().top() + height + room);
+            added
+        })
+    });
+    crate::scrolling::to_top(ui, scheme, &shown, content);
+    shown
+}
+
+/// [`scroll_area`] without the button back to the top: for the windows over the game and for areas that
+/// scroll sideways only.
+pub fn scroll_area_bare<R>(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    area: ScrollArea,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> ScrollAreaOutput<R> {
+    scroll_styled(ui, scheme, |ui, visuals| {
+        area.show(ui, |ui| {
+            *ui.visuals_mut() = visuals;
+            add_contents(ui)
+        })
+    })
+}
+
+/// Runs `show` with the scheme's scroll bar; it gets the colors the content keeps.
+fn scroll_styled<R>(ui: &mut Ui, scheme: &Scheme, show: impl FnOnce(&mut Ui, egui::Visuals) -> R) -> R {
     let content_visuals = ui.visuals().clone();
     let radius = CornerRadius::same(if scheme.square || scheme.flat_gauges { 0 } else { (SCROLL_WIDTH / 2.0) as u8 });
     ui.scope(|ui| {
@@ -3582,10 +3656,7 @@ pub fn scroll_area<R>(
         for state in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
             state.corner_radius = radius;
         }
-        area.show(ui, |ui| {
-            *ui.visuals_mut() = content_visuals;
-            add_contents(ui)
-        })
+        show(ui, content_visuals)
     })
     .inner
 }

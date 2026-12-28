@@ -728,6 +728,20 @@ fn counts_as_wine_program(command_line: &str, wanted: &str) -> bool {
     command_line.to_lowercase().contains(wanted) && !is_shader_run(command_line)
 }
 
+thread_local! {
+    static PROCESS_LISTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Called wherever the process list of the system is walked: it can take seconds on a busy computer.
+pub(crate) fn note_process_list() {
+    PROCESS_LISTS.with(|count| count.set(count.get() + 1));
+}
+
+/// How often this thread has walked the process list; a test of a window asserts that drawing never does.
+pub fn process_lists_asked_here() -> u64 {
+    PROCESS_LISTS.with(std::cell::Cell::get)
+}
+
 /// Is the game in the process list? The shader run (`StarCitizen.exe -PSOCacheGen`) is not the game; a process of
 /// the game's program whose command line cannot be read is (in doubt it runs, for every writer). `None` when the
 /// list cannot be read (and on systems where this program does not know how to read it).
@@ -748,6 +762,7 @@ pub fn game_process_seen() -> Option<Option<Seen>> {
 
 /// [`game_process_seen`] for the program file named `wanted` (in lower case).
 fn program_process_seen(wanted: &str) -> Option<Option<Seen>> {
+    note_process_list();
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -925,7 +940,21 @@ pub fn not_quiet_with(process: Option<bool>, ages: &[f64]) -> Option<NotQuiet> {
 /// Why the files of the game must not be written now ([`not_quiet_with`]); `None` when they may.
 pub fn not_quiet(paths: &Paths) -> Option<NotQuiet> {
     let process = if paths.host.var(ENV_NO_PROCESS).is_some() { None } else { game_process() };
+    not_quiet_seen(paths, process)
+}
+
+/// [`not_quiet`] with the answer of the process list given: a display that asked beside its window.
+pub fn not_quiet_seen(paths: &Paths, process: Option<bool>) -> Option<NotQuiet> {
     not_quiet_with(process, &log_ages(paths))
+}
+
+/// What a reason why the game is not quiet says about it running.
+pub fn state_from(reason: Option<&NotQuiet>) -> RunState {
+    match reason {
+        None => RunState::Idle,
+        Some(NotQuiet::Unknown) => RunState::Unknown,
+        Some(_) => RunState::Running,
+    }
 }
 
 /// Does the game run? The process list first, then the Game.log of **every** channel that is installed
@@ -984,11 +1013,7 @@ pub fn seconds_until_quiet(process: Option<bool>, ages: &[f64]) -> Option<u64> {
 
 /// [`run_state`] with the answer of the process list given (the tests give it).
 pub fn run_state_with(paths: &Paths, process: Option<bool>) -> RunState {
-    match not_quiet_with(process, &log_ages(paths)) {
-        None => RunState::Idle,
-        Some(NotQuiet::Unknown) => RunState::Unknown,
-        Some(_) => RunState::Running,
-    }
+    state_from(not_quiet_seen(paths, process).as_ref())
 }
 
 // The channels of the game whose content is under a non-disclosure agreement.

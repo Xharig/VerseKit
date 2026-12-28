@@ -155,7 +155,7 @@ fn shows(texts: &[(String, Pos2)], part: &str) -> bool {
     texts.iter().any(|(text, _)| text.contains(part))
 }
 
-/// Frames until `done` says yes, at most ten seconds.
+/// Frames until `done` says yes.
 fn pump(bench: &mut Bench, mut done: impl FnMut(&mut Bench, &[(String, Pos2)]) -> bool) -> Vec<(String, Pos2)> {
     let mut texts = bench.settle();
     crate::wait_for(|| {
@@ -396,15 +396,24 @@ fn after_a_failed_download_a_click_waits_half_a_minute_and_says_so() {
     let net = Arc::new(github("v5.0.1", b"neu"));
     let (mut bench, dir) = window("update-warten", releases, "", |dir| env_in(dir, net.clone(), false).0);
     let paths = Paths::new(host_in(&dir, &[]));
-    versekit_core::update_run::remember_download_failure(&paths, "v5.0.1", updater::now(), false);
+    // The half minute runs on the clock of the computer: the failure is set anew right before each look, so a busy
+    // computer does not use it up.
+    let fail = || versekit_core::update_run::remember_download_failure(&paths, "v5.0.1", updater::now(), false);
+    fail();
     bench.page.go_to("hf_ueber");
     bench.settle();
     let waiting = t("s_up_warte");
     let start = waiting.split("{0}").next().unwrap_or_default().to_string();
-    let texts = hover_texts(&mut bench, &t("s_up_sofort"), &start);
-    assert!(shows(&texts, &start), "the top button says why: {texts:?}");
-    let texts = hover_texts(&mut bench, &tf("s_ub_holen", &[("0", Arg::from("5.0.1"))]), &start);
-    assert!(shows(&texts, &start), "the button of a box too: {texts:?}");
+    for label in [t("s_up_sofort"), tf("s_ub_holen", &[("0", Arg::from("5.0.1"))])] {
+        let mut texts = Vec::new();
+        let said = crate::wait_for(|| {
+            fail();
+            texts = hover_texts(&mut bench, &label, &start);
+            shows(&texts, &start)
+        });
+        assert!(said, "{label} says why: {texts:?}");
+    }
+    fail();
     bench.click(&t("s_up_sofort"));
     std::thread::sleep(Duration::from_millis(400));
     bench.settle();

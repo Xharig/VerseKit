@@ -60,6 +60,12 @@ def profile_symbols(path):
     return found
 
 
+def lamp_symbols(source):
+    """The symbol of every warning lamp, as the catalog of VerseKit names it."""
+    catalog = (source / "crates/versekit-core/src/telemetry/catalog.rs").read_text(encoding="utf-8")
+    return dict(re.findall(r'"(warn_\w+)" => "([a-z0-9-]+)"', catalog))
+
+
 def game_symbol(source, file):
     text = (source / "tools" / "symbol-vorlagen-cig" / f"{file}.svg").read_text(encoding="utf-8")
     head = re.search(r"<svg([^>]*)>", text).group(1)
@@ -83,6 +89,16 @@ def build(source):
     symbols = profile_symbols(source / PROFILE)
     drawings = source / "tools" / "symbol-vorlagen"
     icons = {}
+    lamps = lamp_symbols(source)
+
+    def lamp(value):
+        """The symbol of a warning lamp; its own drawings come before the Lucide ones."""
+        symbol = lamps[value]
+        for folder in (source / "tools" / "symbol-eigene", drawings):
+            if (folder / f"{symbol}.svg").is_file():
+                icons[symbol] = inner_svg(folder / f"{symbol}.svg")
+                return symbol
+        sys.exit(f"no drawing for the symbol {symbol} of {value}")
 
     def key(entry):
         if entry == "-":
@@ -90,6 +106,8 @@ def build(source):
         name, kind, keys, *symbol = entry.split("|")
         first = keys if keys.startswith(HOTKEY) or ":" in keys else keys.split("+")[0]
         first = first.lstrip("!")
+        if kind == "w":
+            return [name, kind, first, lamp(first)]
         wanted = [symbols.get(first), *symbol, EXTRA.get(first)]
         chosen = next((s for s in wanted if s and (drawings / f"{s}.svg").is_file()), "")
         if chosen and kind in "agr":

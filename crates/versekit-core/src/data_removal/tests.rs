@@ -235,7 +235,8 @@ fn the_own_data_go_at_every_place_and_everything_else_stays() {
     let config = Path::new(&paths.second_pointer()).parent().unwrap().to_path_buf();
     put(&config.join("hochwasser.json"), "{}");
     put(&config.join("sperre-abc.lock"), "");
-    put(&root.join("local").join("VerseKit").join("basetool").join("schluessel.bin"), "x");
+    // Where the secrets of this system lie: under `LOCALAPPDATA` on Windows, in the configuration folder elsewhere.
+    put(&Path::new(&secrets::folder(&paths.host)).join("schluessel.bin"), "x");
     put(&root.join("local").join("VerseKit").join("Update").join("VerseKit-Setup.exe"), "x");
     // The program folder of an installation beside them is not touched.
     put(&root.join("local").join("Programs").join("VerseKit").join(legacy::PROGRAM_FILE), "x");
@@ -645,7 +646,8 @@ fn a_data_folder_on_the_network_is_named_but_not_looked_into_or_touched() {
     let dir = Dir::new("daten-loeschen-netz");
     let root = dir.path();
     let paths = machine(root);
-    let share = r"\\fs\vk\VerseKit";
+    // A share as this system writes it; on another system than Windows a `\\server` path is no absolute one.
+    let share = if cfg!(windows) { r"\\fs\vk\VerseKit" } else { "//fs/vk/VerseKit" };
     pointer_to(&paths.pointer_file(), share);
     assert!(on_network(share) && on_network("//server/freigabe"));
     assert!(!on_network(&root.to_string_lossy()));
@@ -789,6 +791,32 @@ fn the_folder_of_the_org_connections_goes_unless_a_variable_names_it() {
     assert!(own_choice.join(crate::orgstd::store::PLAIN_FILE).is_file());
 }
 
+/// Outside Windows the secrets lie in the keyring, which no removal of files reaches: the program's three names are
+/// cleared there. Not on Windows: its store is the file, removed with the folder.
+#[cfg(unix)]
+#[test]
+fn the_secrets_in_the_keyring_go_with_the_own_data_but_not_those_of_the_machine_for_a_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("daten-loeschen-schluesselbund");
+    let root = dir.path();
+    let mut paths = machine(root);
+    let tools = root.join("werkzeug");
+    let called = root.join("aufrufe.txt");
+    put(&tools.join("secret-tool"), &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", called.display()));
+    fs::set_permissions(tools.join("secret-tool"), fs::Permissions::from_mode(0o755)).unwrap();
+    paths.host.set_var("PATH", &tools.to_string_lossy());
+    remove(&paths).unwrap();
+    let calls = fs::read_to_string(&called).unwrap();
+    for name in ["refresh-token", crate::basetool::key::KEY_SECRET, crate::uex_token::SECRET] {
+        let line = format!("clear application versekit name {name}");
+        assert!(calls.lines().any(|known| known == line), "{name}: {calls}");
+    }
+    fs::remove_file(&called).unwrap();
+    paths.host.set_var(envvars::ENV_SECRETS, &root.join("Tresor").to_string_lossy());
+    remove(&paths).unwrap();
+    assert!(!called.exists(), "secrets named by the variable are somebody's choice");
+}
+
 #[test]
 fn a_folder_of_secrets_named_by_the_variable_is_not_touched() {
     let dir = Dir::new("daten-loeschen-geheim");
@@ -857,9 +885,10 @@ fn on_a_copy_of_the_data_only_the_copy_is_touched() {
     put(&copy.join(COPY_DATA_FOLDER).join("Bauplaene").join("bestand.json"), "x");
     // The machine the copy runs on: its secrets and installers lie outside the copy.
     let local = root.join("local");
-    put(&local.join("VerseKit").join("basetool").join("schluessel.bin"), "x");
     put(&local.join("VerseKit").join("Update").join("VerseKit-Setup.exe"), "x");
     let base = Host::new(Flavor::native(), &[("LOCALAPPDATA", &local.to_string_lossy())], &root.to_string_lossy());
+    let key = Path::new(&secrets::folder(&base)).join("schluessel.bin");
+    put(&key, "x");
     writeguard::deny(true);
     writeguard::allow_under(Some(&copy.to_string_lossy()));
     let paths = Paths::for_copy(base, &copy.to_string_lossy()).expect("a copy");
@@ -869,7 +898,7 @@ fn on_a_copy_of_the_data_only_the_copy_is_touched() {
     assert!(denied.is_empty(), "nothing tried outside the copy: {denied:?}");
     assert!(removal.failed.is_empty(), "{:?}", removal.failed);
     assert!(!copy.join(COPY_DATA_FOLDER).exists(), "the data of the copy are gone");
-    assert!(local.join("VerseKit").join("basetool").join("schluessel.bin").is_file(), "the machine's secrets stay");
+    assert!(key.is_file(), "the machine's secrets stay");
     assert!(local.join("VerseKit").join("Update").join("VerseKit-Setup.exe").is_file());
 }
 

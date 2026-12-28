@@ -29,9 +29,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
+use versekit_core::contract_rewards::Rewards;
 use versekit_core::game_binding::{self, How, Resolved};
 use versekit_core::language;
 use versekit_core::paths::{Host as SystemHost, Paths};
+use versekit_core::stats_report;
 use versekit_core::streamdeck::{self, Command, KeyFile, Phase};
 use versekit_core::streamdeck_keys::{GameKeys, KeySink, NotSent, SystemKeys};
 use versekit_core::streamdeck_server::{self, Host, Refused, Server};
@@ -118,11 +120,47 @@ struct Bindings {
 /// Values read from files, kept for a while.
 #[derive(Default)]
 struct Cache {
-    refinery: Option<(Instant, Value)>,
+    /// The jobs of the refinery, not the time left of them: that is worked out at every asking.
+    refinery: Option<(Instant, Vec<versekit_core::jsonio::Map>)>,
     contested: Option<(Instant, Option<i64>)>,
 }
 
+/// The `contested` field of the state for a start at `now`: whether it is open (for a plugin that knows no
+/// more), the phase, the time left and how far the phase has come.
+fn hangar_value(start: i64, now: f64) -> Value {
+    let hangar = versekit_core::contested::hangar_at(start, now);
+    let mut value = json!({
+        "offen": hangar.phase == versekit_core::contested::Phase::Open,
+        "sekunden": hangar.to_change.max(0),
+    });
+    value[streamdeck::HANGAR_PHASE] = json!(streamdeck::phase_id(hangar.phase));
+    value[streamdeck::PROGRESS] = json!(hangar.progress());
+    value
+}
+
+/// The `raffinerie` field of the state at `now`: how many jobs there are, how many are done, the time left of the
+/// next one (cut off, never rounded up) and how far it has come, where the job tells when it began.
+fn refinery_value(jobs: &[versekit_core::jsonio::Map], now: f64) -> Value {
+    // The jobs the overview and the overlay show: the running ones by their end, then the done ones.
+    let (running, done) = versekit_core::overview::refinery_current(jobs, now);
+    let next = running
+        .iter()
+        .map(|job| (versekit_core::refinery_jobs::ends(job) - now, job))
+        .find(|(left, _)| left.is_finite());
+    let mut value = json!({
+        "anzahl": running.len() + done.len(),
+        "fertig": done.len(),
+        "naechste": next.map(|(left, _)| left.floor() as u64),
+    });
+    if let Some(share) = next.and_then(|(_, job)| versekit_core::refinery_jobs::progress(job, now)) {
+        value[streamdeck::PROGRESS] = json!(share);
+    }
+    value
+}
+
 const REFINERY_EVERY: Duration = Duration::from_secs(5);
+/// How long names that were not there yet are left before they are looked up again.
+const NAMES_RETRY: Duration = Duration::from_secs(30);
 const CONTESTED_EVERY: Duration = Duration::from_secs(60);
 
 pub struct DeckHost {
@@ -142,9 +180,15 @@ pub struct DeckHost {
     pub plugin_version: Mutex<Option<String>>,
     /// The running contracts of the bar, as the state carries them.
     contracts: Mutex<Value>,
+    /// How many of them run, as the head of the bar counts them.
+    contract_count: Mutex<usize>,
+    /// The title of the contract in view and the field [`streamdeck::FIELD_CONTRACT_REWARD`] found for it.
+    reward: Arc<Mutex<(Option<String>, Value)>>,
     /// The field [`streamdeck::FIELD_SHIP`].
     ship: Mutex<Value>,
     weapons: Mutex<Value>,
+    /// The classes of the weapons of the ship as last told, and the field [`streamdeck::FIELD_SHIP_WEAPONS`] of them.
+    ship_weapons: Mutex<(Vec<String>, Value, Option<Instant>)>,
     /// The field [`streamdeck::FIELD_NUMBERS`], as last worked out.
     numbers: Mutex<Value>,
     /// A key or dial "Zahlen" is on a deck (as the plugin told): only then the figures are worked out.
@@ -156,6 +200,8 @@ pub struct DeckHost {
     /// The connected devices the plugin told (id and name) and the newest wish to offer their profiles.
     devices: Mutex<Vec<(String, String, Option<u64>)>>,
     profile_wish: Mutex<Option<(u64, Option<String>)>>,
+    /// The running Stream Deck program ([`streamdeck::app_run`]; a test sets its own).
+    app_run: fn() -> streamdeck::AppRun,
     /// The kinds of shield of the ships file of the game data, with the time of the file they were read from.
     shields: Mutex<Option<ShieldsRead>>,
     pub keys: GameKeys,
@@ -207,14 +253,18 @@ impl DeckHost {
             in_use: Mutex::default(),
             plugin_version: Mutex::default(),
             contracts: Mutex::new(Value::Array(Vec::new())),
+            contract_count: Mutex::new(0),
+            reward: Arc::new(Mutex::new((None, Value::Null))),
             ship: Mutex::new(Value::Null),
             weapons: Mutex::new(streamdeck::weapons_value(&[])),
+            ship_weapons: Mutex::new((Vec::new(), streamdeck::weapons_value(&[]), None)),
             numbers: Mutex::new(Value::Null),
             numbers_used: AtomicBool::new(false),
             telemetry: Mutex::new((Value::Null, Value::Null)),
             device_page: Mutex::default(),
             devices: Mutex::default(),
             profile_wish: Mutex::default(),
+            app_run: streamdeck::app_run,
             shields: Mutex::default(),
             keys: GameKeys::default(),
             sink,
@@ -238,8 +288,10 @@ impl DeckHost {
     /// The running contracts of the bar for the objective dial; the plugin is woken only when they changed.
     pub fn set_contracts(&self, lines: &[versekit_core::live_contracts::Line]) {
         let value = streamdeck::contracts_value(lines);
+        let count = versekit_core::live_contracts::running(lines);
+        let count_changed = std::mem::replace(&mut *lock(&self.contract_count), count) != count;
         let mut contracts = lock(&self.contracts);
-        if *contracts != value {
+        if *contracts != value || count_changed {
             *contracts = value;
             drop(contracts);
             (self.wake)();
@@ -286,14 +338,66 @@ impl DeckHost {
         }
     }
 
+    /// The weapons of the ship by their classes; only those the texts of the game name are told, by that name.
+    pub fn set_ship_weapons(&self, classes: &[String]) {
+        let mut weapons = lock(&self.ship_weapons);
+        // The third part is set while no class had a name: then the names are read again after [`NAMES_RETRY`].
+        if weapons.0 == classes && weapons.2.is_none_or(|at| at.elapsed() < NAMES_RETRY) {
+            return;
+        }
+        let names = if classes.is_empty() {
+            Default::default()
+        } else {
+            stats_report::saved_names(&self.paths, stats_report::NAME_FILE)
+        };
+        let readable: Vec<String> = classes
+            .iter()
+            .filter_map(|class| names.get(&format!("item_name{}", class.to_lowercase())))
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .collect();
+        let unnamed = (readable.is_empty() && !classes.is_empty()).then(Instant::now);
+        let value = streamdeck::weapons_value(&readable);
+        let changed = weapons.1 != value;
+        *weapons = (classes.to_vec(), value, unnamed);
+        drop(weapons);
+        if changed {
+            (self.wake)();
+        }
+    }
+
     /// The values of the game telemetry and the health among them; the plugin is woken only when they changed.
     pub fn set_telemetry(&self, values: Value, health: Value) {
+        self.look_up_reward(values["auftrag"]["wert"].as_str());
         let mut telemetry = lock(&self.telemetry);
         if telemetry.0 != values || telemetry.1 != health {
             *telemetry = (values, health);
             drop(telemetry);
             (self.wake)();
         }
+    }
+
+    /// The reward of the contract with this title, as the game data state it. Another title drops the old reward at
+    /// once; the new one is looked up beside the caller, as the first look can take seconds.
+    fn look_up_reward(&self, title: Option<&str>) {
+        let mut reward = lock(&self.reward);
+        if reward.0.as_deref() == title {
+            return;
+        }
+        *reward = (title.map(String::from), Value::Null);
+        drop(reward);
+        let Some(title) = title.map(String::from) else { return };
+        let paths = Paths::new(self.paths.host.clone());
+        let (slot, wake) = (self.reward.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let found = Rewards::load_kept(&paths).reward_of_title(&title);
+            let mut reward = lock(&slot);
+            if reward.0.as_ref() == Some(&title) {
+                reward.1 = streamdeck::contract_reward_value(found);
+                drop(reward);
+                wake();
+            }
+        });
     }
 
     /// The kind of shield of the ship of this class (the class name the telemetry gives), from the ships file of the
@@ -351,25 +455,16 @@ impl DeckHost {
 
     fn refinery(&self) -> Value {
         let mut cache = lock(&self.cache);
-        if let Some((at, value)) = &cache.refinery
-            && at.elapsed() < REFINERY_EVERY
-        {
-            return value.clone();
-        }
         let now = versekit_core::contested::now();
-        let (running, done) = versekit_core::refinery_jobs::current_jobs(&self.paths, now);
-        let next = running
-            .iter()
-            .map(|job| versekit_core::refinery_jobs::ends(job) - now)
-            .filter(|left| *left > 0.0)
-            .fold(None, |min: Option<f64>, left| Some(min.map_or(left, |m| m.min(left))));
-        let value = json!({
-            "anzahl": running.len() + done.len(),
-            "fertig": done.len(),
-            "naechste": next.map(|s| s.ceil() as u64),
-        });
-        cache.refinery = Some((Instant::now(), value.clone()));
-        value
+        let jobs = match &cache.refinery {
+            Some((at, jobs)) if at.elapsed() < REFINERY_EVERY => jobs.clone(),
+            _ => {
+                let jobs = versekit_core::refinery_jobs::load(&self.paths);
+                cache.refinery = Some((Instant::now(), jobs.clone()));
+                jobs
+            }
+        };
+        refinery_value(&jobs, now)
     }
 
     fn contested(&self) -> Value {
@@ -385,11 +480,7 @@ impl DeckHost {
             }
         };
         let Some(start) = start else { return Value::Null };
-        let hangar = versekit_core::contested::hangar_at(start, versekit_core::contested::now());
-        json!({
-            "offen": hangar.phase == versekit_core::contested::Phase::Open,
-            "sekunden": hangar.to_change.max(0),
-        })
+        hangar_value(start, versekit_core::contested::now())
     }
 
     /// Why game actions cannot be pressed now: on Linux no right to send keys ([`versekit_core::key_send::key_block`]),
@@ -420,7 +511,8 @@ impl DeckHost {
 
     /// The installed plugin told its version: when it is older than the plugin VerseKit brings, the file is opened
     /// once per version VerseKit brings (after an update of VerseKit). Not again when the player declined it in the
-    /// Stream Deck program; the page of keys says the plugin is old and offers „Set up“ from then on.
+    /// Stream Deck program; the page of keys says the plugin is old and offers „Set up“ from then on. Not while an
+    /// earlier question may still be open either: it installs the file as it lies there when it is confirmed.
     fn offer_newer_plugin(&self, installed: &str, shipped: Option<(String, String)>) -> Result<(), Refused> {
         let Some((file, version)) = shipped else { return Ok(()) };
         // A run on a copy of the data never installs anything into the Stream Deck program.
@@ -430,8 +522,23 @@ impl DeckHost {
         {
             return Ok(());
         }
+        let now = versekit_core::contested::now() as u64;
+        if streamdeck::plugin_ask_open(&self.paths, Some(installed), (self.app_run)(), now) {
+            return Ok(());
+        }
+        streamdeck::note_plugin_ask(&self.paths, &version, now);
         self.paths.set_setting(streamdeck::SETTING_PLUGIN_OFFERED, versekit_core::jsonio::Value::Str(version));
         self.order(Order::PluginFile(file))
+    }
+
+    /// The kinds of device whose profile file VerseKit opened and whose question may still be open.
+    fn profiles_asked(&self) -> Vec<&'static str> {
+        let now = versekit_core::contested::now() as u64;
+        streamdeck::open_profile_asks(&self.paths, (self.app_run)(), now)
+            .into_iter()
+            .filter(|ask| ask.by == streamdeck::BY_VERSEKIT)
+            .map(|ask| ask.base)
+            .collect()
     }
 
     /// The folder of the `actionmaps.xml` the game works with; `None` without one.
@@ -677,18 +784,22 @@ impl Host for DeckHost {
             streamdeck::FIELD_PROFILE_WISH.into(),
             streamdeck::profile_wish_value(lock(&self.profile_wish).as_ref()),
         );
+        map.insert(streamdeck::FIELD_PROFILE_ASKED.into(), json!(self.profiles_asked()));
         map.insert(
-            streamdeck::FIELD_DIALS.into(),
-            json!({"kompakt": self.paths.setting_bool(streamdeck::SETTING_DIAL_COMPACT, false)}),
+            streamdeck::FIELD_AUTO_PROFILE.into(),
+            json!(self.paths.setting_bool(streamdeck::SETTING_AUTO_PROFILE, true)),
         );
         map.insert(
             streamdeck::FIELD_KEYS_SHOWN.into(),
             json!(self.paths.setting_bool(streamdeck::SETTING_KEYS_SHOWN, false)),
         );
         map.insert(streamdeck::FIELD_CONTRACTS.into(), lock(&self.contracts).clone());
+        map.insert(streamdeck::FIELD_CONTRACT_COUNT.into(), (*lock(&self.contract_count)).into());
         map.insert(streamdeck::FIELD_STATUS.into(), self.readiness(&snapshot).value());
         map.insert(streamdeck::FIELD_SHIP.into(), lock(&self.ship).clone());
+        map.insert(streamdeck::FIELD_CONTRACT_REWARD.into(), lock(&self.reward).1.clone());
         map.insert(streamdeck::FIELD_WEAPONS.into(), lock(&self.weapons).clone());
+        map.insert(streamdeck::FIELD_SHIP_WEAPONS.into(), lock(&self.ship_weapons).1.clone());
         map.insert(streamdeck::FIELD_NUMBERS.into(), lock(&self.numbers).clone());
         let class = telemetry.get("schiff_klasse").and_then(|v| v["wert"].as_str()).map(String::from);
         map.insert(streamdeck::FIELD_TELEMETRY.into(), telemetry);
@@ -706,7 +817,8 @@ impl Host for DeckHost {
             | Command::PluginVersion(_)
             | Command::NumbersInUse(_)
             | Command::Devices(_)
-            | Command::OfferProfile(_) => false,
+            | Command::OfferProfile(_)
+            | Command::ProfileAsked(_) => false,
             _ => true,
         };
         let done = match command {
@@ -746,6 +858,20 @@ impl Host for DeckHost {
                 *wish = Some((nr, device.clone()));
                 drop(wish);
                 (self.wake)();
+                Ok(())
+            }
+            Command::ProfileAsked(device) => {
+                let base = lock(&self.devices)
+                    .iter()
+                    .find(|(id, _, _)| id == device)
+                    .and_then(|(_, _, kind)| kind.and_then(streamdeck::profile_base));
+                if let Some(base) = base
+                    && self.paths.host.copy.is_none()
+                {
+                    let now = versekit_core::contested::now() as u64;
+                    streamdeck::note_profile_ask(&self.paths, base, streamdeck::BY_PLUGIN, now);
+                    (self.wake)();
+                }
                 Ok(())
             }
             Command::DeviceHint(hint) => {
@@ -950,11 +1076,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("versekit-deckhost-{}", versekit_core::testdir::run_tag()));
         let _ = std::fs::create_dir_all(&folder);
         let home = folder.to_string_lossy().into_owned();
-        let paths = Paths::new(SystemHost::new(
-            versekit_core::pypath::Flavor::native(),
-            &[(versekit_core::envvars::ENV_HOME, home.as_str())],
-            &home,
-        ));
+        let paths = Paths::new(
+            SystemHost::new(
+                versekit_core::pypath::Flavor::native(),
+                &[(versekit_core::envvars::ENV_HOME, home.as_str())],
+                &home,
+            )
+            .with_drives(&[]),
+        );
         host_on(paths)
     }
 
@@ -983,7 +1112,7 @@ mod tests {
         let root = versekit_core::testdir::fresh(name);
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("folder");
         let text = root.to_string_lossy().into_owned();
-        let base = SystemHost::new(versekit_core::pypath::Flavor::native(), &[], &text);
+        let base = SystemHost::new(versekit_core::pypath::Flavor::native(), &[], &text).with_drives(&[]);
         versekit_core::writeguard::deny(true);
         versekit_core::writeguard::allow_under(Some(&text));
         (Paths::for_copy(base, &text).expect("a copy"), root)
@@ -1043,6 +1172,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// The key of the Stream Deck counts the refinery jobs as the lines of the overlay do: a job whose yield
+    /// is booked already waits for nothing.
+    #[test]
+    fn the_refinery_key_counts_the_jobs_the_overlay_lists() {
+        let root = versekit_core::testdir::fresh("deck-raffinerie");
+        let home = root.to_string_lossy().into_owned();
+        let paths = Paths::new(
+            SystemHost::new(
+                versekit_core::pypath::Flavor::native(),
+                &[(versekit_core::envvars::ENV_HOME, home.as_str())],
+                &home,
+            )
+            .with_drives(&[]),
+        );
+        let now = versekit_core::contested::now();
+        let job = |name: &str, ends: f64, more: &str| {
+            let text = format!(r#"{{"materials": ["{name}"], "total": "1", "ends": {ends}{more}}}"#);
+            match versekit_core::jsonio::loads(&text).expect("json") {
+                versekit_core::jsonio::Value::Object(map) => map,
+                _ => panic!("object"),
+            }
+        };
+        let jobs = vec![
+            job("Gold", now + 3600.0, ""),
+            job("Iron", now - 60.0, ""),
+            job("Quartz", now - 120.0, r#", "abgeholt": 5.0"#),
+        ];
+        assert!(versekit_core::refinery_jobs::update(&paths, |kept| {
+            *kept = jobs;
+            true
+        }));
+        let lines = versekit_core::overview::refinery_lines(&versekit_core::refinery_jobs::load(&paths), now);
+        let done = lines.iter().filter(|(_, done)| *done).count();
+        let (host, ..) = host_on(paths);
+        let key = host.refinery();
+        assert_eq!((key["anzahl"].as_u64(), key["fertig"].as_u64()), (Some(lines.len() as u64), Some(done as u64)));
+        assert_eq!((lines.len(), done), (2, 1));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_hotkey_command_takes_the_channel_of_its_hotkey_and_a_page_becomes_an_order() {
         let (host, presses, orders, _) = host();
@@ -1086,7 +1255,8 @@ mod tests {
 
     #[test]
     fn an_older_plugin_gets_the_newer_file_opened_once_per_version() {
-        let (host, _, orders, _) = host();
+        let (mut host, _, orders, _) = host();
+        host.app_run = || streamdeck::AppRun::Since(0);
         let shipped = || Some(("C:/VerseKit/VerseKit.streamDeckPlugin".to_string(), "5.7.1.200".to_string()));
         // The same or a newer plugin: nothing.
         host.offer_newer_plugin("5.7.1.200", shipped()).expect("same");
@@ -1101,7 +1271,12 @@ mod tests {
         // Declined in the Stream Deck program, the plugin starts again and tells the old version: not again.
         host.offer_newer_plugin("5.7.0.100", shipped()).expect("again");
         assert!(orders.try_recv().is_err(), "once per version VerseKit brings");
-        // The next update of VerseKit brings a newer plugin: once more.
+        // The next update of VerseKit brings a newer plugin while that question may be open: no second one.
+        let newer = || Some(("C:/VerseKit/VerseKit.streamDeckPlugin".to_string(), "5.7.2.300".to_string()));
+        host.offer_newer_plugin("5.7.0.100", newer()).expect("open");
+        assert!(orders.try_recv().is_err(), "the open question takes the newer file");
+        // The Stream Deck program started anew: the question is gone, once more.
+        host.app_run = || streamdeck::AppRun::Since(u64::MAX);
         host.offer_newer_plugin(
             "5.7.0.100",
             Some(("C:/VerseKit/VerseKit.streamDeckPlugin".into(), "5.7.2.300".into())),
@@ -1122,6 +1297,21 @@ mod tests {
         assert_eq!(shown(), json!(true));
         host.paths.set_setting(streamdeck::SETTING_KEYS_SHOWN, versekit_core::jsonio::Value::Bool(false));
         assert_eq!(shown(), json!(false));
+    }
+
+    #[test]
+    fn a_profile_opened_by_versekit_reaches_the_plugin_and_one_the_plugin_asked_is_kept() {
+        let (mut host, _, _, _) = host();
+        host.app_run = || streamdeck::AppRun::Since(0);
+        let now = versekit_core::contested::now() as u64;
+        streamdeck::note_profile_ask(&host.paths, "VerseKit-StreamDeck-Mobile", streamdeck::BY_VERSEKIT, now);
+        host.command(&Command::Devices(vec![("A1".into(), "Stream Deck + XL".into(), Some(13))])).expect("told");
+        host.command(&Command::ProfileAsked("A1".into())).expect("kept");
+        assert_eq!(host.state()[streamdeck::FIELD_PROFILE_ASKED], json!(["VerseKit-StreamDeck-Mobile"]));
+        let kept = streamdeck::open_profile_asks(&host.paths, streamdeck::AppRun::Since(0), now);
+        assert!(kept.iter().any(|a| a.base == "VerseKit-StreamDeck-PlusXL" && a.by == streamdeck::BY_PLUGIN));
+        host.app_run = || streamdeck::AppRun::Off;
+        assert_eq!(host.state()[streamdeck::FIELD_PROFILE_ASKED], json!([]), "the program is closed");
     }
 
     #[test]
@@ -1464,6 +1654,86 @@ mod tests {
     }
 
     #[test]
+    fn the_weapons_of_the_ship_reach_the_plugin_by_the_names_of_the_game() {
+        let (host, _, _, _) = host();
+        let file = host.paths.app_file(stats_report::NAME_FILE);
+        std::fs::create_dir_all(std::path::Path::new(&file).parent().expect("folder")).expect("folder");
+        std::fs::write(&file, r#"{"item_NameKLWE_LaserRepeater_S3": "CF-337 Panther"}"#).expect("names");
+        let classes = ["KLWE_LaserRepeater_S3", "KLWE_LaserRepeater_S3", "Nobody_Knows"].map(String::from);
+        host.set_ship_weapons(&classes);
+        let state = streamdeck::State { rev: 0, fields: host.state() };
+        assert_eq!(streamdeck::ship_weapons_of(&state), ["CF-337 Panther", "CF-337 Panther"], "no name, no weapon");
+        // Names that are not there yet (first start, the game texts are read again) are looked up again later.
+        let late = [String::from("Late_Gun")];
+        std::fs::write(&file, "{}").expect("no names");
+        host.set_ship_weapons(&late);
+        std::fs::write(&file, r#"{"item_NameLate_Gun": "Late Gun"}"#).expect("names");
+        lock(&host.ship_weapons).2 = Instant::now().checked_sub(NAMES_RETRY);
+        host.set_ship_weapons(&late);
+        let state = streamdeck::State { rev: 0, fields: host.state() };
+        assert_eq!(streamdeck::ship_weapons_of(&state), ["Late Gun"]);
+        host.set_ship_weapons(&[]);
+        let state = streamdeck::State { rev: 0, fields: host.state() };
+        assert!(streamdeck::ship_weapons_of(&state).is_empty());
+    }
+
+    #[test]
+    fn the_switch_at_the_game_start_is_on_unless_the_player_switched_it_off() {
+        let (host, ..) = host();
+        let told = || host.state()[streamdeck::FIELD_AUTO_PROFILE].clone();
+        assert_eq!(told(), json!(true), "on before the player touched it");
+        host.paths.set_setting(streamdeck::SETTING_AUTO_PROFILE, versekit_core::jsonio::Value::Bool(false));
+        assert_eq!(told(), json!(false));
+        host.paths.set_setting(streamdeck::SETTING_AUTO_PROFILE, versekit_core::jsonio::Value::Bool(true));
+        assert_eq!(told(), json!(true));
+    }
+
+    #[test]
+    fn the_reward_of_the_contract_in_view_reaches_the_plugin() {
+        let (mut host, woken, _, _) = host();
+        // A data folder of its own and a game folder that is not there: the game installed on this computer is not read.
+        let folder = std::env::temp_dir().join(format!("versekit-deckreward-{}", versekit_core::testdir::run_tag()));
+        let (home, game) =
+            (folder.to_string_lossy().into_owned(), folder.join("no-game").to_string_lossy().into_owned());
+        host.paths = Paths::new(
+            SystemHost::new(
+                versekit_core::pypath::Flavor::native(),
+                &[
+                    (versekit_core::envvars::ENV_HOME, home.as_str()),
+                    (versekit_core::paths::ENV_INSTALL_DIR, game.as_str()),
+                ],
+                &home,
+            )
+            .with_drives(&[]),
+        );
+        let catalog = std::path::PathBuf::from(versekit_core::catalog_cache::current_file(&host.paths));
+        std::fs::create_dir_all(catalog.parent().expect("folder")).expect("folder");
+        std::fs::write(
+            &catalog,
+            r#"{"bauplaene": {
+                "a": {"n": "A", "q": [{"auftrag": "Deck Test One", "uec": 12000}, {"auftrag": "Deck Test Two", "uec": 12000}]},
+                "b": {"n": "B", "q": [{"auftrag": "Deck Test Two", "uec": 15000}]}}}"#,
+        )
+        .expect("catalog");
+        let shown = |title: &str, wanted: Option<&str>| {
+            host.set_telemetry(json!({"auftrag": {"text": title, "wert": title}}), Value::Null);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let state = streamdeck::State { rev: 0, fields: host.state() };
+                let found = streamdeck::contract_reward_text(&state, versekit_core::language::Lang::De);
+                if found.as_deref() == wanted {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{title}: {found:?} instead of {wanted:?}");
+                let _ = woken.recv_timeout(Duration::from_millis(50));
+            }
+        };
+        shown("Deck Test One", Some("12.000 aUEC"));
+        shown("Deck Test Two", Some("ca. 12.000 aUEC"));
+        shown("Deck Test Unknown", None);
+    }
+
+    #[test]
     fn the_balance_of_the_game_reaches_the_plugin_whenever_the_telemetry_comes() {
         let (host, _, _, _) = host();
         let balance = |host: &DeckHost| {
@@ -1771,6 +2041,62 @@ mod tests {
         let list = host.bindings();
         assert_eq!(list["aktionen"][0]["art"], "nur_maus", "stays on the mouse");
         assert_eq!(list["aktionen"][1]["art"], "nicht_sendbar", "moves on the next putting in");
+    }
+
+    /// The state for the deck says of the hangar what the page and the overlay say, the old field still for an
+    /// older plugin, and the time left of the refinery as the overlay counts it: from the end, cut off.
+    #[test]
+    fn the_state_counts_the_hangar_and_the_refinery_as_the_overlay_does() {
+        use versekit_core::contested::{CLOSED, OPEN, overlay_line};
+        let start = 1_700_000_000_i64;
+        let now = (start + CLOSED + OPEN + 50) as f64;
+        let value = hangar_value(start, now);
+        assert_eq!((value["phase"].as_str(), value["offen"].as_bool()), (Some("reset"), Some(false)));
+        let line = overlay_line(Some(start), now).text;
+        let clock = streamdeck::clock(value["sekunden"].as_u64().unwrap());
+        assert!(line.contains(&clock) && line.starts_with(&language::tf("ov_hangar_reset", &[("0", "".into())])[..5]));
+        assert_eq!(value["fortschritt"].as_f64(), Some(f64::from(50.0_f32 / 300.0)));
+
+        let job = |ends: f64| {
+            vec![
+                ("seit".to_string(), versekit_core::jsonio::Value::Float(1_000.0)),
+                ("ends".to_string(), versekit_core::jsonio::Value::Float(ends)),
+            ]
+        };
+        let jobs = [job(900.0), job(4_730.7), job(9_000.0)];
+        let value = refinery_value(&jobs, 1_005.0);
+        assert_eq!((value["anzahl"].as_u64(), value["fertig"].as_u64()), (Some(3), Some(1)));
+        assert_eq!(value["naechste"].as_u64(), Some(3_725), "cut off, never rounded up");
+        let left = versekit_core::overview::countdown_text(4_730.7 - 1_005.0);
+        assert_eq!(left, streamdeck::clock(3_725));
+        assert!(value["fortschritt"].as_f64().unwrap() > 0.0);
+        // The same jobs a second later: one second less, without reading them again.
+        assert_eq!(refinery_value(&jobs, 1_006.0)["naechste"].as_u64(), Some(3_724));
+    }
+
+    /// The state carries the number the head of the bar says: a title running twice counts twice, a standing bounty
+    /// contract not at all.
+    #[test]
+    fn the_state_counts_the_running_contracts_as_the_bar_does() {
+        let (host, ..) = host();
+        let line = |title: &str, count, bounty| versekit_core::live_contracts::Line {
+            title: title.into(),
+            text: versekit_core::overlay::Message::Plain(String::new()),
+            goals: Vec::new(),
+            steps: None,
+            grey: false,
+            count,
+            complete: false,
+            bounty,
+        };
+        let lines = [line("Haul", 2, None), line("Bounty", 1, Some(versekit_core::bounty::Tally::default()))];
+        host.set_contracts(&lines);
+        let state = host.state();
+        assert_eq!(state[streamdeck::FIELD_CONTRACT_COUNT], json!(2));
+        assert_eq!(versekit_core::live_contracts::running(&lines), 2);
+        // A second run of a title changes the number, not the cards.
+        host.set_contracts(&[line("Haul", 3, None), lines[1].clone()]);
+        assert_eq!(host.state()[streamdeck::FIELD_CONTRACT_COUNT], json!(3));
     }
 
     #[test]

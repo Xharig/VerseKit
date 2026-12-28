@@ -613,10 +613,12 @@ impl Objectives {
             if state != "INPROGRESS" || !flags.contains(OBJECTIVE_VISIBLE) {
                 continue;
             }
-            if let Some(wording) = self.titles.get(oid).filter(|w| !w.is_empty())
-                && !names.contains(wording)
+            // Shown without the placeholders the game left; what was nothing else is no line.
+            if let Some(wording) = self.titles.get(oid).map(|w| crate::text::without_placeholders(w))
+                && !wording.is_empty()
+                && !names.contains(&wording)
             {
-                names.push(wording.clone());
+                names.push(wording);
             }
         }
         names

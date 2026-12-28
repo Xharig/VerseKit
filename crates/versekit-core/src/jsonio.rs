@@ -795,11 +795,12 @@ pub fn remove_file(path: &str) -> io::Result<()> {
 /// also attempts a `mkdir` there.
 pub fn make_dirs(folder: &str) -> io::Result<()> {
     writeguard::check("makedirs", folder)?;
-    #[cfg(test)]
-    crate::testdir::assert_inside_temp(folder);
     if creating_refused(folder) {
         return Err(io::Error::new(io::ErrorKind::NotFound, "the data folder is not there and is not made anew"));
     }
+    // Only for what is really made: a refused folder never comes to be.
+    #[cfg(test)]
+    crate::testdir::assert_inside_temp(folder);
     fs::create_dir_all(folder)
 }
 

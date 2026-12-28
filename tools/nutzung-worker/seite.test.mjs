@@ -68,7 +68,8 @@ const tage = (n) => Array.from({ length: n }, (_, i) => vor(n - 1 - i));
 function zahlen() {
   const d = { tage: [], tage_summe: [], merkmale: [], alter: [], kurzlinks: [], kanaele: [], besuche: [], funktionen_nutzer: [],
     meldungen_gruppe: [], meldungen_pause: [], rueckkehr: [], seiten: [], seiten_wege: [], seiten_klicks: [], seiten_fehlgriffe: [],
-    seiten_handlungen: [], ereignisse: [], fenster: [], einrichtung: [], verlauf: [], bestand: [], downloads: [] };
+    seiten_handlungen: [], ereignisse: [], fenster: [], einrichtung: [], verlauf: [], bestand: [], downloads: [],
+    github: { schluessel: true, tage: [], herkunft: [], zuletzt: HEUTE, fehler: null } };
   const versionen = [['v5.10.0', 3], ['v5.9.0', 8], ['v5.8.1', 15], ['v5.8.0', 18], ['v5.7.0', 25], ['v5.6.0', 33], ['v4.9.0', 90]];
   for (const [tag, alt] of versionen) d.downloads.push({ tag, am: vor(alt), windows: 100 + alt, linux: 10, vorab: false });
   d.bestand.push({ version: 'v5.5.0', windows: 40, linux: 4, gesamt: 44, veroeffentlicht: vor(40), zuletzt: vor(30), vorab: 0 });
@@ -109,10 +110,15 @@ function zahlen() {
     d.einrichtung.push({ tag, schritt: '_basis', n: 9 }, { tag, schritt: 'spielordner', n: 8 });
     je += 20;
     d.verlauf.push({ tag, je_gesehen: je });
+    d.github.tage.push({ tag, aufrufe: 10 + (i % 7), personen: 4 });
   });
+  for (const [art, name] of [['quelle', 'versekit.example'], ['quelle', 'reddit.com'], ['seite', '/Xharig/VerseKit']]) {
+    d.github.herkunft.push({ tag: HEUTE, art, name, aufrufe: 30, personen: 12 });
+  }
   return d;
 }
-const LEER = () => Object.fromEntries(Object.keys(zahlen()).map((k) => [k, ['rueckkehr_ab', 'downloads_stand'].includes(k) ? null : k === 'downloads_alt' ? true : []]));
+const LEER = () => ({ ...Object.fromEntries(Object.keys(zahlen()).map((k) => [k, ['rueckkehr_ab', 'downloads_stand'].includes(k) ? null : k === 'downloads_alt' ? true : []])),
+  github: { schluessel: false, tage: [], herkunft: [], zuletzt: null, fehler: null } });
 
 // ---------------------------------------------------------------- Aufbau der Seite
 
@@ -166,6 +172,7 @@ const AUFBAU = [
   ['wachstum-aktiv', ['active']],
   ['wachstum-bleiben', ['staying']],
   ['wachstum-herkunft', ['origin', 'countries']],
+  ['wachstum-github', ['github']],
   ['updates-annahme', ['updates']],
   ['updates-meldungen', ['reports']],
   ['updates-downloads', ['downloads']],
@@ -269,7 +276,15 @@ test('Plugins: Kachel und Karte zeigen Anteil und Fassungen, ohne die Angabe ste
   const p = await auf('nutzung-plugins');
   const text = p.text();
   assert.ok(text.includes('Stream Deck verbunden') && text.includes('40 %'), text);
-  assert.ok(text.includes('5.11.0.100') && text.includes('67 %') && text.includes('5.10.0.90') && text.includes('33 %'), text);
+  assert.ok(text.includes('5.11.0') && text.includes('67 %') && text.includes('5.10.0') && text.includes('33 %'), text);
+  assert.ok(!text.includes('5.11.0.100'), 'ohne die vierte Zahl: ' + text);
+  // Zwei Baustände derselben Fassung zählen zusammen, die Anzahl der Meldungen steht daneben.
+  const zwei = zahlen();
+  for (const r of zwei.merkmale.filter((r) => r.wert === '5.11.0.100')) zwei.merkmale.push({ ...r, wert: '5.11.0.200', n: 4 });
+  const summe = (w) => zwei.merkmale.filter((r) => r.merkmal === 'sd_version' && r.wert.startsWith(w)).reduce((x, r) => x + r.n, 0);
+  const z = (await auf('nutzung-plugins', { daten: zwei })).text();
+  assert.ok(z.includes('75 %') && z.includes('25 %') && !z.includes('5.11.0.200'), z);
+  assert.ok(new RegExp('\\d · 75 %').test(z), 'Anzahl neben dem Anteil (höchstens ' + summe('5.11.0') + '): ' + z);
   assert.ok(text.includes('Ohne Angabe'), 'die Meldungen ohne das Feld stehen als unbekannt da');
   // Ohne jede Zahl: keine erfundene Null, ein ruhiger Hinweis.
   const leer = (await auf('nutzung-plugins', { daten: LEER() })).text();
@@ -599,4 +614,38 @@ test('Liste „Bleiben sie?“: fehlt die Pause, nennt der Satz darüber diesen 
   const s = await seite({ daten, hash: '#wachstum-bleiben' });
   const text = s.main.textContent;
   assert.ok(text.includes('noch nicht berechenbar, weil bei zu vielen Meldungen die Angabe fehlt'), text.slice(0, 600));
+});
+
+// ---------------------------------------------------------------- GitHub-Besucher
+
+test('GitHub-Besucher: Aufrufe, Personen je Tag, Quellen und Seiten, ohne Summe über Abrufe', async () => {
+  const s = await seite();
+  s.zu('wachstum-github');
+  const t = s.text();
+  for (const x of ['Besucher bei GitHub', 'Personen je Tag', 'versekit.example', 'reddit.com', '/Xharig/VerseKit', '30 Aufrufe · 12 Personen', 'Woher sie kommen', 'Meistbesuchte Seiten']) {
+    assert.ok(t.includes(x), 'fehlt: ' + x);
+  }
+  assert.ok(!t.includes('Kein GitHub-Schlüssel'));
+  const daten = zahlen();
+  const last30 = daten.github.tage.filter((r) => r.tag < HEUTE).slice(-30).reduce((n, r) => n + r.aufrufe, 0);
+  assert.ok(t.includes(String(last30)), 'Summe der Aufrufe im Zeitraum: ' + last30);
+});
+
+test('GitHub-Besucher: ohne Schlüssel ein ehrlicher Hinweis, mit Fehler die Antwort von GitHub', async () => {
+  const leer = await seite({ daten: LEER() });
+  leer.zu('wachstum-github');
+  assert.ok(leer.text().includes('Kein GitHub-Schlüssel hinterlegt'));
+  assert.ok(leer.text().includes('liegen keine Zahlen von GitHub vor'));
+  assert.ok(!/fehlgeschlagen/.test(leer.main.textContent));
+  const kaputt = zahlen();
+  kaputt.github.fehler = 403;
+  const s = await seite({ daten: kaputt });
+  s.zu('wachstum-github');
+  assert.ok(s.text().includes('fehlgeschlagen (Antwort 403)'));
+  // Eine ältere Antwort ganz ohne das Feld bricht die Seite nicht.
+  const alt = zahlen();
+  delete alt.github;
+  const a = await seite({ daten: alt });
+  a.zu('wachstum-github');
+  assert.ok(a.text().includes('Kein GitHub-Schlüssel hinterlegt'));
 });

@@ -64,7 +64,7 @@ const MISSION_REWARD: &str = "uec";
 /// The file of the data folder (in `Intern`) with the answers per title.
 pub const ANSWERS_FILE: &str = "auftrag-belohnungen.json";
 /// The layout of [`ANSWERS_FILE`]; another one is discarded.
-const ANSWERS_FORMAT: i64 = 1;
+const ANSWERS_FORMAT: i64 = 2;
 
 /// What a completed contract is booked with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,12 @@ pub struct Reward {
     pub amount: i64,
     /// The title stands for contracts that pay differently: the amount is the lowest of them.
     pub approx: bool,
+}
+
+/// A reward as every display writes it: `text` (the amount in the form of the display), behind "ca." where it is
+/// only approximate.
+pub fn marked(text: String, approx: bool) -> String {
+    if approx { crate::language::tf("hk_belohnung_ca", &[("0", text.into())]) } else { text }
 }
 
 /// The least and the most a key pays.
@@ -95,13 +101,14 @@ impl Span {
 pub struct Rewards {
     /// Every key of the catalog with what it pays, or `None` where it states nothing.
     by_key: HashMap<String, Option<Span>>,
-    /// The ways to blueprints by displayed title (lower case) with their amounts; the second source.
-    by_title: HashMap<String, Vec<i64>>,
+    /// The ways to blueprints by displayed title (lower case) with their amounts, `true` for a base value; the
+    /// second source.
+    by_title: HashMap<String, Vec<(i64, bool)>>,
     /// Every key of the terms with what it costs to take it (`buyin`), or `None` where it states none.
     costs: HashMap<String, Option<Span>>,
     /// The language files the index is built of, on the first title without a stored answer.
     ini_files: Vec<PathBuf>,
-    index: OnceLock<ContractIndex>,
+    index: OnceLock<std::sync::Arc<ContractIndex>>,
     /// The answers by cleaned title: the stored ones and the ones made in this run.
     answers: Mutex<Answers>,
     /// The files the rewards are made of as they were then; `None` where the rewards are not kept in a file.
@@ -336,7 +343,7 @@ impl Rewards {
     }
 
     fn index(&self) -> &ContractIndex {
-        self.index.get_or_init(|| ContractIndex::build_strict(&self.ini_files))
+        self.index.get_or_init(|| ContractIndex::shared_strict(&self.ini_files))
     }
 
     /// Has the index over the language files been built in this run?
@@ -354,7 +361,9 @@ impl Rewards {
     pub fn of_sources(terms: &Value, catalog: &Value, ini_files: &[PathBuf]) -> Rewards {
         let mut by_key = terms_rewards(terms);
         for (key, span) in mission_rewards(catalog) {
-            by_key.insert(key, Some(span));
+            // Where the terms list only a base value, the amount of the catalog is one too.
+            let base = by_key.get(&key).copied().flatten().is_some_and(|terms| terms.base);
+            by_key.insert(key, Some(Span { base, ..span }));
         }
         let by_title = way_rewards(catalog);
         let costs = terms_costs(terms);
@@ -369,6 +378,11 @@ impl Rewards {
         self.by_key.values().all(Option::is_none)
             && self.by_title.is_empty()
             && self.costs.values().all(Option::is_none)
+    }
+
+    /// What the contract with this title key (lower case, without `@`) pays; `None` where nothing is stated.
+    pub fn reward_of_key(&self, key: &str) -> Option<Reward> {
+        self.by_key.get(key).copied().flatten().map(|span| summed_up(std::iter::once(span)))
     }
 
     /// What it costs to take the contract with this displayed title (its buy-in, paid by whoever takes it): exact,
@@ -394,7 +408,8 @@ impl Rewards {
         let keys = self.index().candidates(title);
         if keys.is_empty() {
             let amounts = self.by_title.get(&mission_log::clean(title).to_lowercase())?;
-            return Some(summed_up(amounts.iter().map(|amount| Span::exact(*amount))));
+            let spans = amounts.iter().map(|&(amount, base)| Span { base, ..Span::exact(amount) });
+            return Some(summed_up(spans));
         }
         let spans: Option<Vec<Span>> = keys.iter().map(|k| self.by_key.get(k).copied().flatten()).collect();
         Some(summed_up(spans?.into_iter()))
@@ -474,19 +489,18 @@ fn mission_rewards(catalog: &Value) -> Vec<(String, Span)> {
 }
 
 /// The amounts the ways to the blueprints of the catalog state, by the title of their contract (cleaned, lower case).
-fn way_rewards(catalog: &Value) -> HashMap<String, Vec<i64>> {
-    let mut out: HashMap<String, Vec<i64>> = HashMap::new();
+fn way_rewards(catalog: &Value) -> HashMap<String, Vec<(i64, bool)>> {
+    let mut out: HashMap<String, Vec<(i64, bool)>> = HashMap::new();
     for blueprint in &catalog_cache::parse(catalog).blueprints {
         for way in &blueprint.ways {
-            let (title, Some(reward)) = (mission_log::clean(&way.contract).to_lowercase(), way.reward) else {
-                continue;
-            };
+            let title = mission_log::clean(&way.contract).to_lowercase();
+            let Some((reward, base)) = way.payout() else { continue };
             if title.is_empty() || reward < 1 {
                 continue;
             }
             let amounts = out.entry(title).or_default();
-            if !amounts.contains(&reward) {
-                amounts.push(reward);
+            if !amounts.contains(&(reward, base)) {
+                amounts.push((reward, base));
             }
         }
     }

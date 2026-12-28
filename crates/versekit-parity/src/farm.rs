@@ -72,7 +72,7 @@ fn locations_json(needed: &[String], mining: &MiningData) -> Value {
         .per_ore
         .iter()
         .map(|(material, spots)| {
-            (material.clone(), json!(spots.iter().map(|(p, s, a)| json!([p, s, a])).collect::<Vec<_>>()))
+            (material.clone(), json!(spots.iter().map(|s| json!([s.name, s.system, s.share])).collect::<Vec<_>>()))
         })
         .collect();
     json!({

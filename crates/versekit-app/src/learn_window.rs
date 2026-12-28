@@ -19,7 +19,7 @@
 //! the game. It shows the picture kept for an unsure number (or the last one the scanner saw), asks for the right
 //! number, teaches it and closes a moment after. Nothing opens it by itself.
 
-use versekit_core::mining_data::{self, MiningData};
+use versekit_core::mining_data::MiningData;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::{font_size, language, theme, writeguard};
 use versekit_ui::scanner_ui::{ScannerState, show_teaching};
@@ -111,7 +111,7 @@ pub fn run(args: &[String]) -> eframe::Result {
     let points = font_size::font_points(&data, &paths.host);
     language::set_language(language::choice_of(&data));
     let state = ScannerState::with_files(&paths);
-    let mining = MiningData::load(&paths.app_file(mining_data::FILE));
+    let mining = MiningData::load_of(&paths);
     let options = crate::main_window::native_options(viewport());
     versekit_ui::renderer::run_native(
         "versekit-anlernen",

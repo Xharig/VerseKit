@@ -197,7 +197,11 @@ gesendet wird (siehe unten), wird auch nicht mitgezählt.
 
 Gesendet wird beim Start; danach sieht VerseKit jede Stunde nach, ob die
 Meldung des Tages schon angekommen ist. Den Tag merkt es sich erst, wenn der
-Empfänger sie angenommen hat (`nutzung_zuletzt`).
+Empfänger sie angenommen hat (`nutzung_zuletzt`). Weil die Meldung schon beim
+Start hinausgeht, merkt sich VerseKit in deinen Einstellungen, ob ein Plugin
+für Stream Deck oder Touch Portal verbunden war und welche Fassung das
+Stream-Deck-Plugin hatte (`nutzung_plugins`), und meldet den Stand des
+früheren Laufs.
 
 Dazu das **Land**, das Cloudflare bei jeder Anfrage selbst erkennt, nur das
 Länderkürzel, keine Stadt, keine Region. Keine Kennung, kein Name, kein
@@ -361,6 +365,29 @@ Diagnose. Die Leihschiffe, die dir das Basetool gibt, kommen mit dem
 Hangar-Abgleich und stehen in der Stand-Datei; der Schalter *Leihschiffe
 anzeigen* (ab Werk an) zeigt sie in Mein Hangar. Beides wird nur gelesen,
 nichts geschrieben.
+
+**Handelsrouten:** Nur mit verbundenem Basetool und dem Schalter *Handelsrouten*
+(ab Werk an). Das Anmelden fragt die Erlaubnisse dafür nie an. Du erteilst sie
+erst mit dem Knopf *Erlaubnis erteilen*, sobald das Basetool sie anbietet. Dann zeigt der Reiter *Fahrten* unter *Handel* auch die Handelsrouten
+des Basetools. Öffnest du ihn, liest VerseKit die Auswahllisten (Systeme, Terminals,
+Waren, Schiffstypen, Antriebe) und deine dort eingestellten Zeiten je Stopp.
+Hin geht nur, was du selbst auslöst: eine Suche mit deinen Angaben
+(Schiffstypen, Antrieb, Start, Ziel, Startgeld, freier Platz und Filter), der
+Code einer geteilten Route, Name und Notiz einer Route, die du speicherst oder
+umbenennst, das Ersetzen und Löschen, beim Flug jeder Schritt, jeder Haken mit
+Menge und Preis und jede Markierung „ausverkauft“, und eine Ortsmeldung
+(Terminal, Ware, Wert), die du abschickst. VerseKit rechnet und meldet nie von
+selbst. Zurück kommen die Routen mit ihren Preisen und Zeiten, deine
+gespeicherten Routen, dein laufender Flug mit Ladung und Geld, deine beendeten
+Flüge, deine eigenen Meldungen und die Mittelwerte aller Mitglieder, ohne
+Namen. **Alles davon bleibt nur im Speicher**, nie in einer Datei, einer
+Sicherung oder einem Fehlerbericht; im Fehlerprotokoll steht höchstens der
+Fehlercode, nie ein Routenname oder ein Code zum Teilen. In deinen
+Einstellungen stehen nur der Schalter, welche dieser Erlaubnisse das Basetool
+für VerseKit abgelehnt hat, und Kennungen: die eines Speicherns, auf das noch
+keine Antwort kam, und die eines Flugstarts, aus dem noch kein Flug wurde. So
+geschieht nach einem Neustart nichts doppelt. Statt des Routennamens steht dabei
+nur eine Prüfsumme. Beim Trennen verschwinden die Kennungen.
 
 **Kartellbank:** Nur mit dem eigenen Schalter *Kartellbank anzeigen*. VerseKit liest
 die Konten, die du im Basetool sehen darfst (Name, Nummer, Art, Einheit,

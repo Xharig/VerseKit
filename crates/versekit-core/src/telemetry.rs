@@ -345,7 +345,15 @@ impl State {
                 let (fields, leaf) = self.parent(path, now)?;
                 match wire::last(&fields, leaf) {
                     Some(Raw::Bytes(bytes)) if !bytes.is_empty() => {
-                        Some(Reading::Text(String::from_utf8_lossy(bytes).into_owned()))
+                        let text = String::from_utf8_lossy(bytes);
+                        // The game leaves placeholders in the texts of a contract.
+                        let text = if entry.group == catalog::Group::Contract {
+                            crate::text::without_placeholders(&text)
+                        } else {
+                            text.into_owned()
+                        };
+                        // A text that was nothing but placeholders counts as not sent.
+                        (!text.is_empty()).then_some(Reading::Text(text))
                     }
                     _ => None,
                 }
@@ -453,6 +461,26 @@ impl State {
                 (self.messages > 0).then(|| Reading::Whole(i64::from(self.events[usize::from(kind)])))
             }
         }
+    }
+
+    /// The classes of the weapons of the ship in the order the game names them, without the number of the single
+    /// weapon (`KLWE_LaserRepeater_S3_100000000002` → `KLWE_LaserRepeater_S3`).
+    pub fn weapon_classes(&self, now: Instant) -> Vec<String> {
+        let Some((fields, leaf)) = self.parent(&[4, 4], now) else { return Vec::new() };
+        wire::all(&fields, leaf)
+            .into_iter()
+            .filter_map(|raw| {
+                let Raw::Bytes(inner) = raw else { return None };
+                let Some(Raw::Bytes(name)) = wire::last(&wire::fields(inner)?, 1) else { return None };
+                let name = std::str::from_utf8(name).ok()?;
+                // The number of the single weapon is long; a short one belongs to the class (`…_ballistic_01`).
+                let class = match name.rsplit_once('_') {
+                    Some((class, number)) if number.len() > 5 && number.bytes().all(|b| b.is_ascii_digit()) => class,
+                    _ => name,
+                };
+                (!class.is_empty()).then(|| class.to_string())
+            })
+            .collect()
     }
 
     /// The value with this catalogue key.
@@ -771,8 +799,9 @@ fn run(
 ) {
     let mut told = Link::Waiting;
     let mut backoff = Backoff::new();
-    // The passphrase (or none) the game refused as wrong: it is not sent again while the offer stays the same.
-    let mut refused_with: Option<Option<Passphrase>> = None;
+    // Where and with which passphrase (or none) the game refused as wrong: it is not sent there again while the
+    // offer stays the same.
+    let mut refused_with: Option<(SocketAddr, Option<Passphrase>)> = None;
     while !stop.load(Ordering::Relaxed) {
         if !allowed() {
             tell(shared, &mut told, Link::Off, wake);
@@ -780,6 +809,8 @@ fn run(
             continue;
         }
         // Anew before each connection: after a refusal or a lost connection a new one of the game counts at once.
+        // ⚠ The count of the changes is taken before the offer: a change between the two ends the connection too.
+        let generation = remote::generation();
         let offer = key();
         let ip = match offer.host {
             remote::Host::Here => address.ip(),
@@ -799,7 +830,7 @@ fn run(
             pause(stop, RETRY);
             continue;
         };
-        if refused_with.as_ref() == Some(&offer.passphrase) {
+        if refused_with.as_ref() == Some(&(address, offer.passphrase.clone())) {
             // The server is there, but this passphrase was refused: no call, only a look whether it is still there.
             drop(link);
             pause(stop, RETRY);
@@ -808,8 +839,7 @@ fn run(
         let _ = link.set_nodelay(true);
         let _ = link.set_read_timeout(Some(READ_WAIT));
         // A new address of the game ends the connection to the old one.
-        let generation = remote::generation();
-        let stays = || allowed() && remote::generation() == generation;
+        let stays = || allowed() && remote::generation() == generation && offer.stands.holds();
         let outcome = read_one(&mut link, &address, offer.passphrase.as_ref(), shared, stop, &stays, wake, watch);
         if outcome.any {
             told = Link::Reading;
@@ -821,7 +851,7 @@ fn run(
         }
         let wait = match outcome.refused {
             Some(Link::WrongPassphrase | Link::NoPassphrase) => {
-                refused_with = Some(offer.passphrase.clone());
+                refused_with = Some((address, offer.passphrase.clone()));
                 RETRY
             }
             Some(Link::Locked | Link::NoPassphraseYet) => backoff.next(unit_random()),

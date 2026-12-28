@@ -2009,6 +2009,8 @@ mod tests {
     /// A jump to a ship opens its box and the cart in it, once; the box of another ship stays shut.
     #[test]
     fn a_jump_opens_the_box_of_its_ship_and_the_cart_once() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let stores = Stores::load(&folder_with("sprung-aufklappen", TURRET_SLOTS));
         let ship = entry(
             r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {

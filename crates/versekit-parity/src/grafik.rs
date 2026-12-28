@@ -221,7 +221,19 @@ fn cfg_set(text: &str, changes: &Value, gegenprobe: bool) -> Result<Value, Strin
     if gegenprobe {
         changes.reverse();
     }
-    Ok(match usercfg::set_text(&usercfg::normalized(text), &changes) {
+    let old = usercfg::normalized(text);
+    // ⚠ Wanted deviation from 4.12 (since 5.14.0): an invalid line that is in the file already no longer refuses
+    // a change. The refusal of 4.12 is made here (the check over all lines, old and new), so that the rest stays
+    // compared.
+    let mut lines = usercfg::own_lines(&old);
+    for (command, new) in &changes {
+        lines.retain(|line| usercfg::key(line).to_lowercase() != command.to_lowercase());
+        if let Some(new) = new.as_deref().map(str::trim).filter(|new| !new.is_empty()) {
+            lines.push(format!("{command} = {new}"));
+        }
+    }
+    let answer = usercfg::own_text(&old, &lines).and_then(|_| usercfg::set_text(&old, &changes));
+    Ok(match answer {
         Ok(fresh) => json!(["ok", fresh]),
         Err(bad) => json!(["fehler", bad.into_iter().map(|(number, line)| json!([number, line])).collect::<Vec<_>>()]),
     })

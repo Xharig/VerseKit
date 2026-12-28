@@ -33,6 +33,7 @@ use versekit_core::theme::Scheme;
 
 use crate::layout::GAP;
 use crate::org_data::{OpenWatch, OrgLink, amount_text, columns_line, columns_line_in, status_line};
+use crate::scrolling;
 use crate::widgets::{self, ButtonKind};
 
 /// The least widths of the columns of the list: order, state, progress, due date.
@@ -375,37 +376,67 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, link:
         ui.set_min_width(ui.available_width());
         widgets::card_title(ui, scheme, &t("s_oa_titel"));
         ui.add_space(4.0);
-        widgets::switch_row(ui, scheme, &t("s_oa_auch_geschlossen"), &mut state.closed);
-        ui.add_space(4.0);
-        let shown: Vec<&OrgOrder> = orders.iter().filter(|o| state.closed || o.status == OrderStatus::Open).collect();
-        if shown.is_empty() {
-            let text = if orders.is_empty() { t("s_oa_leer") } else { t("s_oa_keine_offenen") };
-            widgets::empty_state(ui, scheme, "container", &text);
-            return;
-        }
-        widgets::list_frame(ui, scheme, |ui| {
-            ui.set_min_width(ui.available_width());
-            columns_line(ui, &LEAST, &SHARES, |cell, at| {
-                let key = ["s_oa_sp_auftrag", "s_oa_sp_status", "s_oa_sp_fortschritt", "s_oa_faellig"][at];
-                cell.add(egui::Label::new(RichText::new(t(key)).strong()).wrap());
-            });
-            for order in shown {
-                ui.separator();
-                let open = state.open.contains(&order.id);
-                if order_row(ui, scheme, order, open) {
-                    if open {
-                        state.open.remove(&order.id);
-                    } else {
-                        state.open.insert(order.id.clone());
-                    }
+        scrolling::pinned_head(
+            ui,
+            scheme,
+            "org-auftraege",
+            scheme.surface,
+            state,
+            |head, state| {
+                widgets::switch_row(head, scheme, &t("s_oa_auch_geschlossen"), &mut state.closed);
+                head.add_space(4.0);
+                let shown: Vec<&OrgOrder> =
+                    orders.iter().filter(|o| state.closed || o.status == OrderStatus::Open).collect();
+                if !shown.is_empty() {
+                    column_heads(head);
                 }
+                shown
+            },
+            |body, state, shown| {
+                if shown.is_empty() {
+                    let text = if orders.is_empty() { t("s_oa_leer") } else { t("s_oa_keine_offenen") };
+                    widgets::empty_state(body, scheme, "container", &text);
+                    return;
+                }
+                order_list(body, scheme, state, &ask, &shown, now);
+            },
+        );
+    });
+}
+
+/// The heads of the columns, as far in as the rows inside their frame.
+fn column_heads(ui: &mut Ui) {
+    let inset = (widgets::LIST_FRAME_EXTRA / 2.0) as i8;
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, |ui| {
+        columns_line(ui, &LEAST, &SHARES, |cell, at| {
+            let key = ["s_oa_sp_auftrag", "s_oa_sp_status", "s_oa_sp_fortschritt", "s_oa_faellig"][at];
+            cell.add(egui::Label::new(RichText::new(t(key)).strong()).wrap());
+        });
+    });
+}
+
+/// The orders `shown`, each with its open part.
+fn order_list(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &Ask<'_>, shown: &[&OrgOrder], now: f64) {
+    widgets::list_frame(ui, scheme, |ui| {
+        ui.set_min_width(ui.available_width());
+        for (at, order) in shown.iter().copied().enumerate() {
+            if at > 0 {
+                ui.separator();
+            }
+            let open = state.open.contains(&order.id);
+            if order_row(ui, scheme, order, open) {
                 if open {
-                    ui.indent(("org-auftrag", order.id.as_str()), |ui| {
-                        order_body(ui, scheme, state, &ask, order, now);
-                    });
+                    state.open.remove(&order.id);
+                } else {
+                    state.open.insert(order.id.clone());
                 }
             }
-        });
+            if open {
+                ui.indent(("org-auftrag", order.id.as_str()), |ui| {
+                    order_body(ui, scheme, state, ask, order, now);
+                });
+            }
+        }
     });
 }
 

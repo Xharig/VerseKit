@@ -35,6 +35,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::blueprint_count::{self, BlueprintCount};
 use crate::catalog_cache;
 use crate::collection;
 use crate::crash;
@@ -330,11 +331,9 @@ fn catalog_facts(paths: &Paths) -> Arc<CatalogFacts> {
     facts
 }
 
-/// The keys of the catalog's blueprints: without those with no known way,
-/// unless the player lets them in.
+/// The keys of the catalog's blueprints, those with no known way included.
 fn known_keys(paths: &Paths) -> BTreeSet<String> {
-    let all = paths.setting_bool(SETTING_ALL, false);
-    catalog_facts(paths).keys.iter().filter(|(_, no_way)| all || !no_way).map(|(key, _)| key.clone()).collect()
+    catalog_facts(paths).keys.iter().map(|(key, _)| key.clone()).collect()
 }
 
 /// How many logs there are, how many were read, and what came of them.
@@ -415,11 +414,11 @@ pub fn collection_line(paths: &Paths, lang: Lang) -> Option<String> {
 }
 
 fn collection_line_with(data: &Map, known: &BTreeSet<String>, lang: Lang) -> Option<String> {
-    let total = collection::count(data);
+    let total = blueprint_count::total(data);
     if known.is_empty() {
         return Some(n(lang, "b_n_bauplaene", total));
     }
-    let in_catalog = collection::keys(data).intersection(known).count();
+    let in_catalog = total - against(data, known).without_entry.len();
     if in_catalog == total {
         return Some(n(lang, "b_n_bauplaene", total));
     }
@@ -428,6 +427,22 @@ fn collection_line_with(data: &Map, known: &BTreeSet<String>, lang: Lang) -> Opt
         "b_n_bp_katalog",
         &[("0", Arg::from(total)), ("1", Arg::from(in_catalog)), ("2", Arg::from(total - in_catalog))],
     ))
+}
+
+/// The count of the collection against the keys of the catalog.
+fn against(data: &Map, known: &BTreeSet<String>) -> BlueprintCount {
+    let held: Vec<(&str, String)> = collection::blueprints(data)
+        .iter()
+        .map(|(key, entry)| {
+            let name = match entry.get("name") {
+                Some(v) if truthy(v) => py_text(v),
+                _ => key.clone(),
+            };
+            (key.as_str(), name)
+        })
+        .collect();
+    let held = held.iter().map(|(key, name)| (*key, name.as_str()));
+    blueprint_count::count(held, Some(&|key| known.contains(key).then_some(false)), None)
 }
 
 /// The blueprints of the collection the catalog does not know: the names say
@@ -440,18 +455,10 @@ fn unknown_blueprints_with(data: &Map, known: &BTreeSet<String>, lang: Lang) -> 
     if known.is_empty() {
         return None;
     }
-    let mut missing: Vec<String> = collection::blueprints(data)
-        .iter()
-        .filter(|(key, _)| !known.contains(key))
-        .map(|(key, entry)| match entry.get("name") {
-            Some(v) if truthy(v) => py_text(v),
-            _ => key.clone(),
-        })
-        .collect();
+    let missing = against(data, known).without_entry;
     if missing.is_empty() {
         return None;
     }
-    missing.sort();
     let mut text = missing.iter().take(UNKNOWN_MAX).cloned().collect::<Vec<_>>().join(" · ");
     if missing.len() > UNKNOWN_MAX {
         text.push_str("  ");
@@ -721,7 +728,7 @@ pub fn recipe_line(paths: &Paths, lang: Lang) -> String {
 /// The mining data line (`_mining_line` of 4.12): how many places with ores the stored file names, and its
 /// build; "not loaded yet" without a build.
 pub fn mining_line(paths: &Paths, lang: Lang) -> String {
-    let data = crate::mining_data::MiningData::load(&paths.app_file(crate::mining_data::FILE));
+    let data = crate::mining_data::MiningData::load_of(paths);
     if data.build().is_empty() {
         return t(lang, "b_nicht_geladen");
     }
@@ -1043,6 +1050,50 @@ fn entry(label: String, value: Option<String>) -> Entry {
     Entry { label, value }
 }
 
+/// Where the passphrase of the telemetry comes from, or why VerseKit has none. Never anything of it.
+fn passphrase_line(paths: &Paths, lang: Lang) -> String {
+    use crate::telemetry::passphrase::{self, Found, Lack, Source};
+    use crate::telemetry::remote;
+    if !crate::telemetry::enabled(paths) {
+        return t(lang, "b_tm_aus");
+    }
+    let typed = paths.setting(remote::SETTING).unwrap_or_default();
+    // Only the text is looked at: the name is not looked up for the report.
+    let elsewhere = !typed.trim().is_empty();
+    let secrets = crate::basetool::secrets::SystemSecrets::from_host(&paths.host);
+    let line = match passphrase::look_up(paths, None, &secrets, elsewhere) {
+        Found::Some(source) => {
+            let key = match source {
+                Source::Profile => "b_tm_q_profil",
+                Source::Pasted => "b_tm_q_eingefuegt",
+                Source::UserCfg => "b_tm_q_usercfg",
+            };
+            tf_in(lang, "b_tm_gefunden", &[("0", Arg::from(t(lang, key)))])
+        }
+        Found::None { profile, pasted, cfg } => {
+            let why = |lack: Lack| {
+                t(
+                    lang,
+                    match lack {
+                        Lack::NoFile => "b_tm_keine_datei",
+                        Lack::NoEntry => "b_tm_kein_eintrag",
+                        Lack::Empty => "b_tm_leer",
+                        Lack::Invalid => "b_tm_ungueltig",
+                        Lack::Unreadable => "b_tm_unlesbar",
+                    },
+                )
+            };
+            let parts: Vec<String> =
+                [("b_tm_profil", profile), ("b_tm_eingefuegt", Some(pasted)), ("b_tm_usercfg", cfg)]
+                    .into_iter()
+                    .filter_map(|(key, lack)| Some(tf_in(lang, key, &[("0", Arg::from(why(lack?)))])))
+                    .collect();
+            format!("{}. {}", t(lang, "b_tm_nicht"), parts.join("; "))
+        }
+    };
+    if elsewhere { format!("{line} ({})", t(lang, "b_tm_fern")) } else { line }
+}
+
 /// The way the game would be started, shortened and sorted (`_game_launcher`): whether something was
 /// found, what, and whether it is the start command the player entered. The path goes through the
 /// redactor, the report may be pasted anywhere.
@@ -1074,6 +1125,33 @@ pub fn other_run(paths: &Paths, role: Role, name: String) -> OtherRun {
         Vec::new()
     };
     OtherRun { name, crash: found.lines, crash_at: found.at, crash_version: found.version, trail }
+}
+
+/// The most waiting questions of the stock scan a report names.
+const QUESTIONS_SHOWN: usize = 5;
+
+/// One line for each of the newest waiting questions of the stock scan: the name it asks about, then what every
+/// reading of the card gave (its lines, how sure the name was, the name), to find out why it asked.
+fn scan_questions(paths: &Paths) -> Vec<String> {
+    let questions = crate::stock_scan_book::Journal::load(paths).questions;
+    let newest = questions.len().saturating_sub(QUESTIONS_SHOWN);
+    questions[newest..]
+        .iter()
+        .map(|question| {
+            let readings: Vec<String> = question
+                .item
+                .passes
+                .iter()
+                .enumerate()
+                .map(|(number, pass)| {
+                    let name = if pass.name.is_empty() { String::new() } else { format!(": {}", pass.name) };
+                    format!("{}: {} [{}{name}]", number + 1, pass.lines.join(" / "), pass.certainty)
+                })
+                .collect();
+            let asked = if question.item.name.is_empty() { "—" } else { &question.item.name };
+            format!("{asked} — {}", readings.join(" · "))
+        })
+        .collect()
 }
 
 /// Gathers the facts of the report.
@@ -1118,6 +1196,7 @@ pub fn collect(request: &Request<'_>) -> Facts {
         entry(lang_text("b_spielsprache"), game_language(paths, lang)),
         entry(lang_text("b_osprache"), Some(interface_language_line(paths, lang))),
         entry(lang_text("b_usercfg"), Some(user_cfg)),
+        entry(lang_text("b_tm_kennwort"), Some(passphrase_line(paths, lang))),
         entry(lang_text("b_inj"), Some(injection_line(paths, lang))),
         entry(
             lang_text("b_inj_datei"),
@@ -1133,6 +1212,7 @@ pub fn collect(request: &Request<'_>) -> Facts {
     stock_block.push(entry(lang_text("b_katalog"), catalog_version(paths)));
     stock_block.push(entry(lang_text("b_historie"), patch_history_line(paths)));
     stock_block.push(entry(lang_text("b_lager"), storage_line(paths, lang)));
+    stock_block.extend(scan_questions(paths).into_iter().map(|line| Entry::new(lang_text("b_lagerfrage"), line)));
     stock_block.push(Entry::new(lang_text("b_rezepte"), recipe_line(paths, lang)));
     stock_block.push(Entry::new(lang_text("b_bergbaudaten"), mining_line(paths, lang)));
     stock_block.push(Entry::new(lang_text("b_scanner"), scanner_line(paths, lang, env.scale)));
@@ -1202,6 +1282,91 @@ mod tests {
         let value = dir.to_string_lossy().to_string();
         let home = [("VERSEKIT_HOME", value.as_str()), ("HOME", "/home/spieler"), ("USERPROFILE", "/home/spieler")];
         (Paths::new(Host::new(Flavor::native(), &home, "/")), dir)
+    }
+
+    /// A game folder with a `Game.log` in a throwaway home, and the paths that follow it.
+    fn telemetry_world(name: &str) -> (Paths, std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("versekit-bericht-{name}-{}", crate::testdir::run_tag()));
+        let _ = fs::remove_dir_all(&dir);
+        let game = dir.join("LIVE");
+        fs::create_dir_all(game.join("user/client/0/Profiles/default")).unwrap();
+        fs::write(game.join("Game.log"), "").unwrap();
+        let (value, folder) = (dir.to_string_lossy().to_string(), game.to_string_lossy().to_string());
+        let vars = [
+            ("VERSEKIT_HOME", value.as_str()),
+            ("HOME", value.as_str()),
+            ("USERPROFILE", value.as_str()),
+            ("APPDATA", value.as_str()),
+            ("XDG_CONFIG_HOME", value.as_str()),
+            (crate::paths::ENV_INSTALL_DIR, folder.as_str()),
+            (crate::game_start::ENV_NO_PROCESS, "1"),
+        ];
+        (Paths::new(Host::new(Flavor::native(), &vars, &value)), dir, game)
+    }
+
+    fn report_of(paths: &Paths) -> String {
+        let env = Environment { version: "5.14.0".into(), ..Default::default() };
+        let request =
+            Request { paths, lang: Lang::De, env: &env, reporter: Some(""), message: "", wish: false, error_count: 8 };
+        crate::report::build(&collect(&request), &crate::redact::Redactor::new(paths))
+    }
+
+    fn passphrase_line(paths: &Paths) -> String {
+        let text = report_of(paths);
+        let label = t(Lang::De, "b_tm_kennwort");
+        let at = text.find(&label).unwrap_or_else(|| panic!("no passphrase line in\n{text}"));
+        // The entry may be wrapped: it ends where the next label starts.
+        let end = text[at..].find(&t(Lang::De, "b_inj")).map_or(text.len(), |n| at + n);
+        text[at..end].split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The report says for each source why it holds no passphrase: no file, no entry, an empty or an invalid one.
+    #[test]
+    fn the_report_names_why_no_passphrase_was_found() {
+        let (paths, dir, game) = telemetry_world("kennwort-grund");
+        let line = passphrase_line(&paths);
+        assert!(line.contains(&t(Lang::De, "b_tm_nicht")), "{line}");
+        assert!(line.contains(&tf_in(Lang::De, "b_tm_profil", &[("0", Arg::from(t(Lang::De, "b_tm_keine_datei")))])));
+        let profile = game.join("user/client/0/Profiles/default/attributes.xml");
+        for (content, reason) in [
+            ("<A/>", "b_tm_kein_eintrag"),
+            ("<A><Attr name=\"GameTelemetryPassphrase\" value=\"\"/></A>", "b_tm_leer"),
+            ("<A><Attr name=\"GameTelemetryPassphrase\" value=\" Zq9#xK7!vB \"/></A>", "b_tm_ungueltig"),
+        ] {
+            fs::write(&profile, content).unwrap();
+            let line = passphrase_line(&paths);
+            let wanted = tf_in(Lang::De, "b_tm_profil", &[("0", Arg::from(t(Lang::De, reason)))]);
+            assert!(line.contains(&wanted), "{reason}: {line}");
+        }
+        fs::write(game.join(crate::usercfg::FILE), "server.game.telemetry.passphrase = \"\"\n").unwrap();
+        let line = passphrase_line(&paths);
+        assert!(line.contains(&tf_in(Lang::De, "b_tm_usercfg", &[("0", Arg::from(t(Lang::De, "b_tm_leer")))])));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Neither the passphrase nor a part of it ever stands in the report, from no source, valid or not.
+    #[test]
+    fn the_report_never_shows_the_passphrase_or_a_part_of_it() {
+        let (paths, dir, game) = telemetry_world("kennwort-geheim");
+        let profile = game.join("user/client/0/Profiles/default/attributes.xml");
+        let secrets = crate::basetool::secrets::SystemSecrets::from_host(&paths.host);
+        let pasted = "Wj4$pN8&mT2^";
+        crate::basetool::secrets::SecretStore::save(&secrets, crate::telemetry::passphrase::SECRET, pasted).unwrap();
+        fs::write(game.join(crate::usercfg::FILE), "server.game.telemetry.passphrase = Ht6%gD3*cR5@\n").unwrap();
+        let shown = |text: &str| {
+            for secret in [pasted, "Ht6%gD3*cR5@", "Zq9#xK7!vB2?"] {
+                for part in secret.as_bytes().windows(4) {
+                    let part = std::str::from_utf8(part).unwrap();
+                    assert!(!text.contains(part), "a part of a passphrase in\n{text}");
+                }
+            }
+        };
+        for value in ["Zq9#xK7!vB2?", " Zq9#xK7!vB2? ", ""] {
+            fs::write(&profile, format!("<A><Attr name=\"GameTelemetryPassphrase\" value=\"{value}\"/></A>")).unwrap();
+            shown(&report_of(&paths));
+        }
+        assert!(passphrase_line(&paths).contains(&t(Lang::De, "b_tm_q_eingefuegt")), "the pasted one counts now");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The report names the language lines of the `user.cfg`, and says so where the file or the line is missing.
@@ -1426,6 +1591,31 @@ mod tests {
         assert_eq!(labels.get(kept + 1).copied(), Some(t(Lang::De, "b_fremd").as_str()), "{labels:?}");
         let settings = settings_line(&paths, Lang::De).unwrap_or_default();
         assert!(settings.contains("eigene_account_kennung=•••") && !settings.contains("4242"), "{settings}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_question_of_the_stock_scan_stands_in_the_report_with_every_reading() {
+        let (paths, dir) = paths_in("lagerfrage");
+        let question = r#"{"scans": [], "fragen": [{"zeit": 1, "name": "V880", "kandidaten": ["V880"], "lesungen": [
+            {"zeilen": ["V88O", "Size 2"], "sicherheit": "unklar", "name": ""},
+            {"zeilen": ["V880"], "sicherheit": "wahrscheinlich", "name": "V880"}]}]}"#;
+        fs::write(paths.app_file(crate::stock_scan_book::FILE), question).unwrap();
+        let env = Environment { version: "5.0.0".into(), ..Default::default() };
+        let request = Request {
+            paths: &paths,
+            lang: Lang::De,
+            env: &env,
+            reporter: Some(""),
+            message: "",
+            wish: false,
+            error_count: 0,
+        };
+        let label = t(Lang::De, "b_lagerfrage");
+        let facts = collect(&request);
+        let shown: Vec<&str> =
+            facts.blocks[2].entries.iter().filter(|e| e.label == label).filter_map(|e| e.value.as_deref()).collect();
+        assert_eq!(shown, ["V880 — 1: V88O / Size 2 [unklar] · 2: V880 [wahrscheinlich: V880]"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

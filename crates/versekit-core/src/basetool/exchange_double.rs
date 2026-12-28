@@ -37,6 +37,7 @@ use crate::basetool::error::ApiError;
 use crate::basetool::http::{Request, Response, Transport};
 use crate::basetool::key::StoredKey;
 use crate::basetool::secrets::{MemorySecrets, REFRESH_SECRET, SecretStore};
+use crate::basetool::trade_double::{self, TradeDouble};
 use crate::jsonio::{self, Map, Value};
 
 /// The address of the made-up issuer and API (the `invalid` domain exists
@@ -186,6 +187,7 @@ struct Log {
 
 struct World {
     rights: Vec<String>,
+    trade: TradeDouble,
     revision: u64,
     bps: Vec<BpEntry>,
     bp_log: Vec<Log>,
@@ -220,6 +222,8 @@ struct World {
     account: String,
     /// No `installationId` in the service document.
     no_installation: bool,
+    /// The `sunset` of the deprecation entry for the catalog routes; no entry without it.
+    catalog_sunset: Option<String>,
     /// The next token requests fail: status, the `error` of the answer (empty for none), how often.
     token_faults: Vec<(u16, String, u32)>,
     /// What a change set of a route does to things the Basetool holds besides it (offers on the exchange,
@@ -352,6 +356,7 @@ impl ExchangeDouble {
                 expire_cursor: false,
                 account: "match".into(),
                 no_installation: false,
+                catalog_sunset: None,
                 token_faults: Vec::new(),
                 effects: Vec::new(),
                 race: Vec::new(),
@@ -363,6 +368,7 @@ impl ExchangeDouble {
                 lose_answers: Vec::new(),
                 orders: Vec::new(),
                 order_log: Vec::new(),
+                trade: TradeDouble::new(1_798_000_000.0),
                 bank: BankWorld { on: true, accounts: Vec::new(), requests: Vec::new(), log: Vec::new(), queue: None },
                 merged: Vec::new(),
                 resolve_merged: false,
@@ -373,6 +379,11 @@ impl ExchangeDouble {
                 resolve_old_keys: false,
             }),
         }
+    }
+
+    /// Looks at or changes the trade routes over there.
+    pub fn trade<R>(&self, work: impl FnOnce(&mut TradeDouble) -> R) -> R {
+        work(&mut self.world().trade)
     }
 
     /// The bank switch of the Basetool for connected applications.
@@ -522,6 +533,11 @@ impl ExchangeDouble {
 
     // ---------------------------------------------------------- for the tests
 
+    /// The service document announces the end of the transition of the catalog rights for `sunset`.
+    pub fn end_catalog_transition(&self, sunset: &str) {
+        self.world().catalog_sunset = Some(sunset.to_string());
+    }
+
     /// The rights the service document grants.
     pub fn set_rights(&self, rights: &[&str]) {
         self.world().rights = rights.iter().map(|r| (*r).to_string()).collect();
@@ -598,6 +614,11 @@ impl ExchangeDouble {
     /// The next feed request with a cursor finds the cursor expired.
     pub fn expire_cursor(&self) {
         self.world().expire_cursor = true;
+    }
+
+    /// The answers kept under an `Idempotency-Key` have run out: the same key is a new request again.
+    pub fn forget_answers(&self) {
+        self.world().replays.clear();
     }
 
     /// Method and path with query of every request so far.
@@ -1056,6 +1077,18 @@ impl ExchangeDouble {
                 if !world.no_installation {
                     pairs.insert(0, ("installationId", Value::str(INSTALLATION)));
                 }
+                if let Some(sunset) = &world.catalog_sunset {
+                    let entry = object(vec![
+                        (
+                            "feature",
+                            Value::str(
+                                "catalog/resolve and catalog/locations without the catalogue domain's read scope",
+                            ),
+                        ),
+                        ("sunset", Value::str(sunset)),
+                    ]);
+                    pairs.push(("deprecations", Value::Array(vec![entry])));
+                }
                 answer(200, object(pairs))
             }
             ("POST", "/me/installation") => answer(200, object(Vec::new())),
@@ -1173,6 +1206,18 @@ impl ExchangeDouble {
                         ),
                     ]),
                 )
+            }
+            (_, trade) if trade.starts_with("/trade-routes") => {
+                if method == "POST" {
+                    world.bodies.push((trade.to_string(), body.clone()));
+                }
+                let rights = world.rights.clone();
+                let reply = world.trade.answer(method, trade, body, &rights);
+                let mut response = answer(reply.status, reply.body);
+                if let Some(seconds) = reply.retry_after {
+                    response.headers.push(("Retry-After".into(), seconds.to_string()));
+                }
+                response
             }
             (_, bank) if bank.starts_with("/bank/") => {
                 if !world.bank.on {
@@ -2308,7 +2353,12 @@ impl Transport for ExchangeDouble {
         let key = crate::basetool::proof::header(&request.headers, "Idempotency-Key").map(str::to_string);
         // Every write of the API carries a key; a key comes back only with the body it was used for.
         let route = request.url.strip_prefix(API).unwrap_or_default();
-        if request.method == "POST" && key.is_none() && (route.ends_with("/changes") || route.starts_with("/bank/")) {
+        // Starting a computation of a trade route is no write and has none.
+        let trade_write = route.starts_with("/trade-routes/") && !route.starts_with("/trade-routes/jobs/");
+        if request.method == "POST"
+            && key.is_none()
+            && (route.ends_with("/changes") || route.starts_with("/bank/") || trade_write)
+        {
             return Ok(problem(400, "IDEMPOTENCY_KEY_MISSING"));
         }
         if let Some(key) = &key {
@@ -2321,10 +2371,20 @@ impl Transport for ExchangeDouble {
                 return Ok(known);
             }
         }
-        let response = self.respond(&request.method, &request.url, request.body.as_deref(), ISSUER, API);
+        let mut response = self.respond(&request.method, &request.url, request.body.as_deref(), ISSUER, API);
+        if request.method == "GET" && response.status == 200 && trade_double::tagged(route) {
+            let body = std::str::from_utf8(&response.body).ok().and_then(|t| jsonio::loads(t).ok());
+            let tag = trade_double::etag(&body.unwrap_or(Value::Null));
+            if crate::basetool::proof::header(&request.headers, "If-None-Match") == Some(tag.as_str()) {
+                response = Response { status: 304, headers: Vec::new(), body: Vec::new() };
+            }
+            response.headers.push(("ETag".into(), tag));
+        }
         let mut world = self.world();
         if let Some(key) = key
-            && (200..300).contains(&response.status)
+            && ((200..300).contains(&response.status)
+                // The trade routes keep their refusals under the key as well.
+                || (trade_write && matches!(response.status, 400 | 404 | 409 | 410 | 422)))
         {
             world.replays.push((key, request.body.clone(), response.clone()));
             let route = request.url.strip_prefix(API).unwrap_or_default().to_string();

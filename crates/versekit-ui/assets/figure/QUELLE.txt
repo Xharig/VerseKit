@@ -1,0 +1,7 @@
+Die Figur der Biometrie-Karte: ein Skelett als Hologramm, grau auf Schwarz, für VerseKit gezeichnet. Die Helligkeit
+ist die Deckkraft, die Farbe gibt das Programm.
+
+skeleton-large.webp   alle normalen Größen (580 × 1200)
+skeleton-small.webp   die vereinfachte Zeichnung für ganz kleine Größen (203 × 420)
+
+Beide sind aus der Vorlage (1024 × 1536) auf denselben Ausschnitt geschnitten (147, 9, 724 × 1498) und deckungsgleich.

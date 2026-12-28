@@ -301,11 +301,7 @@ pub struct Split {
 }
 
 fn amount_text(value: f64, piece: bool) -> String {
-    versekit_core::formats::amount(
-        versekit_core::language::current(),
-        value,
-        &if piece { t("s_lg_stueck") } else { "SCU".to_string() },
-    )
+    versekit_core::formats::quantity(versekit_core::language::current(), value, piece)
 }
 
 fn field_text(value: f64) -> String {

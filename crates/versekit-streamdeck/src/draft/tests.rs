@@ -195,7 +195,9 @@ fn dial_cases() -> Vec<(String, String)> {
     add("pilot-pilot", pilot(&dial(&pilot_tabs, 0, false), &pilot_in(0, true, false), 0));
     add("pilot-leiter", pilot(&dial(&pilot_tabs, 0, false), &pilot_in(0, true, false), 1));
     add("pilot-gesetz", pilot(&dial(&pilot_tabs, 1, false), &pilot_in(0, true, false), 0));
-    add("pilot-gesucht", pilot(&dial(&pilot_tabs, 0, false), &pilot_in(3, false, false), 0));
+    let wanted = pilot(&dial(&pilot_tabs, 0, false), &pilot_in(3, false, false), 0);
+    assert!(wanted.contains("CS 3"), "{wanted}");
+    add("pilot-gesucht", wanted);
     add("pilot-gesetz-gesucht", pilot(&dial(&pilot_tabs, 1, false), &pilot_in(3, false, false), 0));
     add("pilot-fuss", pilot(&dial(&pilot_tabs, 2, false), &pilot_in(0, true, true), 0));
 
@@ -260,6 +262,7 @@ fn dial_cases() -> Vec<(String, String)> {
     let contract_in = |urgent: bool| ContractIn {
         title: Some("Kopfgeld mittel".into()),
         giver: None,
+        reward: None,
         goals: Some((3, 4)),
         left: if urgent { "0:48" } else { "12:40" }.into(),
         urgent,
@@ -322,6 +325,8 @@ fn dial_cases() -> Vec<(String, String)> {
         countermeasures: "24".into(),
         jammers: "6".into(),
         group: "Alle".into(),
+        maker: None,
+        weapons: Vec::new(),
     };
     let fine = ship_in(Some(100.0), [100.0; 4], 64.0, false, Some("Gladius"));
     for (i, name) in ["schiff", "abwehr", "tank", "waffen"].iter().enumerate() {
@@ -336,6 +341,14 @@ fn dial_cases() -> Vec<(String, String)> {
     let low = ship_in(Some(100.0), [100.0; 4], 9.0, false, Some("Gladius"));
     add("schiff-leer", ship(&dial(&ship_tabs, 2, false), &low));
     add("schiff-kein", ship(&dial(&ship_tabs, 0, false), &ship_in(None, [0.0; 4], 0.0, false, None)));
+    // With the maker and the weapons named, both stand on the field.
+    let mut named = ship_in(Some(100.0), [100.0; 4], 64.0, false, Some("Gladius"));
+    named.maker = Some("Aegis Dynamics".into());
+    named.weapons = ["Panther", "Panther", "Tarantula", "Mantis"].map(String::from).to_vec();
+    let front = ship(&dial(&ship_tabs, 0, false), &named);
+    assert!(front.contains("Aegis Dynamics") && front.contains("Gladius"), "{front}");
+    let guns = ship(&dial(&ship_tabs, 3, false), &named);
+    assert!(guns.contains("2× Panther") && guns.contains("Tarantula +1") && !guns.contains("Mantis"), "{guns}");
 
     // The performance.
     let fps_tabs = tabs(&["FPS", "Last", "Netz", "Spiel"]);
@@ -396,8 +409,9 @@ fn dial_cases() -> Vec<(String, String)> {
 fn the_fields_of_the_dials_are_the_fields_of_the_page() {
     let mut worst = Vec::new();
     // These fields stand apart from the page on purpose (more room between marks, names and numbers); the test
-    // `the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart` checks them.
-    let own = ["dial-auftrag-0", "dial-auftrag-knapp", "dial-instr-alles"];
+    // `the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart` checks them. The wanted player field names
+    // the level („CS 3“) where the page has the bare word.
+    let own = ["dial-auftrag-0", "dial-auftrag-knapp", "dial-instr-alles", "dial-pilot-gesucht"];
     for (name, svg) in dial_cases().into_iter().filter(|(name, _)| !own.contains(&name.as_str())) {
         let (count, all, block) = differing_full(&name, &svg, FUZZ);
         let share = count as f64 / all as f64;
@@ -462,6 +476,7 @@ fn the_giver_of_a_contract_stands_only_under_a_title_of_one_line() {
         let shown = ContractIn {
             title: Some(title.into()),
             giver: Some("Covalex".into()),
+            reward: None,
             goals: Some((1, 2)),
             left: "12:40".into(),
             urgent: false,
@@ -599,6 +614,7 @@ fn the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart() {
                 let shown = ContractIn {
                     title: Some("Kopfgeld mittel".into()),
                     giver: Some("Eckhart Security".into()),
+                    reward: None,
                     goals: Some((total - 1, total)),
                     left: left.into(),
                     urgent: false,
@@ -613,6 +629,57 @@ fn the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart() {
                 if !found.is_empty() {
                     wrong.push(format!("contract {total} {left} en={english}: {found:?}"));
                 }
+            }
+        }
+        // The reward stands in the head of the field, whole, however long the title and the amount are.
+        let reward = if english { "approx. 12,345,000 aUEC" } else { "ca. 12.345.000 aUEC" };
+        for (name, title) in
+            [("kurz", "Kopfgeld mittel"), ("lang", "Eine sehr lange Lieferung nach Lorville und zurück")]
+        {
+            let shown = ContractIn {
+                title: Some(title.into()),
+                giver: Some("Eckhart Security".into()),
+                reward: Some(reward.into()),
+                goals: Some((8, 9)),
+                left: "10:00:00 h".into(),
+                urgent: false,
+                objective: "Finde das Bergungsteam".into(),
+                since: 0.0,
+                banner: None,
+            };
+            let svg = contract(&Dial { ctx: &c, tabs: &tab_names, tab: 0, adjusts: false }, &shown);
+            keep(&format!("auftrag-belohnung-{name}-{}", u8::from(english)), &svg);
+            assert!(svg.contains(&format!(">{reward}<")), "the reward stands whole: {svg}");
+            let found = crowded(&svg);
+            if !found.is_empty() {
+                wrong.push(format!("reward {name} en={english}: {found:?}"));
+            }
+        }
+        // The ship with its maker and weapons named, long names and both counts of three figures.
+        let ship_tabs = tabs(&["Schiff", "Abwehr", "Tank", "Waffen"]);
+        let ship_in = ShipIn {
+            name: Some("F8C Lightning Executive".into()),
+            shield: Some(100.0),
+            sides: [100.0; 4],
+            hull: Some(100.0),
+            hydrogen: Some(100.0),
+            quantum: Some(100.0),
+            charging: false,
+            countermeasures: "240".into(),
+            jammers: "100".into(),
+            group: "Alle".into(),
+            maker: Some("Anvil Aerospace".into()),
+            weapons: ["CF-337 Panther Repeater", "CF-337 Panther Repeater", "Tarantula GT-870 Mk3", "Mantis GT-220"]
+                .map(String::from)
+                .to_vec(),
+        };
+        let dial = |tab: usize| Dial { ctx: &c, tab, tabs: &ship_tabs, adjusts: false };
+        for (tab, what) in [(0, "schiff"), (3, "waffen")] {
+            let svg = ship(&dial(tab), &ship_in);
+            keep(&format!("schiff-{what}-{}", u8::from(english)), &svg);
+            let found = crowded(&svg);
+            if !found.is_empty() {
+                wrong.push(format!("ship {what} en={english}: {found:?}"));
             }
         }
         let instr = InstrIn {

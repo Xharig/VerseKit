@@ -43,7 +43,7 @@ use versekit_core::{formats, playtime, shard, streamer, telemetry_book, writegua
 use crate::book_view;
 use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
-use crate::{color, file_dialog};
+use crate::{color, file_dialog, scrolling};
 
 /// How often the open page loads the files again (seconds).
 const REFRESH_SECONDS: f64 = 300.0;
@@ -652,21 +652,43 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
         state.selected = Some(newest.start);
     }
     let listed = listed_sessions(state, &view, lang);
-    widgets::card(ui, scheme, |ui| controls(ui, scheme, state, &view, listed.is_empty()));
     let total = listed.len();
-    for start in listed.into_iter().take(state.showing) {
-        ui.add_space(GAP);
-        widgets::card(ui, scheme, |ui| session_box(ui, scheme, state, &view, start, lang));
-    }
-    if total > state.showing {
-        ui.add_space(GAP);
-        let more = (total - state.showing).min(SESSIONS_AT_ONCE);
-        let text = tf("s_flb_z_mehr", &[("n", Arg::from(more as i64))]);
-        let button = widgets::Button::new(&text, ButtonKind::Normal, scheme).icon("chevron-down");
-        if ui.add(button).on_hover_text(t("s_flb_z_mehr_tip")).clicked() {
-            state.showing += SESSIONS_AT_ONCE;
-        }
-    }
+    let none_listed = listed.is_empty();
+    // The views and the switch scroll with the page, the search stays at the top while the sessions scroll.
+    widgets::card(ui, scheme, |ui| controls(ui, scheme, state, &view));
+    ui.add_space(4.0);
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "flugbuch",
+        scheme.bg,
+        state,
+        |ui, state| {
+            if !view.briefs.is_empty() {
+                search(ui, scheme, state);
+            }
+        },
+        |ui, state, ()| {
+            if none_listed && !view.briefs.is_empty() {
+                ui.add_space(4.0);
+                let outside = state.window.is_some_and(|w| !view.briefs.iter().any(|b| w.contains(b.start)));
+                small(ui, scheme, &t(if outside { "s_zr_nichts" } else { "s_flb_kein_treffer" }));
+            }
+            for start in listed.into_iter().take(state.showing) {
+                ui.add_space(GAP);
+                widgets::card(ui, scheme, |ui| session_box(ui, scheme, state, &view, start, lang));
+            }
+            if total > state.showing {
+                ui.add_space(GAP);
+                let more = (total - state.showing).min(SESSIONS_AT_ONCE);
+                let text = tf("s_flb_z_mehr", &[("n", Arg::from(more as i64))]);
+                let button = widgets::Button::new(&text, ButtonKind::Normal, scheme).icon("chevron-down");
+                if ui.add(button).on_hover_text(t("s_flb_z_mehr_tip")).clicked() {
+                    state.showing += SESSIONS_AT_ONCE;
+                }
+            }
+        },
+    );
     let inside = |start: i64| state.window.is_none_or(|w| w.contains(start));
     let chosen = state
         .selected
@@ -710,7 +732,7 @@ fn listed_sessions(state: &mut FlightState, view: &View, lang: Lang) -> Vec<i64>
 }
 
 /// The views, the switch of the technical lines and the search.
-fn controls(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, none_listed: bool) {
+fn controls(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View) {
     widgets::card_title(ui, scheme, &t("s_flb_sitzungen"));
     ui.add_space(4.0);
     if view.briefs.is_empty() {
@@ -729,14 +751,12 @@ fn controls(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, 
     if widgets::switch_row_help(ui, scheme, &t("s_flb_technik"), &t("s_flb_technik_tip"), &mut technical).changed() {
         state.set_technical(technical);
     }
-    ui.add_space(GAP);
+}
+
+/// The search through the lines of the sessions.
+fn search(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) {
     let width = ui.available_width().min(420.0);
     widgets::search_field(ui, &mut state.search, &t("s_flb_suche"), scheme, width).on_hover_text(t("s_flb_suche_tip"));
-    if none_listed {
-        ui.add_space(4.0);
-        let outside = state.window.is_some_and(|w| !view.briefs.iter().any(|b| w.contains(b.start)));
-        small(ui, scheme, &t(if outside { "s_zr_nichts" } else { "s_flb_kein_treffer" }));
-    }
 }
 
 /// The head of a session: the date and the length, under it what happened. A click opens or closes the box.

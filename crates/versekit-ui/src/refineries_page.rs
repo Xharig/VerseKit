@@ -124,29 +124,101 @@ fn table(ui: &mut Ui, scheme: &Scheme, columns: &[Column], rows: &[refining::Row
     let (value_width, row) = table_size(ui, (material_width, value_width), line, (columns.len(), rows.len()));
     // A row taller than a line keeps its text in the middle.
     let lift = ((row - line) / 2.0).floor();
-    ui.horizontal_top(|table| {
-        table.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        // A row of cells is as high as its cells, not as high as a button.
-        table.spacing_mut().interact_size.y = 0.0;
-        // The materials stand still: who scrolls sideways keeps the row.
-        table.vertical(|left| {
-            cell(left, (material_width, line), 0.0, Align::Min, RichText::new(""));
-            cell(left, (material_width, line * 2.0), 0.0, Align::Min, sub(scheme, t("s_rf_material")));
-            for (k, item) in rows.iter().enumerate() {
-                stripe_row(left, scheme, k, |cells| {
-                    // As large as the values beside it: the names are read from a distance too.
-                    name_cell(cells, (material_width, row), lift, &item.material);
+    // A row of cells is as high as its cells, not as high as a button.
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    ui.spacing_mut().interact_size.y = 0.0;
+    // How far the values are scrolled sideways: the heads above them follow.
+    let offset_id = ui.make_persistent_id("raffinerie-versatz");
+    let drawn_at = ui.data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0);
+    let mut offset = drawn_at;
+    // Where the wheel over the heads wants the values to stand.
+    let wish_id = ui.make_persistent_id("raffinerie-wunsch");
+    // The heads stay while the rows scroll below them.
+    crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "raffinerien",
+        scheme.field,
+        &mut offset,
+        |head, offset| {
+            head.horizontal_top(|top| {
+                top.vertical(|left| {
+                    cell(left, (material_width, line), 0.0, Align::Min, RichText::new(""));
+                    cell(left, (material_width, line * 2.0), 0.0, Align::Min, sub(scheme, t("s_rf_material")));
                 });
-            }
-        });
-        // The area of the values gets the height of the whole table.
-        let height = line * 3.0 + row * rows.len() as f32 + widgets::SCROLL_WIDTH;
-        let room = vec2(table.available_width(), height);
-        table.allocate_ui_with_layout(room, Layout::top_down(Align::Min), |values| {
-            let area = egui::ScrollArea::horizontal().id_salt("raffinerie-tafel").auto_shrink([false, true]);
-            values_table(values, scheme, area, (columns, rows, &heads), (value_width, line, row, lift));
-        });
+                if let Some(wish) = column_heads(top, scheme, (columns, &heads), (value_width, line), *offset) {
+                    top.data_mut(|d| d.insert_temp(wish_id, wish));
+                    top.ctx().request_repaint();
+                }
+            });
+        },
+        |body, offset, ()| {
+            body.horizontal_top(|table| {
+                // The materials stand still: who scrolls sideways keeps the row.
+                table.vertical(|left| {
+                    for (k, item) in rows.iter().enumerate() {
+                        stripe_row(left, scheme, k, |cells| {
+                            // As large as the values beside it: the names are read from a distance too.
+                            name_cell(cells, (material_width, row), lift, &item.material);
+                        });
+                    }
+                });
+                // The area of the values gets the height of all rows.
+                let height = row * rows.len() as f32 + widgets::SCROLL_WIDTH;
+                let room = vec2(table.available_width(), height);
+                table.allocate_ui_with_layout(room, Layout::top_down(Align::Min), |values| {
+                    let mut area =
+                        egui::ScrollArea::horizontal().id_salt("raffinerie-tafel").auto_shrink([false, true]);
+                    if let Some(wish) = values.data_mut(|d| d.remove_temp::<f32>(wish_id)) {
+                        area = area.horizontal_scroll_offset(wish);
+                    }
+                    *offset = values_table(values, scheme, area, rows, (value_width, row, lift));
+                });
+            });
+        },
+    );
+    if (offset - drawn_at).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(offset_id, offset));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The systems above their columns and the short names, moved sideways by `offset` as the values below them are.
+/// Gives the offset the wheel over the heads asks for.
+fn column_heads(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    (columns, heads): (&[Column], &[String]),
+    (value_width, line): (f32, f32),
+    offset: f32,
+) -> Option<f32> {
+    let (shown, _) = ui.allocate_exact_size(vec2(ui.available_width(), line * 3.0), egui::Sense::hover());
+    let whole = vec2(value_width * columns.len() as f32 + 1.0, shown.height());
+    let place = egui::Rect::from_min_size(shown.min - vec2(offset, 0.0), whole);
+    let mut right = ui.new_child(
+        egui::UiBuilder::new().id_salt("raffinerie-kopf").max_rect(place).layout(Layout::top_down(Align::Min)),
+    );
+    right.set_clip_rect(shown.intersect(ui.clip_rect()));
+    // The systems above their columns: only runs of columns, never sorted anew.
+    right.horizontal(|row| {
+        for (system, count) in refining::groups(columns) {
+            let name = RichText::new(system).color(color(scheme.accent));
+            cell(row, (value_width * count as f32, line), 0.0, Align::Center, name);
+        }
     });
+    right.horizontal(|row| {
+        // The head of a column names every station of it when the pointer rests on it.
+        for (column, head) in columns.iter().zip(heads) {
+            cell(row, (value_width, line * 2.0), 0.0, Align::Max, RichText::new(head))
+                .on_hover_text(column.names.join("\n"));
+        }
+    });
+    if !ui.rect_contains_pointer(shown) {
+        return None;
+    }
+    // The sideways wheel is taken here: the heads are outside the area that would follow it.
+    let moved = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
+    (moved != 0.0).then(|| (offset - moved).max(0.0))
 }
 
 /// The width of a column of values and the height of a row, grown with the window: the columns share the width
@@ -167,47 +239,110 @@ fn table_size(
     (width, height.max(line))
 }
 
-/// The values of the table in their area that scrolls sideways: the systems above their columns, the
-/// short names, one row per material.
+/// The values of the table in their area that scrolls sideways, one row per material. Gives how far it is
+/// scrolled.
 fn values_table(
     ui: &mut Ui,
     scheme: &Scheme,
     area: egui::ScrollArea,
-    (columns, rows, heads): (&[Column], &[refining::Row], &[String]),
-    (value_width, line, row_height, lift): (f32, f32, f32, f32),
-) {
-    {
-        widgets::scroll_area(ui, scheme, area, |right| {
-            right.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            right.spacing_mut().interact_size.y = 0.0;
-            // The systems above their columns: only runs of columns, never sorted anew.
-            right.horizontal(|row| {
-                for (system, count) in refining::groups(columns) {
-                    let name = RichText::new(system).color(color(scheme.accent));
-                    cell(row, (value_width * count as f32, line), 0.0, Align::Center, name);
-                }
-            });
-            right.horizontal(|row| {
-                // The head of a column names every station of it when the pointer rests on it.
-                for (column, head) in columns.iter().zip(heads) {
-                    cell(row, (value_width, line * 2.0), 0.0, Align::Max, RichText::new(head))
-                        .on_hover_text(column.names.join("\n"));
-                }
-            });
-            for (k, item) in rows.iter().enumerate() {
-                stripe_row(right, scheme, k, |row| {
-                    for (i, value) in item.values.iter().enumerate() {
-                        // A 0 is no advice; the best value of a row stands out in bold.
-                        let mut text = RichText::new(value_text(*value))
+    rows: &[refining::Row],
+    (value_width, row_height, lift): (f32, f32, f32),
+) -> f32 {
+    // Scrolls sideways only: no button back to the top and no room for one below the rows.
+    let shown = widgets::scroll_area_bare(ui, scheme, area, |right| {
+        right.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        right.spacing_mut().interact_size.y = 0.0;
+        for (k, item) in rows.iter().enumerate() {
+            stripe_row(right, scheme, k, |row| {
+                for (i, value) in item.values.iter().enumerate() {
+                    // A 0 is no advice; the best value of a row stands out in bold.
+                    let mut text =
+                        RichText::new(value_text(*value)).color(color(mining_page::bonus_color(scheme, *value as f64)));
+                    if item.is_best(i) && *value > 0 {
+                        text = widgets::bold(row, value_text(*value), egui::TextStyle::Body)
                             .color(color(mining_page::bonus_color(scheme, *value as f64)));
-                        if item.best == Some(i) && *value > 0 {
-                            text = widgets::bold(row, value_text(*value), egui::TextStyle::Body)
-                                .color(color(mining_page::bonus_color(scheme, *value as f64)));
-                        }
-                        cell(row, (value_width, row_height), lift, Align::Max, text);
                     }
-                });
+                    cell(row, (value_width, row_height), lift, Align::Max, text);
+                }
+            });
+        }
+    });
+    shown.state.clamped_offset().x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the head of the column `wanted` is painted.
+    fn head_x(harness: &egui_kittest::Harness<'_>, wanted: &str) -> f32 {
+        fn find(shape: &egui::Shape, wanted: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|inner| find(inner, wanted)),
+                egui::Shape::Text(text) if text.galley.job.text == wanted => Some(text.pos),
+                _ => None,
             }
+        }
+        harness.output().shapes.iter().find_map(|c| find(&c.shape, wanted)).expect("the system is painted").x
+    }
+
+    /// The area of the values scrolls sideways only: it needs no button and keeps no room for one below the rows.
+    #[test]
+    fn a_table_that_scrolls_sideways_keeps_no_room_below_its_rows() {
+        let columns = vec![Column { names: vec!["Station".into()], system: "S".into() }];
+        let rows: Vec<refining::Row> =
+            (0..80).map(|i| refining::Row { material: format!("M{i}"), values: vec![1], best: None }).collect();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(500.0, 300.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, gap: &mut f32| {
+                    let scheme = versekit_core::theme::current();
+                    widgets::scroll_area(ui, scheme, egui::ScrollArea::vertical(), |ui| {
+                        let top = ui.cursor().top();
+                        table(ui, scheme, &columns, &rows);
+                        let line = ui.text_style_height(&egui::TextStyle::Body);
+                        let (_, row) = table_size(ui, (30.0, VALUE_MIN), line, (1, rows.len()));
+                        *gap = ui.cursor().top() - top - line * 3.0 - row * rows.len() as f32;
+                    });
+                },
+                0.0,
+            );
+        harness.run_steps(4);
+        let gap = *harness.state();
+        assert!(gap < widgets::SCROLL_WIDTH + 8.0, "{gap} points below the rows");
+    }
+
+    /// The heads stand outside the area that scrolls sideways: the wheel over them moves the table all the same.
+    #[test]
+    fn the_sideways_wheel_over_the_heads_scrolls_the_table() {
+        let columns: Vec<Column> =
+            (0..30).map(|i| Column { names: vec![format!("Station {i}")], system: format!("S{i}") }).collect();
+        let rows = vec![refining::Row { material: "Gold".into(), values: vec![1; 30], best: None }];
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(500.0, 500.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                widgets::scroll_area(ui, versekit_core::theme::current(), egui::ScrollArea::vertical(), |ui| {
+                    table(ui, versekit_core::theme::current(), &columns, &rows);
+                });
+            });
+        harness.run_steps(4);
+        let before = head_x(&harness, "S3");
+        harness.hover_at(egui::pos2(before, 12.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(-100.0, 0.0),
+            source: egui::MouseWheelSource::Unknown,
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
         });
+        harness.run_steps(30);
+        let after = head_x(&harness, "S3");
+        assert!(after < before - 50.0, "the heads moved: {before} -> {after}");
     }
 }

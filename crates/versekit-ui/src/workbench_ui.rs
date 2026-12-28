@@ -120,18 +120,22 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut WorkbenchState, paths: Opt
         }
         let mut take_out = None;
         // At most a few lines high: the history of ten scrolls.
-        egui::ScrollArea::vertical()
-            .id_salt("werkbank-liste")
-            .max_height(LIST_HEIGHT)
-            .min_scrolled_height(LIST_HEIGHT)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
+        crate::widgets::scroll_area(
+            ui,
+            scheme,
+            egui::ScrollArea::vertical()
+                .id_salt("werkbank-liste")
+                .max_height(LIST_HEIGHT)
+                .min_scrolled_height(LIST_HEIGHT)
+                .auto_shrink([false, true]),
+            |ui| {
                 for job in &planned {
                     if job_row(ui, scheme, job, now) {
                         take_out = Some(job.job.id);
                     }
                 }
-            });
+            },
+        );
         if let Some(id) = take_out {
             state.jobs = workbench_jobs::remove(paths, id, now);
         }
@@ -292,7 +296,7 @@ mod tests {
         assert_eq!(workbench_jobs::load(&paths).len(), 1, "kept in the file");
         assert!(state.name.is_empty(), "the field is empty for the next one");
         let texts = draw(&ctx, &mut state, &paths, vec![]);
-        assert!(texts.iter().any(|(text, _)| text.starts_with("Helm · noch 45m 0s")), "{texts:?}");
+        assert!(texts.iter().any(|(text, _)| text.starts_with("Helm · noch 45:00")), "{texts:?}");
         let title = tf("s_wb_titel_offen", &[("0", Arg::from(1i64))]);
         assert!(texts.iter().any(|(text, _)| *text == title), "{texts:?}");
         click(&ctx, &mut state, &paths, place(&texts, &t("s_wb_entfernen")));

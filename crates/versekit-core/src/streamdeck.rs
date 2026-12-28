@@ -35,6 +35,7 @@ use std::io;
 
 use serde_json::{Map, Value, json};
 
+use crate::contested;
 use crate::language::Lang;
 use crate::paths::Paths;
 
@@ -72,12 +73,14 @@ pub const STATE_FIELDS: &[&str] = &[
     "belegung_stand",
     "spielaktion",
     FIELD_DEVICE_PAGE,
-    FIELD_DIALS,
     FIELD_KEYS_SHOWN,
+    FIELD_AUTO_PROFILE,
     FIELD_CONTRACTS,
+    FIELD_CONTRACT_COUNT,
     FIELD_STATUS,
     FIELD_SHIP,
     FIELD_WEAPONS,
+    FIELD_SHIP_WEAPONS,
     FIELD_HEALTH,
     FIELD_TELEMETRY,
     FIELD_SHIELD,
@@ -216,7 +219,7 @@ pub fn telemetry_field(
         _ => Value::Null,
     };
     let (level, scale) = match look::gauge(entry, reading, limits) {
-        Some(Gauge::Fill { tone, .. }) => (json!(tone.saved()), Value::Null),
+        Some(Gauge::Fill { tone, .. } | Gauge::Lamp { tone }) => (json!(tone.saved()), Value::Null),
         Some(Gauge::Range { at, scale }) => {
             let stops: Vec<Value> = scale.places().into_iter().map(|(p, t)| json!([p, t.saved()])).collect();
             (Value::Null, json!({"stelle": at, "stufen": stops}))
@@ -792,6 +795,8 @@ pub const FIELD_SHIP: &str = "schiff";
 /// The field of the state with the weapons the player carries on foot: `{"namen": [text, …]}`, the one in the hand
 /// first, empty while none is known.
 pub const FIELD_WEAPONS: &str = "waffen";
+/// The field of the state with the weapons of the ship: `{"namen": [text, …]}`, one for each weapon fitted.
+pub const FIELD_SHIP_WEAPONS: &str = "schiff_waffen";
 
 /// The field [`FIELD_WEAPONS`] for the readable names of the weapons carried.
 pub fn weapons_value(names: &[String]) -> Value {
@@ -800,8 +805,37 @@ pub fn weapons_value(names: &[String]) -> Value {
 
 /// The readable names of the weapons a state carries, the one in the hand first.
 pub fn weapons_of(state: &State) -> Vec<String> {
+    names_in(state, FIELD_WEAPONS)
+}
+
+/// The readable names of the weapons of the ship a state carries.
+pub fn ship_weapons_of(state: &State) -> Vec<String> {
+    names_in(state, FIELD_SHIP_WEAPONS)
+}
+
+/// The field of the state with the reward of the contract in view: `{"betrag": aUEC, "ca": bool}`, null while the
+/// game data state none. `ca` marks a title that stands for contracts paying differently: the amount is the least.
+pub const FIELD_CONTRACT_REWARD: &str = "auftrag_belohnung";
+
+/// The field [`FIELD_CONTRACT_REWARD`] for a reward looked up.
+pub fn contract_reward_value(reward: Option<crate::contract_rewards::Reward>) -> Value {
+    reward.map_or(Value::Null, |r| json!({ "betrag": r.amount, "ca": r.approx }))
+}
+
+/// The reward of a state as it is written on the deck: the amount, or „ca.“ the least amount; `None` without one.
+pub fn contract_reward_text(state: &State, lang: crate::language::Lang) -> Option<String> {
+    let field = state.get(FIELD_CONTRACT_REWARD)?;
+    let amount = crate::formats::money(lang, field["betrag"].as_i64()? as f64);
+    Some(if field["ca"].as_bool()? {
+        format!("{} {amount}", crate::language::t_in(lang, "sd_z_belohnung_ca"))
+    } else {
+        amount
+    })
+}
+
+fn names_in(state: &State, field: &str) -> Vec<String> {
     state
-        .get(FIELD_WEAPONS)
+        .get(field)
         .and_then(|v| v["namen"].as_array())
         .map(|list| list.iter().filter_map(|n| n.as_str().filter(|n| !n.is_empty()).map(String::from)).collect())
         .unwrap_or_default()
@@ -850,15 +884,61 @@ impl Readiness {
     }
 }
 
-/// A time left as a clock reads it: `12:05` (minutes and seconds), `1:02:05` from an hour on.
+/// A time left as a clock reads it: `12:05` (minutes and seconds), `1:02:05` from an hour on, as the page and the
+/// overlay count down.
 pub fn clock(seconds: u64) -> String {
-    let (hours, minutes, rest) = (seconds / 3600, (seconds % 3600) / 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{rest:02}") } else { format!("{minutes:02}:{rest:02}") }
+    contested::countdown(i64::try_from(seconds).unwrap_or(i64::MAX))
+}
+
+/// The fields of the hangar in the state besides `offen` and `sekunden`: the phase and how far it has come (0 to 1).
+pub const HANGAR_PHASE: &str = "phase";
+pub const PROGRESS: &str = "fortschritt";
+
+/// The phase of the hangar as the state names it.
+pub fn phase_id(phase: contested::Phase) -> &'static str {
+    match phase {
+        contested::Phase::Closed => "zu",
+        contested::Phase::Open => "offen",
+        contested::Phase::Resetting => "reset",
+    }
+}
+
+/// The phase of the hangar in the `contested` field of the state; a VerseKit that does not name it only says
+/// whether the hangar is open.
+pub fn hangar_phase(cycle: &Value) -> Option<contested::Phase> {
+    match cycle[HANGAR_PHASE].as_str() {
+        Some("zu") => Some(contested::Phase::Closed),
+        Some("offen") => Some(contested::Phase::Open),
+        Some("reset") => Some(contested::Phase::Resetting),
+        _ => cycle["offen"].as_bool().map(|open| if open { contested::Phase::Open } else { contested::Phase::Closed }),
+    }
+}
+
+/// The word of the phase on a key.
+pub fn phase_word(phase: contested::Phase) -> &'static str {
+    match phase {
+        contested::Phase::Closed => "sd_z_zu",
+        contested::Phase::Open => "sd_z_offen",
+        contested::Phase::Resetting => "sd_z_reset",
+    }
+}
+
+/// What the time left runs to, as the page says it below the countdown.
+pub fn phase_until(phase: contested::Phase) -> &'static str {
+    match phase {
+        contested::Phase::Closed => "s_cz_bis_offen",
+        contested::Phase::Open => "s_cz_bis_zu",
+        contested::Phase::Resetting => "s_cz_bis_neu",
+    }
 }
 
 /// The field of the state with the running contracts, in the order of the bar of the overlay: each
 /// `{"titel", "schritt", "erledigt", "von"}` (the objective now, or `null`; objectives done and in all, or `null`).
 pub const FIELD_CONTRACTS: &str = "auftraege";
+
+/// The field of the state with the number of running contracts, as the head of the bar of the overlay says it
+/// ([`crate::live_contracts::running`]).
+pub const FIELD_CONTRACT_COUNT: &str = "auftraege_zahl";
 
 /// One running contract as the objective dial shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -915,13 +995,13 @@ pub fn contracts_of(state: &State) -> Vec<ContractCard> {
         .unwrap_or_default()
 }
 
-/// The field of the state that says how the dials are drawn: `{"kompakt": bool}`.
-pub const FIELD_DIALS: &str = "regler";
-/// Setting: the dials without their name, the value or the symbol larger (off: with the name).
-pub const SETTING_DIAL_COMPACT: &str = "streamdeck_regler_kompakt";
-
 /// The field of the state that says whether every game action key shows its key of the game: `true` or `false`.
 pub const FIELD_KEYS_SHOWN: &str = "tasten_anzeigen";
+
+/// The field of the state that says whether the start of the game switches to the profile of the plugin.
+pub const FIELD_AUTO_PROFILE: &str = "auto_profil";
+/// The setting of VerseKit behind [`FIELD_AUTO_PROFILE`]; on unless the player switches it off.
+pub const SETTING_AUTO_PROFILE: &str = "streamdeck_auto_profil";
 /// Setting: every game action key shows its key of the game small below its name (off: only the keys that ask for
 /// it themselves).
 pub const SETTING_KEYS_SHOWN: &str = "streamdeck_tasten_anzeigen";
@@ -1332,7 +1412,7 @@ pub fn profile_base(kind: u64) -> Option<&'static str> {
 /// [`shipped_profile`] with the edition, the program knows no profile of that name, and the switch the plugin offers
 /// once per device and edition makes it ask whether to install it. The old profile stays until the player removes it.
 /// Every change of a shipped profile raises the number (a test of the plugin's `pack` holds the two together).
-pub const PROFILE_EDITION: u32 = 8;
+pub const PROFILE_EDITION: u32 = 11;
 
 /// The file name (without extension) of the profile shipped for a kind of device (`base`, see [`profile_base`]) in
 /// a language and an edition; the first edition has no number.
@@ -1431,41 +1511,59 @@ fn bound_to_game(profile: &ElgatoProfile) -> bool {
     profile.app.to_ascii_lowercase().ends_with("starcitizen.exe")
 }
 
-/// The profiles named VerseKit that stand beside another one named VerseKit for the same device: all but the one
-/// in use there (bound to the game, else of the newest edition, else written last). Their names, sorted. VerseKit
-/// never removes them itself.
-pub fn spare_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
-    spare_of(profiles, false)
+/// The old VerseKit profiles of one device beside the one to keep there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldProfiles {
+    /// The device (`Device.UUID` of the manifests).
+    pub device: String,
+    /// The kind of device of the old profiles (see [`profile_base`]).
+    pub base: &'static str,
+    /// The profile to keep.
+    pub keep: String,
+    /// The profiles that can go, sorted by name.
+    pub old: Vec<String>,
+    /// Is one of the old ones bound to the game? Then it may show instead of the kept one.
+    pub bound: bool,
 }
 
-/// The spare profiles that are bound to the game too: at the start of the game the Stream Deck program may show one
-/// of them instead of the newest.
-pub fn rival_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
-    spare_of(profiles, true)
-}
-
-fn spare_of(profiles: &[ElgatoProfile], bound_only: bool) -> Vec<String> {
+/// The old profiles of every device that has some, in the order of [`PROFILE_DEVICES`]. Of the profiles named
+/// VerseKit on a device, the one in use is kept (bound to the game, else of the newest edition, else written last).
+/// Old is another one a plugin brought whose edition is not newer than the kept one's: a newer one and one the player
+/// made are never said to go. VerseKit never removes them itself.
+pub fn old_profiles(profiles: &[ElgatoProfile]) -> Vec<OldProfiles> {
     let ours: Vec<&ElgatoProfile> = profiles.iter().filter(|p| p.name.starts_with("VerseKit")).collect();
-    let mut spare = Vec::new();
     let mut devices: Vec<&str> = ours.iter().map(|p| p.device.as_str()).collect();
     devices.sort_unstable();
     devices.dedup();
+    let mut found = Vec::new();
     for device in devices {
         let here: Vec<&ElgatoProfile> = ours.iter().copied().filter(|p| p.device == device).collect();
-        let kept = here.iter().copied().max_by_key(|p| (bound_to_game(p), p.edition, p.changed));
-        spare.extend(
-            here.iter()
-                .filter(|p| !kept.is_some_and(|k| std::ptr::eq(k, **p)) && (!bound_only || bound_to_game(p)))
-                .map(|p| p.name.clone()),
-        );
+        let Some(kept) = here.iter().copied().max_by_key(|p| (bound_to_game(p), p.edition, p.changed)) else {
+            continue;
+        };
+        let mut old: Vec<&ElgatoProfile> = here
+            .iter()
+            .copied()
+            .filter(|p| !std::ptr::eq(*p, kept) && p.base.is_some() && p.edition <= kept.edition)
+            .collect();
+        old.sort_by(|a, b| a.name.cmp(&b.name));
+        let Some(base) = old.first().and_then(|p| p.base) else { continue };
+        found.push(OldProfiles {
+            device: device.to_string(),
+            base,
+            keep: kept.name.clone(),
+            old: old.iter().map(|p| p.name.clone()).collect(),
+            bound: old.iter().any(|p| bound_to_game(p)),
+        });
     }
-    spare.sort();
-    spare
+    found.sort_by_key(|d| PROFILE_DEVICES.iter().position(|(_, base, _)| *base == d.base));
+    found
 }
 
 /// The program file of a running process whose file is called `name` (small letters); `None` without one.
 #[cfg(windows)]
 pub(crate) fn running_program(name: &str) -> Option<String> {
+    crate::game_start::note_process_list();
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -1528,6 +1626,231 @@ pub fn plugin_file() -> Option<String> {
 /// The setting that remembers the version of the plugin file VerseKit opened once by itself after an update, so it
 /// does not open it again (the player may have declined it in the Stream Deck program).
 pub const SETTING_PLUGIN_OFFERED: &str = "streamdeck_plugin_angeboten";
+
+/// The setting with the last asking for the plugin file: the version it brought and when (`version|seconds`).
+pub const SETTING_PLUGIN_ASKED: &str = "streamdeck_plugin_gefragt";
+/// The setting with the askings for a shipped profile: `base|edition|seconds|who`, separated by `;`. `who` is
+/// [`BY_VERSEKIT`] or [`BY_PLUGIN`].
+pub const SETTING_PROFILE_ASKED: &str = "streamdeck_profil_gefragt";
+/// VerseKit opened the profile file.
+pub const BY_VERSEKIT: char = 'v';
+/// The plugin asked the Stream Deck program to install its profile.
+pub const BY_PLUGIN: char = 'p';
+/// How long an asking counts where the system cannot say when the Stream Deck program started.
+const ASK_HOLDS_UNKNOWN: u64 = 24 * 60 * 60;
+
+/// The running Stream Deck program. A question of it is open at most as long as it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppRun {
+    /// The system does not say.
+    Unknown,
+    /// It does not run: no question of it is open.
+    Off,
+    /// It runs since this time (seconds since 1970).
+    Since(u64),
+}
+
+/// The running Stream Deck program, as the list of processes says.
+pub fn app_run() -> AppRun {
+    #[cfg(windows)]
+    {
+        let Some(processes) = crate::edition::running_processes() else { return AppRun::Unknown };
+        let mut since: Option<u64> = None;
+        for process in processes.iter().filter(|p| p.name.eq_ignore_ascii_case("StreamDeck.exe")) {
+            let Some(at) = crate::telemetry::variable::process_start(process.pid) else { return AppRun::Unknown };
+            since = Some(since.map_or(at, |was| was.min(at)));
+        }
+        since.map_or(AppRun::Off, AppRun::Since)
+    }
+    #[cfg(not(windows))]
+    AppRun::Unknown
+}
+
+/// Whether a question asked at `at` can still be open.
+pub fn ask_still_open(at: u64, app: AppRun, now: u64) -> bool {
+    match app {
+        AppRun::Unknown => now.saturating_sub(at) < ASK_HOLDS_UNKNOWN,
+        AppRun::Off => false,
+        AppRun::Since(start) => start <= at,
+    }
+}
+
+/// Whether the question for the plugin file may still be open: it was asked, the installed plugin is still older
+/// than the one asked for (or there is none) and the Stream Deck program has run since.
+pub fn plugin_ask_open(paths: &crate::paths::Paths, installed: Option<&str>, app: AppRun, now: u64) -> bool {
+    let Some(record) = paths.setting(SETTING_PLUGIN_ASKED) else { return false };
+    let Some((version, at)) = record.split_once('|') else { return false };
+    let Ok(at) = at.parse::<u64>() else { return false };
+    installed.is_none_or(|installed| version_older(installed, version)) && ask_still_open(at, app, now)
+}
+
+/// The step for the plugin file of an installed plugin ([`plugin_step`]). `complete` is whether the installed
+/// plugin has every profile file that is needed: a damaged one is opened again whatever its version, and a question
+/// for it may then be open as for a missing plugin.
+pub fn plugin_step_now(
+    paths: &crate::paths::Paths,
+    installed: Option<&str>,
+    shipped: Option<&str>,
+    complete: bool,
+    again: bool,
+    app: AppRun,
+    now: u64,
+) -> PluginStep {
+    let installed = installed.filter(|_| complete);
+    plugin_step(installed, shipped, plugin_ask_open(paths, installed, app, now), again)
+}
+
+/// Keeps that the plugin file of `version` was opened now.
+pub fn note_plugin_ask(paths: &crate::paths::Paths, version: &str, now: u64) {
+    paths.set_setting(SETTING_PLUGIN_ASKED, crate::jsonio::Value::Str(format!("{version}|{now}")));
+}
+
+/// An asking for a shipped profile of one kind of device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileAsk {
+    pub base: &'static str,
+    pub edition: u32,
+    pub at: u64,
+    pub by: char,
+}
+
+fn profile_asks(paths: &crate::paths::Paths) -> Vec<ProfileAsk> {
+    let record = paths.setting(SETTING_PROFILE_ASKED).unwrap_or_default();
+    record
+        .split(';')
+        .filter_map(|entry| {
+            let mut parts = entry.split('|');
+            let name = parts.next()?;
+            let base = PROFILE_DEVICES.iter().map(|(_, base, _)| *base).find(|base| *base == name)?;
+            let edition = parts.next()?.parse().ok()?;
+            let at = parts.next()?.parse().ok()?;
+            let by = parts.next()?.chars().next()?;
+            Some(ProfileAsk { base, edition, at, by })
+        })
+        .collect()
+}
+
+/// The askings for a profile of this edition whose question may still be open.
+pub fn open_profile_asks(paths: &crate::paths::Paths, app: AppRun, now: u64) -> Vec<ProfileAsk> {
+    profile_asks(paths)
+        .into_iter()
+        .filter(|ask| ask.edition == PROFILE_EDITION && ask_still_open(ask.at, app, now))
+        .collect()
+}
+
+/// Keeps that the profile of this kind of device was asked for now; the last asking of a kind stands.
+pub fn note_profile_ask(paths: &crate::paths::Paths, base: &str, by: char, now: u64) {
+    let mut asks = profile_asks(paths);
+    let Some(base) = PROFILE_DEVICES.iter().map(|(_, b, _)| *b).find(|b| *b == base) else { return };
+    asks.retain(|ask| ask.base != base);
+    asks.push(ProfileAsk { base, edition: PROFILE_EDITION, at: now, by });
+    let text: Vec<String> = asks.iter().map(|a| format!("{}|{}|{}|{}", a.base, a.edition, a.at, a.by)).collect();
+    paths.set_setting(SETTING_PROFILE_ASKED, crate::jsonio::Value::Str(text.join(";")));
+}
+
+/// The version of the installed plugin, as its manifest says; `None` without one.
+pub fn installed_plugin_version(host: &crate::paths::Host) -> Option<String> {
+    let manifest = installed_profiles_folder(host)?.parent()?.join("manifest.json");
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    value["Version"].as_str().filter(|v| plausible_version(v)).map(String::from)
+}
+
+/// The field of the state with the kinds of device whose profile VerseKit opened and whose question may be open.
+pub const FIELD_PROFILE_ASKED: &str = "profil_gefragt";
+
+/// The kinds of device a state names in [`FIELD_PROFILE_ASKED`].
+pub fn profile_asked_of(state: &State) -> Vec<String> {
+    let list = state.get(FIELD_PROFILE_ASKED).and_then(Value::as_array);
+    list.map_or_else(Vec::new, |l| l.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+}
+
+/// The kind of device as its profile and the messages name it.
+pub fn device_label(base: &str) -> &str {
+    match base.strip_prefix("VerseKit-StreamDeck-").unwrap_or(base) {
+        "PlusXL" => "+ XL",
+        "Plus" => "+",
+        "MK2" => "MK.2",
+        other => other,
+    }
+}
+
+/// What a press that would open the plugin file does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginStep {
+    /// The installed plugin is at least the shipped one: only profiles are left.
+    Installed,
+    /// The question may still be open: say so; the next press opens the file again.
+    Waiting,
+    Open,
+}
+
+/// The step for the plugin file: `asked` is whether a question may be open ([`plugin_ask_open`]), `again` whether
+/// the player was told so and pressed once more.
+pub fn plugin_step(installed: Option<&str>, shipped: Option<&str>, asked: bool, again: bool) -> PluginStep {
+    match (installed, shipped) {
+        (Some(installed), Some(shipped)) if !version_older(installed, shipped) => PluginStep::Installed,
+        _ if asked && !again => PluginStep::Waiting,
+        _ => PluginStep::Open,
+    }
+}
+
+/// The kinds of device of a press for profiles, split by what happens to them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfilePlan {
+    pub open: Vec<&'static str>,
+    /// Held back: the question may still be open.
+    pub asked: Vec<&'static str>,
+    /// Held back: every device of this kind has the profile.
+    pub installed: Vec<&'static str>,
+}
+
+impl ProfilePlan {
+    /// What the next press has to name to open the held back ones after all.
+    pub fn held_key(&self) -> Option<String> {
+        let held: Vec<&str> = self.asked.iter().chain(&self.installed).copied().collect();
+        (!held.is_empty()).then(|| held.join("|"))
+    }
+}
+
+/// Which profile files a press opens. `again` is the [`ProfilePlan::held_key`] the player was told about.
+pub fn profile_plan(bases: &[&'static str], asked: &[&str], installed: &[&str], again: Option<&str>) -> ProfilePlan {
+    let mut plan = ProfilePlan::default();
+    for &base in bases {
+        if installed.contains(&base) {
+            plan.installed.push(base);
+        } else if asked.contains(&base) {
+            plan.asked.push(base);
+        } else {
+            plan.open.push(base);
+        }
+    }
+    if plan.held_key().is_some_and(|key| again == Some(key.as_str())) {
+        plan.open.append(&mut plan.asked);
+        plan.open.append(&mut plan.installed);
+    }
+    plan
+}
+
+/// The kinds of device among `devices` (their kinds as connected) of which every connected one has the profile of
+/// this edition.
+pub fn installed_bases(devices: &[u64], profiles: &[ElgatoProfile]) -> Vec<&'static str> {
+    PROFILE_DEVICES
+        .iter()
+        .filter(|(kind, base, _)| {
+            let connected = devices.iter().filter(|d| *d == kind).count();
+            let mut with: Vec<&str> = profiles
+                .iter()
+                .filter(|p| p.base == Some(*base) && p.edition >= PROFILE_EDITION)
+                .map(|p| p.device.as_str())
+                .collect();
+            with.sort_unstable();
+            with.dedup();
+            !with.is_empty() && with.len() >= connected
+        })
+        .map(|(_, base, _)| *base)
+        .collect()
+}
 
 /// The version a plugin file names in its manifest (`Version`); `None` for a file that is none.
 pub fn plugin_file_version(bytes: &[u8]) -> Option<String> {
@@ -1667,7 +1990,7 @@ pub enum Action {
     /// without VerseKit; drawn by the plugin, so it takes the colours the player chose.
     PageSwitch,
     /// A key that shows the CrimeStat from the telemetry of the game: the shield of the game with its stars and,
-    /// from level 1 on, "WANTED"; a press does nothing.
+    /// from level 1 on, "CS" and the level; a press does nothing.
     CrimeStat,
     /// A dial with tabs on its field: the player (name, CrimeStat, law, seat). Turning changes the tab, a tap on the
     /// field picks one, a press changes the view; it never sends a game action.
@@ -1689,6 +2012,9 @@ pub enum Action {
     VerseCard,
     /// A dial with tabs on its field: the body (all, oxygen, hunger and thirst, temperature).
     Vitals,
+    /// A key for a profile of the player: switches its device to the profile of the plugin, so the Stream Deck program
+    /// knows the profile to go back to; also without VerseKit, also as a step of a multi action.
+    OpenProfile,
 }
 
 impl Action {
@@ -1707,7 +2033,7 @@ impl Action {
         )
     }
 
-    pub const ALL: [Action; 38] = [
+    pub const ALL: [Action; 39] = [
         Action::Overlay,
         Action::Main,
         Action::RefineryScan,
@@ -1746,6 +2072,7 @@ impl Action {
         Action::Performance,
         Action::VerseCard,
         Action::Vitals,
+        Action::OpenProfile,
     ];
 
     /// The id in the commands and in the manifest.
@@ -1789,6 +2116,7 @@ impl Action {
             Action::Performance => "leistung",
             Action::VerseCard => "versekit_karte",
             Action::Vitals => "vitals",
+            Action::OpenProfile => "profil",
         }
     }
 
@@ -1847,6 +2175,7 @@ impl Action {
             Action::Performance => "activity",
             Action::VerseCard => "layout-dashboard",
             Action::Vitals => "heart-pulse",
+            Action::OpenProfile => "log-in",
         }
     }
 
@@ -1868,7 +2197,6 @@ impl Action {
 pub const PAGES: &[&str] = &[
     "hf_notizen",
     "hf_liste",
-    "hf_auftragslog",
     "hf_herstellung",
     "hf_bergbau",
     "hf_bergung",
@@ -1881,6 +2209,7 @@ pub const PAGES: &[&str] = &[
     "hf_staffellager",
     "s_ol_seite",
     "s_af_seite",
+    "hf_auftragslog",
     "hf_wikelo",
     "hf_auftraege_bt",
     "s_oa_seite",
@@ -2299,6 +2628,8 @@ pub enum Command {
     Devices(Vec<(String, String, Option<u64>)>),
     /// The settings page asks the plugin to offer the profile again, to one device or to all.
     OfferProfile(Option<String>),
+    /// The plugin asked the Stream Deck program to install its profile on this device.
+    ProfileAsked(String),
 }
 
 impl Command {
@@ -2329,6 +2660,7 @@ impl Command {
             Command::NumbersInUse(_) => "zahlen_melden".into(),
             Command::Devices(_) => "geraete_melden".into(),
             Command::OfferProfile(_) => "profil_anbieten".into(),
+            Command::ProfileAsked(_) => "profil_gefragt".into(),
         }
     }
 }
@@ -2459,6 +2791,9 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
             Some(Value::String(id)) if device_text(id) => Some(id.clone()),
             _ => return Err(Refusal::Json),
         }),
+        "profil_gefragt" => Command::ProfileAsked(
+            map.get("geraet").and_then(Value::as_str).filter(|t| device_text(t)).ok_or(Refusal::Json)?.to_string(),
+        ),
         "geraet" => {
             let hint = match map.get("hinweis") {
                 None | Some(Value::Null) => None,
@@ -2490,6 +2825,7 @@ pub fn command_body(command: &Command) -> String {
             "geraete": devices.iter().map(|(id, name, kind)| json!({"id": id, "name": name, "art": kind})).collect::<Vec<_>>(),
         }),
         Command::OfferProfile(device) => json!({"id": "profil_anbieten", "geraet": device}),
+        Command::ProfileAsked(device) => json!({"id": "profil_gefragt", "geraet": device}),
         other => json!({"id": other.limit_key()}),
     };
     value.to_string()
@@ -2541,6 +2877,25 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reward_is_the_amount_or_the_least_amount_or_nothing() {
+        use crate::contract_rewards::Reward;
+        use crate::language::Lang;
+        let state = |reward| {
+            let value = json!({"version": PROTOCOL, "rev": 1, FIELD_CONTRACT_REWARD: contract_reward_value(reward)});
+            State::parse(&value.to_string()).expect("state")
+        };
+        let exact = state(Some(Reward { amount: 12_000, approx: false }));
+        assert_eq!(contract_reward_text(&exact, Lang::De).as_deref(), Some("12.000 aUEC"));
+        assert_eq!(contract_reward_text(&exact, Lang::En).as_deref(), Some("12,000 aUEC"));
+        let least = state(Some(Reward { amount: 12_000, approx: true }));
+        assert_eq!(contract_reward_text(&least, Lang::De).as_deref(), Some("ca. 12.000 aUEC"));
+        assert_eq!(contract_reward_text(&least, Lang::En).as_deref(), Some("approx. 12,000 aUEC"));
+        for lang in [Lang::De, Lang::En] {
+            assert_eq!(contract_reward_text(&state(None), lang), None);
+        }
+    }
 
     const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -2597,33 +2952,63 @@ mod tests {
         std::fs::create_dir_all(v3.join("G.sdProfile")).expect("folder");
         let profiles = elgato_profiles(&[v3.clone(), root.join("ProfilesV2")]);
         assert_eq!(profiles.len(), 6, "{profiles:?}");
-        let spare = spare_profiles(&profiles);
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(spare, ["VerseKit Plus XL", "VerseKit Plus XL alt (26.11.)", "VerseKit Plus XL alt 2 (26.11.)"]);
-        // Without a binding to the game the newest stays.
-        let plain = |name: &str, changed| ElgatoProfile {
+        // None of them came with a plugin, so none is said to go.
+        assert_eq!(old_profiles(&profiles), []);
+    }
+
+    /// A profile as installed from the shipped one of `kind` in `edition`; edition 0: made by the player.
+    fn installed(name: &str, device: &str, kind: &str, edition: u32, bound: bool) -> ElgatoProfile {
+        let preconfigured =
+            if edition == 0 { String::new() } else { format!("profiles/VerseKit-StreamDeck-{kind}-DE-{edition}") };
+        ElgatoProfile {
             name: name.into(),
-            device: "d".into(),
-            app: String::new(),
-            changed,
-            edition: 0,
-            base: None,
-        };
-        // Two bound to the game: the one of the older edition is the rival, also when it was written later.
-        let bound = |name: &str, changed, edition| ElgatoProfile {
-            app: "C:/StarCitizen.exe".into(),
-            edition,
-            ..plain(name, changed)
-        };
-        let both = [bound("VerseKit Neo", 9, 6), bound("VerseKit Neo 5.13", 1, 7), plain("VerseKit Neo alt", 3)];
-        assert_eq!(rival_profiles(&both), ["VerseKit Neo"]);
-        assert_eq!(rival_profiles(&[bound("VerseKit Neo", 1, 7), plain("VerseKit Neo", 3)]), Vec::<String>::new());
-        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE-7"), 7);
-        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE"), 1);
-        assert_eq!(edition_of(""), 0);
-        assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2), plain("VerseKit Neo", 5)]), ["VerseKit Neo"]);
-        assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2)]), Vec::<String>::new(), "alone: nothing");
-        assert_eq!(spare_profiles(&[plain("Main", 2), plain("Main", 5)]), Vec::<String>::new(), "not of VerseKit");
+            device: device.into(),
+            app: if bound { "C:/StarCitizen.exe".into() } else { String::new() },
+            changed: 1,
+            edition: edition_of(&preconfigured),
+            base: base_of(&preconfigured),
+        }
+    }
+
+    /// Many editions on two devices, all bound to the game, the newest one named as a copy; a third device with one
+    /// profile has no line.
+    #[test]
+    fn old_profiles_are_listed_per_device_beside_the_one_to_keep() {
+        let mut profiles = vec![installed("VerseKit MK.2", "m", "MK2", 11, true)];
+        for edition in [8, 9, 10] {
+            profiles.push(installed(&format!("VerseKit + XL {edition}"), "x", "PlusXL", edition, true));
+        }
+        profiles.push(installed("VerseKit + XL 11 Kopie", "x", "PlusXL", 11, true));
+        for edition in [4, 5, 6, 8, 9, 10] {
+            profiles.push(installed(&format!("VerseKit Mobile {edition:02}"), "p", "Mobile", edition, true));
+        }
+        profiles.push(installed("VerseKit Mobile 11 Kopie", "p", "Mobile", 11, true));
+        let found = old_profiles(&profiles);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].base, found[0].keep.as_str()), ("VerseKit-StreamDeck-Mobile", "VerseKit Mobile 11 Kopie"));
+        assert_eq!(found[0].old.len(), 6, "{found:?}");
+        assert_eq!((found[1].base, found[1].keep.as_str()), ("VerseKit-StreamDeck-PlusXL", "VerseKit + XL 11 Kopie"));
+        assert_eq!(found[1].old, ["VerseKit + XL 10", "VerseKit + XL 8", "VerseKit + XL 9"]);
+        assert!(found.iter().all(|d| d.bound));
+    }
+
+    /// A newer edition is never said to go, also while only an old one is bound to the game; a profile the player
+    /// made or that no plugin brought is never said to go.
+    #[test]
+    fn a_newer_edition_and_a_profile_of_the_player_are_never_said_to_go() {
+        let old = installed("VerseKit Neo 8", "n", "Neo", 8, true);
+        let new = installed("VerseKit Neo 11", "n", "Neo", 11, false);
+        assert_eq!(old_profiles(&[old.clone(), new.clone()]), []);
+        let found = old_profiles(&[old, new, installed("VerseKit Neo 7", "n", "Neo", 7, false)]);
+        assert_eq!((found[0].keep.as_str(), found[0].old.clone()), ("VerseKit Neo 8", vec!["VerseKit Neo 7".into()]));
+        assert!(!found[0].bound, "the one that can go is not bound");
+        let own = installed("VerseKit mine", "n", "Neo", 0, true);
+        let new = installed("VerseKit Neo 11", "n", "Neo", 11, true);
+        assert_eq!(old_profiles(&[own.clone(), new.clone()]), []);
+        let found = old_profiles(&[own, new, installed("VerseKit Neo 9", "n", "Neo", 9, false)]);
+        assert_eq!(found[0].old, ["VerseKit Neo 9"]);
+        assert_eq!(found[0].keep, "VerseKit Neo 11");
     }
 
     /// A player with an older edition is told, one with the current one or with profiles of their own is not; a copy
@@ -2646,8 +3031,13 @@ mod tests {
         let xl = profile("VerseKit 5.13.0", "x", "profiles/VerseKit-StreamDeck-PlusXL-DE-8");
         let own = profile("VerseKit Mobile", "o", "");
         assert_eq!(outdated_profiles(&[old.clone(), xl.clone(), own.clone()], 8), ["VerseKit-StreamDeck-Mobile"]);
+        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE-7"), 7);
+        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE"), 1);
+        assert_eq!(edition_of(""), 0);
         assert!(outdated_profiles(&[old.clone(), copy.clone(), xl.clone(), own], 8).is_empty());
-        assert_eq!(rival_profiles(&[old, copy]), ["VerseKit Mobile"], "the copy of the new edition is kept");
+        let found = old_profiles(&[old, copy]);
+        assert_eq!(found[0].keep, "VerseKit Mobile Kopie", "the copy of the new edition is kept");
+        assert_eq!(found[0].old, ["VerseKit Mobile"]);
 
         let folder = crate::testdir::Dir::new("sd-profildateien");
         let base = ["VerseKit-StreamDeck-Mobile"];
@@ -2856,6 +3246,7 @@ mod tests {
             Command::Devices(Vec::new()),
             Command::OfferProfile(Some("A1".into())),
             Command::OfferProfile(None),
+            Command::ProfileAsked("A1".into()),
         ];
         for command in all {
             assert_eq!(parse_command(command_body(&command).as_bytes()), Ok(command.clone()), "{command:?}");
@@ -2873,6 +3264,97 @@ mod tests {
         for window in [MainWindow::Closed, MainWindow::Behind, MainWindow::Front] {
             assert_eq!(MainWindow::from_id(window.id()), Some(window));
         }
+    }
+
+    #[test]
+    fn a_question_is_open_only_while_the_program_that_asked_it_runs() {
+        assert!(ask_still_open(100, AppRun::Since(50), 100_000_000));
+        assert!(!ask_still_open(100, AppRun::Since(101), 200), "started anew");
+        assert!(!ask_still_open(100, AppRun::Off, 101));
+        assert!(ask_still_open(100, AppRun::Unknown, 200));
+        assert!(!ask_still_open(100, AppRun::Unknown, 100 + ASK_HOLDS_UNKNOWN));
+    }
+
+    #[test]
+    fn an_asking_for_the_plugin_and_for_profiles_is_kept_over_a_new_start() {
+        let root = crate::testdir::fresh("deck-gefragt");
+        let text = root.to_string_lossy().into_owned();
+        let env: [(&str, &str); 3] = [("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &text)];
+        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &env, &text).with_drives(&[]);
+        let paths = crate::paths::Paths::new(host);
+        let app = AppRun::Since(10);
+        assert!(!plugin_ask_open(&paths, Some("5.13.0.1"), app, 100), "nothing asked");
+        note_plugin_ask(&paths, "5.14.0.7", 100);
+        let again = crate::paths::Paths::new(paths.host.clone());
+        assert!(plugin_ask_open(&again, Some("5.13.0.1"), app, 200));
+        assert!(plugin_ask_open(&again, None, app, 200), "a first installation");
+        assert!(!plugin_ask_open(&again, Some("5.14.0.7"), app, 200), "confirmed");
+        assert!(!plugin_ask_open(&again, Some("5.15.0.1"), app, 200), "confirmed with a newer file");
+        assert!(!plugin_ask_open(&again, Some("5.13.0.1"), AppRun::Since(101), 200), "the program started anew");
+
+        note_profile_ask(&paths, "VerseKit-StreamDeck-Mobile", BY_PLUGIN, 100);
+        note_profile_ask(&paths, "VerseKit-StreamDeck-XL", BY_VERSEKIT, 100);
+        note_profile_ask(&paths, "VerseKit-StreamDeck-Mobile", BY_VERSEKIT, 120);
+        note_profile_ask(&paths, "not-a-device", BY_VERSEKIT, 120);
+        let kept = open_profile_asks(&again, app, 200);
+        let seen: Vec<(&str, u64, char)> = kept.iter().map(|a| (a.base, a.at, a.by)).collect();
+        assert_eq!(
+            seen,
+            [("VerseKit-StreamDeck-XL", 100, BY_VERSEKIT), ("VerseKit-StreamDeck-Mobile", 120, BY_VERSEKIT)]
+        );
+        assert!(open_profile_asks(&again, AppRun::Off, 200).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_plugin_that_lacks_a_profile_file_is_opened_again_and_not_asked_for_twice() {
+        let root = crate::testdir::fresh("deck-beschaedigt");
+        let text = root.to_string_lossy().into_owned();
+        let env: [(&str, &str); 3] = [("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &text)];
+        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &env, &text).with_drives(&[]);
+        let paths = crate::paths::Paths::new(host);
+        let (version, app) = (Some("5.14.0.7"), AppRun::Since(10));
+        let step = |complete, again| plugin_step_now(&paths, version, version, complete, again, app, 200);
+        assert_eq!(step(true, false), PluginStep::Installed);
+        assert_eq!(step(false, false), PluginStep::Open);
+        note_plugin_ask(&paths, "5.14.0.7", 100);
+        assert_eq!(step(false, false), PluginStep::Waiting, "the question may be open");
+        assert_eq!(step(false, true), PluginStep::Open);
+        assert_eq!(step(true, false), PluginStep::Installed);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_press_opens_no_question_twice_unless_pressed_once_more() {
+        assert_eq!(plugin_step(Some("5.14.0.7"), Some("5.14.0.7"), false, false), PluginStep::Installed);
+        assert_eq!(plugin_step(Some("5.13.0.1"), Some("5.14.0.7"), false, false), PluginStep::Open);
+        assert_eq!(plugin_step(None, Some("5.14.0.7"), true, false), PluginStep::Waiting);
+        assert_eq!(plugin_step(None, Some("5.14.0.7"), true, true), PluginStep::Open);
+        let (xl, mobile, neo) = ("VerseKit-StreamDeck-XL", "VerseKit-StreamDeck-Mobile", "VerseKit-StreamDeck-Neo");
+        let plan = profile_plan(&[xl, mobile, neo], &[mobile], &[neo], None);
+        assert_eq!((&plan.open[..], &plan.asked[..], &plan.installed[..]), (&[xl][..], &[mobile][..], &[neo][..]));
+        let key = plan.held_key().expect("held");
+        let again = profile_plan(&[xl, mobile, neo], &[xl, mobile], &[neo], Some(&key));
+        assert_eq!(again.asked, [xl, mobile], "another set of held ones: told anew");
+        let again = profile_plan(&[mobile, neo], &[mobile], &[neo], Some(&key));
+        assert_eq!(again.open, [mobile, neo]);
+    }
+
+    #[test]
+    fn a_kind_of_device_counts_as_installed_when_every_one_of_it_has_the_profile() {
+        let profile = |device: &str, edition| ElgatoProfile {
+            name: String::new(),
+            device: device.into(),
+            app: String::new(),
+            changed: 0,
+            edition,
+            base: Some("VerseKit-StreamDeck-XL"),
+        };
+        let one = [profile("a", PROFILE_EDITION)];
+        assert_eq!(installed_bases(&[2], &one), ["VerseKit-StreamDeck-XL"]);
+        assert!(installed_bases(&[2, 2], &one).is_empty(), "the second one has none");
+        assert!(installed_bases(&[2], &[profile("a", PROFILE_EDITION - 1)]).is_empty());
+        assert!(installed_bases(&[2], &[]).is_empty());
     }
 
     #[test]

@@ -381,8 +381,20 @@ pub fn taken_over(bytes: &[u8]) -> Vec<Material> {
         .collect()
 }
 
-/// `'Die Einheit sucht: 40 SCU Agricium (ab Q 650) · …'` for at most three of `lines`, empty without any. Pieces are
-/// counted whole, everything else in SCU as Python's `%g` with a decimal comma.
+/// Is a wanted amount counted in pieces?
+pub fn is_piece(unit: &str) -> bool {
+    unit.eq_ignore_ascii_case("PIECE")
+}
+
+/// A wanted amount as `(number, unit)`: pieces whole, everything else in SCU with up to three places. The one
+/// way of the page, the tile of the overview and the overlay.
+pub fn quantity(lang: crate::language::Lang, amount: f64, unit: &str) -> (String, String) {
+    let piece = is_piece(unit);
+    let number = crate::formats::amount(lang, if piece { amount.trunc() } else { amount }, "");
+    (number, crate::formats::unit_word(lang, piece))
+}
+
+/// `'Die Einheit sucht: 40 SCU Agricium (ab Q 650) · …'` for at most three of `lines`, empty without any.
 pub fn overlay_line(lines: &[Material]) -> String {
     use crate::language::{self, Arg};
     if lines.is_empty() {
@@ -392,12 +404,7 @@ pub fn overlay_line(lines: &[Material]) -> String {
         .iter()
         .take(3)
         .map(|line| {
-            let piece = line.unit.to_uppercase() == "PIECE";
-            let (amount, unit) = if piece {
-                ((line.amount.trunc() as i64).to_string(), language::t("s_lg_stueck"))
-            } else {
-                (language::py_g(line.amount, false).replace('.', ","), "SCU".to_string())
-            };
+            let (amount, unit) = quantity(language::current(), line.amount, &line.unit);
             let mut text = format!("{amount} {unit} {}", line.name);
             if line.min_quality != 0 {
                 let quality = language::tf("s_bd_ab_q", &[("0", Arg::from(line.min_quality))]);

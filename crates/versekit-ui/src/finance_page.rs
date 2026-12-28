@@ -50,8 +50,9 @@ use versekit_core::{contract_rewards, errors, mission_log, playtime, streamer, t
 
 use crate::book_view::{self, Ledger};
 use crate::layout::GAP;
+use crate::scrolling;
 use crate::statistics_page::{
-    Cell, TILE_MIN, completed_contracts, moment, notes, section, signed_money, small, table, tile, tiles,
+    Cell, TILE_MIN, completed_contracts, moment, notes, section, signed_money, small, table, table_pinned, tile, tiles,
 };
 use crate::widgets::{self, ButtonKind};
 
@@ -86,6 +87,8 @@ pub struct Data {
     /// The sales among the lines of the statement, with the names of the goods, items and places: the tables of the
     /// sales by good and by place of the period are grouped from them.
     pub sales: Vec<Entry>,
+    /// Every booking of the journal and the contracts, with those names: what a result is made of.
+    pub bookings: Vec<Entry>,
 }
 
 /// The sales among the bookings: what the tables by good and by place group.
@@ -110,7 +113,7 @@ impl Data {
         let ledger = if book.is_empty() {
             Ledger::default()
         } else {
-            let ledger = Ledger::new(book, lines).with_log(span_starts(&spans), spans.clone());
+            let ledger = Ledger::new(book, lines.clone()).with_log(span_starts(&spans), spans.clone());
             // The changes downwards without a booking: the logs written then are read for a ship brought out.
             let open = ledger.open(now_seconds());
             if open.is_empty() {
@@ -122,7 +125,19 @@ impl Data {
             }
         };
         let adopts = paths.setting_bool(telemetry::SETTING, true);
-        Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off, adopts, ledger, sales }
+        Data {
+            now: now_seconds(),
+            sessions,
+            contracts,
+            spans,
+            counts,
+            account,
+            journal_off,
+            adopts,
+            ledger,
+            sales,
+            bookings: lines,
+        }
     }
 
     /// Made-up numbers for the sample page: nothing of the user's.
@@ -217,8 +232,21 @@ impl Data {
         let account = account_of(&counts, &[], &sessions, &contracts, &items, &Places::default());
         let lines = bookings_of(&sessions, &contracts, &items, &Places::default());
         let sales = sold(&lines);
-        let ledger = Ledger::new(telemetry_book::sample::book(now), lines).with_log(span_starts(&spans), spans.clone());
-        Data { now, sessions, contracts, spans, counts, account, adopts: true, journal_off: false, ledger, sales }
+        let ledger =
+            Ledger::new(telemetry_book::sample::book(now), lines.clone()).with_log(span_starts(&spans), spans.clone());
+        Data {
+            now,
+            sessions,
+            contracts,
+            spans,
+            counts,
+            account,
+            adopts: true,
+            journal_off: false,
+            ledger,
+            sales,
+            bookings: lines,
+        }
     }
 }
 
@@ -261,8 +289,8 @@ pub fn balance_of(paths: &Paths) -> Option<f64> {
 }
 
 /// The contracts completed in the mission log, each with the reward the catalog states for its title.
-fn contracts_of(paths: &Paths) -> Vec<finance::Contract> {
-    completed_contracts(&mission_log::load(paths), &contract_rewards::Rewards::load_kept(paths))
+pub(crate) fn contracts_of(paths: &Paths) -> Vec<finance::Contract> {
+    completed_contracts(&mission_log::load_own(paths), &contract_rewards::Rewards::load_kept(paths))
 }
 
 /// The moment of the sample page: 2026-11-21 12:00 UTC.
@@ -514,6 +542,13 @@ fn about(text: String) -> String {
     tf("s_lj_ca", &[("0", Arg::from(text))])
 }
 
+/// A result as every display writes it: with its sign, "ca." where it is only about right, covered in the streamer
+/// mode.
+pub(crate) fn result_text(lang: language::Lang, result: f64, rough: bool) -> String {
+    let shown = if streamer::active() { streamer::placeholder() } else { signed_money(lang, result) };
+    if rough { language::tf_in(lang, "s_lj_ca", &[("0", Arg::from(shown))]) } else { shown }
+}
+
 fn period_name(period: Period) -> String {
     t(match period {
         Period::Today => "s_fi_zeitraum_heute",
@@ -589,25 +624,17 @@ fn glance_now(paths: &Paths, lang: language::Lang) -> (String, Vec<String>) {
     let (Some(balance), Some(last)) = (account.balance(), counts.last()) else {
         return (language::t_in(lang, "s_fi_konto_leer"), Vec::new());
     };
-    let shown = |value: f64, plus: bool| {
-        if streamer::active() {
-            streamer::placeholder()
-        } else if plus {
-            signed_money(lang, value)
-        } else {
-            formats::money(lang, value)
-        }
+    let shown = |value: f64| {
+        if streamer::active() { streamer::placeholder() } else { formats::money(lang, value) }
     };
-    let now = now_seconds();
-    let ask = Ask { period: Period::Today, now, sessions: &[], custom: None };
-    let today = finance::windows(&ask, &finance::local_offset).map_or(0.0, |(window, ..)| {
-        finance::totals(&sessions, &contracts, window).with_telemetry(&account.entries, window).result()
-    });
+    let today = finance::today_totals(now_seconds(), &finance::local_offset, &sessions, &contracts, &account.entries)
+        .unwrap_or_default();
+    let today = result_text(lang, today.result(), today.result_is_rough());
     let one = |key: &str, text: String| language::tf_in(lang, key, &[("0", Arg::from(text))]);
     (
-        one("s_fi_karte_konto", shown(balance, false)),
+        one("s_fi_karte_konto", shown(balance)),
         vec![
-            one("s_fi_karte_heute", shown(today, true)),
+            one("s_fi_karte_heute", today),
             one(if last.telemetry { "s_fi_karte_stand_tm" } else { "s_fi_karte_stand" }, stamp(lang, last.time)),
         ],
     )
@@ -693,22 +720,34 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut FinanceState) {
     }
     account_section(ui, scheme, state, &data);
     section(ui, scheme, &t("s_fi_auswertung"), "");
-    periods(ui, scheme, state);
-    if state.period == Period::Custom {
-        custom_fields(ui, scheme, state);
-    }
-    let chosen = custom_days(&state.from, &state.to);
-    let view = view(&data, state.period, chosen);
-    match &view {
-        Some(view) => figures(ui, scheme, &data, view),
-        None => {
-            ui.add_space(GAP);
-            let key = if state.period == Period::Session { "s_fi_keine_sitzung" } else { "s_fi_frei_leer" };
-            widgets::empty_state(ui, scheme, "clock", &t(key));
-        }
-    }
-    let window = view.as_ref().map_or_else(book_view::everything, |v| v.window);
-    book_view::ledger_section(ui, scheme, &data.ledger, window, &mut state.ledger_shown, &booking_text);
+    // The period stays at the top while the figures and the books of it scroll.
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "finance-period",
+        scheme.bg,
+        state,
+        |ui, state| {
+            periods(ui, scheme, state);
+            if state.period == Period::Custom {
+                custom_fields(ui, scheme, state);
+            }
+        },
+        |ui, state, ()| {
+            let chosen = custom_days(&state.from, &state.to);
+            let view = view(&data, state.period, chosen);
+            match &view {
+                Some(view) => figures(ui, scheme, &data, view),
+                None => {
+                    ui.add_space(GAP);
+                    let key = if state.period == Period::Session { "s_fi_keine_sitzung" } else { "s_fi_frei_leer" };
+                    widgets::empty_state(ui, scheme, "clock", &t(key));
+                }
+            }
+            let window = view.as_ref().map_or_else(book_view::everything, |v| v.window);
+            book_view::ledger_section(ui, scheme, &data.ledger, window, &mut state.ledger_shown, &booking_text);
+        },
+    );
     notes(ui, scheme, "s_fi_hinweis");
 }
 
@@ -781,15 +820,15 @@ fn figures(ui: &mut Ui, scheme: &Scheme, data: &Data, view: &View) {
     };
     let result = now.result();
     // Goods bought only as a request in the log: the spending and the result stand as "ca.".
-    let roughly = |text: String| if now.spent_requested() > 0.0 { about(text) } else { text };
-    let result_text = roughly(signed(result));
+    let roughly = |text: String| if now.result_is_rough() { about(text) } else { text };
+    let shown_result = result_text(lang, result, now.result_is_rough());
     let per_hour = finance::per_hour(now.income(), view.play);
     let per_hour_before = per_hour
         .map_or_else(|| t("s_fi_zu_kurz"), |_| tf("s_fi_spielzeit", &[("0", Arg::from(playtime::as_text(view.play)))]));
     let cards = [
         tile(t("s_fi_einnahmen"), money(now.income()), versus(now.income(), before.income())),
         tile(t("s_fi_ausgaben"), roughly(money(now.spent())), versus(now.spent(), before.spent())),
-        tile(t("s_fi_ergebnis"), result_text, versus(result, before.result())),
+        tile(t("s_fi_ergebnis"), shown_result, versus(result, before.result())),
         tile(t("s_fi_pro_stunde"), per_hour.map_or_else(|| NONE.to_string(), money), per_hour_before),
     ];
     let wide = ui.available_width() >= 4.0 * TILE_MIN + 3.0 * GAP;
@@ -847,7 +886,7 @@ fn sales_table(ui: &mut Ui, scheme: &Scheme, shares: &[finance::Share], split: S
         })
         .collect();
     let headers = [t(column), t("s_fi_k_betrag"), t("s_lj_spalte_verkaeufe")];
-    table(ui, id, &headers, &rows, &[false, true, true]);
+    table_pinned(ui, scheme, id, &headers, &rows, &[false, true, true]);
 }
 
 /// The table by source: income, spending and how many deals.
@@ -1076,6 +1115,13 @@ pub fn booking_text(entry: &Entry) -> String {
         },
         Booking::ItemSold => tf("s_fi_b_verkauf", &[("0", Arg::from(with_count(named("s_fi_b_gegenstand"))))]),
         Booking::ItemBought => tf("s_fi_b_kauf", &[("0", Arg::from(with_count(named("s_fi_b_gegenstand"))))]),
+        Booking::GoodsSold if entry.quantity == 0 => {
+            let name = Arg::from(named("s_fi_b_ware"));
+            match &entry.place {
+                Some(place) => tf("s_fi_b_ware_ohne_menge_ort", &[("0", name), ("1", Arg::from(place.clone()))]),
+                None => tf("s_fi_b_ware_ohne_menge", &[("0", name)]),
+            }
+        }
         Booking::GoodsSold | Booking::GoodsBought => {
             let (name, scu) = (named("s_fi_b_ware"), Arg::from(entry.quantity));
             let (with_place, without) = if entry.kind == Booking::GoodsSold {
@@ -1126,7 +1172,7 @@ fn statement(ui: &mut Ui, scheme: &Scheme, state: &mut FinanceState, account: &A
         })
         .collect();
     let headers = [t("s_fi_k_buchung"), t("s_fi_k_betrag"), t("s_fi_k_stand")];
-    table(ui, "finanzen-auszug", &headers, &rows, &[false, true, true]);
+    table_pinned(ui, scheme, "finanzen-auszug", &headers, &rows, &[false, true, true]);
     let left = account.entries.len().saturating_sub(state.shown);
     if left > 0 {
         ui.add_space(4.0);

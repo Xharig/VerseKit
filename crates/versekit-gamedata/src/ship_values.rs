@@ -27,7 +27,7 @@
 //! - SCM speed: `IFCSParams.scmSpeed` of the flight controller the ship has at the factory
 //!   (`Controller_Flight_AEGS_Gladius`: 226 m/s).
 //! - cargo: `cargoScu` of the ship in the catalog p4kx builds; left out where p4kx could not read every cargo grid
-//!   (`cargoGridsWithIssue` above 0), since the sum is then too low.
+//!   (`cargoGridsWithIssue` above 0, the grids of a fabricator not counted), since the sum is then too low.
 //! - shield: `SCItemShieldEmitterParams.FaceType` of the shield controller in the loadout of the ship
 //!   (`Controller_Shield_RSI_Meteor` at `hardpoint_controller_shield`: `Bubble`).
 
@@ -128,7 +128,7 @@ impl ShipValues {
     /// ship has at the factory. `outside` is the cargo space of the ship beyond its cargo grids that was counted
     /// (`ship_slots::cargo_outside_grids`: the mining pods), `Some(0.0)` for a ship without any, and `None` for a ship
     /// with cargo space that cannot be counted: no `fracht` then. `fabricator_grids` is how many of its cargo grids
-    /// sit at a fabricator port; they are neither cargo space nor unreadable grids.
+    /// belong to a fabricator or a crafting bench; they are neither cargo space nor unreadable grids.
     pub fn of(
         &self,
         ship: &Json,
@@ -218,7 +218,7 @@ fn known_cargo(class: &str) -> Option<f64> {
 
 /// What a `ResourceContainer` capacity holds in SCU: in standard (`standardCargoUnits`), centi (`centiSCU`) or micro
 /// (`microSCU`) cargo units, as the cargo grids of p4kx are read; `None` for anything else.
-fn container_scu(capacity: Option<&p4kx_dataforge::StructValue<'_>>) -> Option<f64> {
+pub(crate) fn container_scu(capacity: Option<&p4kx_dataforge::StructValue<'_>>) -> Option<f64> {
     let (field, divisor) = match capacity?.type_name() {
         "SStandardCargoUnit" => ("standardCargoUnits", 1.0),
         "SCentiCargoUnit" => ("centiSCU", 100.0),

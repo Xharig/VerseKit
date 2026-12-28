@@ -34,6 +34,8 @@ pub(crate) const REPUTATION_RECORDS: &str = "libs/foundry/records/reputation/";
 /// stored thresholds do not fit `game_version`, and not while the game runs (the old ones stay until the next
 /// time); a failed reading goes to the error log and keeps the old ones.
 pub fn refresh(paths: &versekit_core::paths::Paths, game_version: &str) -> usize {
+    // The thresholds are read from the archive of the channel followed now and kept with it.
+    let paths = &paths.holding_channel();
     versekit_core::injection::ranks::refresh(paths, game_version, &|| {
         if !versekit_core::archive_lock::may_read(paths) {
             return None;

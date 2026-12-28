@@ -392,8 +392,8 @@ mod tests {
         let (shown, _) = mining(&context(), &mut state, 900.0);
         let series = format!(
             "{}   {}",
-            tf("s_bg_sig_vielfach", &[("0", Arg::from(1)), ("1", Arg::from("3170"))]),
-            tf("s_bg_sig_vielfach", &[("0", Arg::from(2)), ("1", Arg::from("6340"))])
+            tf("s_bg_sig_vielfach", &[("0", Arg::from(1)), ("1", Arg::from("3.170"))]),
+            tf("s_bg_sig_vielfach", &[("0", Arg::from(2)), ("1", Arg::from("6.340"))])
         );
         assert!(shown.contains(&series), "{shown:?}");
     }
@@ -604,7 +604,7 @@ mod tests {
         // The reading of the other page, held back in its first question.
         let cache = paths.app_file(values_store::CACHE_FILE);
         let other = values_store::start(None, &cache, supply.clone()).rebuild.expect("due").spawn().expect("thread");
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while supply.asked() < 1 && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -613,7 +613,7 @@ mod tests {
         assert!(!state.methods_asked, "the page did not count its wish as met");
         // The other one is over and left no file: the page asks once for its own.
         supply.hold.store(false, std::sync::atomic::Ordering::SeqCst);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while !matches!(other.poll(), values_store::Progress::Done(_)) && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -642,7 +642,7 @@ mod tests {
         assert!(shown.contains(&t("s_rm_kopf")), "{shown:?}");
         // The tests never ask the net: the fetch ends at once and says so.
         state.start_fetch(&ctx);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while state.fetching() && std::time::Instant::now() < end {
             state.poll_fetch();
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1064,7 +1064,7 @@ mod tests {
             );
         harness.run_steps(3);
         assert!(harness.query_by_label("Titanium (Ore)").is_some(), "the table");
-        assert!(harness.query_by_label("17080").is_some(), "four chunks of titanium");
+        assert!(harness.query_by_label("17.080").is_some(), "four chunks of titanium");
         let top = |harness: &Harness<'_, MiningState>, name: &str| harness.get_by_label(name).rect().top();
         assert!(top(&harness, "Gold (Ore)") < top(&harness, "Titanium (Ore)"), "by name at first");
         harness.get_by_label("1×").click();
@@ -1099,7 +1099,7 @@ mod tests {
         assert!(rows[0].contains(name.center()), "the row of titanium");
         let cells = outlined(&harness, CELL_OUTLINE);
         assert_eq!(cells.len(), 1, "one cell is filled");
-        assert!(cells[0].contains(harness.get_by_label("8540").rect().center()), "the cell of two chunks");
+        assert!(cells[0].contains(harness.get_by_label("8.540").rect().center()), "the cell of two chunks");
         harness.state_mut().table.search = "gold".to_string();
         harness.run_steps(3);
         assert!(harness.query_by_label("Gold (Ore)").is_some() && harness.query_by_label("Titanium (Ore)").is_none());

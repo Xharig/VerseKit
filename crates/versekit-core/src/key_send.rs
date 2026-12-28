@@ -343,6 +343,7 @@ mod windows_system {
     /// the process list cannot be read or no process of the game can be asked; `Some(false)` where every one that
     /// can be asked runs without.
     pub(super) fn game_process_elevated() -> Option<bool> {
+        crate::game_start::note_process_list();
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,

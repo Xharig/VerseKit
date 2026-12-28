@@ -29,7 +29,7 @@ crafting_page/plan.rs	RichText::new(&line.name).color(color(scheme.sub))
 crafting_page/plan.rs	sub(scheme, tf("s_p9_gestrichen", &[("0", Arg::from(note.name.as_str()))]))
 
 # A sentence of a dialog that asks something: a link would leave the question.
-stock_page/book_tab.rs	tf("s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))])
+stock_page/book_tab.rs	tf( "s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))], )
 
 # The place of a storage in the block that fills it: no page opens a storage.
 stock_page/fill_block.rs	RichText::new(&name).strong()
@@ -78,5 +78,15 @@ overlay.rs	RichText::new(&tile.name).small().color(color(s.sub))
 overlay.rs	RichText::new(name).color(color(name_color))
 overlay.rs	RichText::new(name).small().color(color(tone))
 
-# The label of a field of a changed game value (such as the speed): no ship, item or place to open.
-patch_changes_page.rs	RichText::new(name).small().color(color(scheme.sub))
+# Numbers and the rank of a contract in the contract finder, not its name.
+contract_finder_page.rs	gain_cell(contract)
+contract_finder_page.rs	prominent(cell, rank_cell(contract))
+contract_finder_page.rs	reward_cell(contract)
+
+# Several names glued into one line of text. None of them can lead anywhere as written; each line waits for
+# links of its own.
+crafting_page/plan.rs	RichText::new(tf("s_fg_pl_fehlt", &[("0", Arg::from(names.join(" · ")))])) .color(color(scheme.gold)),
+hangar_loaners.rs	RichText::new(tf(key, &[("namen", Arg::from(names.join(", ")))])).color(color(scheme.gold))
+shopping_page.rs	sub(scheme, names.join(" · "))
+shopping_page.rs	sub(scheme, where_text.clone())
+wikelo_page.rs	format!( "{} % · {}", share.replace('.', &formats::decimal_mark(language::current()).to_string()), names.join(", ") )

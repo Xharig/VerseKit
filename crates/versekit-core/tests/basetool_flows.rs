@@ -228,6 +228,251 @@ fn token(access: &str, refresh: &str, expires: u32) -> String {
     )
 }
 
+/// The catalog rights stand in the discovery document before they are released for this client: the login is
+/// refused with them and goes through without them.
+#[test]
+fn a_login_refused_for_a_catalog_right_asks_again_without_it() {
+    let issuer_holder = Arc::new(Mutex::new(String::new()));
+    let issuer_for = issuer_holder.clone();
+    let fake = serve(Box::new(move |seen| {
+        let issuer = issuer_for.lock().expect("issuer").clone();
+        match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", p) if p.ends_with("/.well-known/openid-configuration") => reply(
+                200,
+                &format!(
+                    r#"{{"issuer": "{issuer}", "device_authorization_endpoint": "{issuer}/device/auth",
+                        "token_endpoint": "{issuer}/token"}}"#
+                ),
+            ),
+            ("POST", p) if p.ends_with("/device/auth") => {
+                if seen.form().get("scope").is_some_and(|s| s.contains("exchange.catalog.")) {
+                    return reply(400, r#"{"error": "invalid_scope"}"#);
+                }
+                reply(200, r#"{"device_code": "dev-2", "user_code": "ABCD-EFGH", "interval": 5, "expires_in": 600}"#)
+            }
+            _ => reply(404, "{}"),
+        }
+    }));
+    *issuer_holder.lock().expect("issuer") = fake.issuer();
+    let conn = fake.connection(Arc::new(MemorySecrets::default()));
+    let wanted = vec!["exchange.stock.read".to_string(), "exchange.catalog.items.read".to_string()];
+    let login = conn.start_login(&wanted).expect("login");
+    assert_eq!(login.scopes, ["exchange.connect", "exchange.stock.read", "offline_access"]);
+    let asked = fake.seen().iter().filter(|s| s.path.ends_with("/device/auth")).count();
+    assert_eq!(asked, 2);
+}
+
+/// The right to plan and the five others.
+const ROUTES: [&str; 6] = [
+    "exchange.traderoutes.plan",
+    "exchange.traderoutes.read",
+    "exchange.traderoutes.write",
+    "exchange.traderoutes.fly",
+    "exchange.stopratings.read",
+    "exchange.stopratings.write",
+];
+
+/// A Basetool whose device endpoint answers a request with these rights with this error, `None` for a code. The
+/// stored connection has the rights of [`token`].
+fn routes_double(answer: fn(&[&str]) -> Option<(u16, &'static str)>) -> (Fake, Connection) {
+    let issuer_holder = Arc::new(Mutex::new(String::new()));
+    let issuer_for = issuer_holder.clone();
+    let fake = serve(Box::new(move |seen| {
+        let issuer = issuer_for.lock().expect("issuer").clone();
+        match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", p) if p.ends_with("/.well-known/openid-configuration") => reply(
+                200,
+                &format!(
+                    r#"{{"issuer": "{issuer}", "device_authorization_endpoint": "{issuer}/device/auth",
+                        "token_endpoint": "{issuer}/token"}}"#
+                ),
+            ),
+            ("POST", p) if p.ends_with("/token") => reply(200, &token("A1", "R1", 300)),
+            ("POST", p) if p.ends_with("/device/auth") => {
+                let scope = seen.form().get("scope").cloned().unwrap_or_default();
+                match answer(&scope.split(' ').collect::<Vec<_>>()) {
+                    Some((status, code)) => reply(status, &format!(r#"{{"error": "{code}"}}"#)),
+                    None => reply(
+                        200,
+                        r#"{"device_code": "dev-3", "user_code": "ABCD-EFGH", "interval": 5, "expires_in": 600}"#,
+                    ),
+                }
+            }
+            _ => reply(200, "{}"),
+        }
+    }));
+    *issuer_holder.lock().expect("issuer") = fake.issuer();
+    let secrets = Arc::new(MemorySecrets::default());
+    secrets.save(REFRESH_SECRET, "R0").expect("save");
+    let conn = fake.connection(secrets);
+    (fake, conn)
+}
+
+/// The rights of every device request so far.
+fn device_requests(fake: &Fake) -> Vec<String> {
+    let all = fake.seen();
+    all.iter().filter(|s| s.path.ends_with("/device/auth")).map(|s| s.form()["scope"].clone()).collect()
+}
+
+/// A login is the request it was before there were trade routes, with every switch on and also when somebody names
+/// their rights: nothing about them can keep anybody from connecting.
+#[test]
+fn a_login_never_asks_for_the_trade_routes() {
+    use versekit_core::basetool::scopes::{is_route, wanted_scopes};
+    let every = wanted_scopes(&|_: &str| true);
+    assert!(!every.iter().any(|right| is_route(right)), "{every:?}");
+    // The request of version 5.13 with everything on, word for word.
+    let before = "exchange.connect exchange.blueprints.read exchange.blueprints.write exchange.stock.read \
+                  exchange.stock.write exchange.hangar.read exchange.hangar.write exchange.demand.read \
+                  exchange.orgstock.read exchange.refinery.read exchange.refinery.write exchange.bank.read \
+                  exchange.orgunits.read exchange.demand.details exchange.orgstock.details exchange.orgstock.write \
+                  exchange.bank.request exchange.bank.queue exchange.joborders.read \
+                  exchange.catalog.blueprints.read exchange.catalog.commodities.read exchange.catalog.items.read \
+                  exchange.catalog.starmap.read exchange.catalog.ships.read offline_access";
+    let (fake, conn) = routes_double(|asked| {
+        asked.iter().any(|s| s.contains("traderoutes") || s.contains("stopratings")).then_some((400, "invalid_scope"))
+    });
+    conn.start_login(&every).expect("login");
+    let mut named = every.clone();
+    named.extend(ROUTES.iter().map(|s| (*s).to_string()));
+    conn.start_login(&named).expect("login");
+    assert_eq!(device_requests(&fake), [before, before]);
+}
+
+/// The step of the trade routes: the rights there are, and theirs on top, in one request.
+#[test]
+fn the_step_for_the_trade_routes_keeps_the_rights_there_are() {
+    let (fake, conn) = routes_double(|_| None);
+    let found = conn.start_routes_login().expect("a code");
+    assert!(found.login.is_some() && found.refused.is_empty());
+    let asked = format!("exchange.connect exchange.orgstock.read {} offline_access", ROUTES.join(" "));
+    assert_eq!(device_requests(&fake), [asked]);
+}
+
+/// The Basetool has not released the right to plan: that is known for certain once the same request without it goes
+/// through, whatever the error is called; the connection stands.
+#[test]
+fn a_refused_right_to_plan_is_known_for_certain() {
+    for refuse in [
+        |asked: &[&str]| asked.contains(&"exchange.traderoutes.plan").then_some((400, "invalid_scope")),
+        |asked: &[&str]| asked.contains(&"exchange.traderoutes.plan").then_some((403, "something_else")),
+    ] {
+        let (fake, conn) = routes_double(refuse);
+        let found = conn.start_routes_login().expect("known");
+        assert!(found.login.is_none());
+        assert_eq!(found.refused, ["exchange.traderoutes.plan"]);
+        assert_eq!(device_requests(&fake).len(), 3, "all, this one, none of them");
+        assert!(conn.connected());
+        conn.service_document().expect("the connection works on");
+    }
+}
+
+/// Everything is turned down, also what the connection has already: that says nothing about the trade routes.
+#[test]
+fn a_general_refusal_is_no_refusal_of_a_right() {
+    let (_fake, conn) = routes_double(|_| Some((400, "invalid_client")));
+    assert_eq!(conn.start_routes_login().expect_err("unclear").code, "invalid_client");
+    assert!(conn.connected());
+}
+
+/// Released one by one: the released ones are asked for, the others are named as refused.
+#[test]
+fn the_step_takes_the_released_rights() {
+    let (_fake, conn) = routes_double(|asked| {
+        asked.iter().any(|s| s.contains("stopratings") || s.ends_with("routes.write")).then_some((400, "invalid_scope"))
+    });
+    let found = conn.start_routes_login().expect("known");
+    assert_eq!(
+        found.login.expect("a code").scopes,
+        [
+            "exchange.connect",
+            "exchange.orgstock.read",
+            "exchange.traderoutes.plan",
+            "exchange.traderoutes.read",
+            "exchange.traderoutes.fly",
+            "offline_access"
+        ]
+    );
+    assert_eq!(found.refused, ["exchange.traderoutes.write", "exchange.stopratings.read"]);
+}
+
+/// A limit or a fault while asking says nothing about a right: it is not named as refused.
+#[test]
+fn a_limit_while_asking_is_no_refusal() {
+    // At once.
+    let (_fake, conn) = routes_double(|_| Some((429, "slow_down")));
+    assert_eq!(conn.start_routes_login().expect_err("unclear").status, 429);
+    // At the right to plan, after all together were refused.
+    let (_fake, conn) = routes_double(|asked| match asked.len() {
+        9 => Some((400, "invalid_scope")),
+        _ => Some((503, "temporarily_unavailable")),
+    });
+    assert_eq!(conn.start_routes_login().expect_err("unclear").status, 503);
+    assert!(conn.connected());
+    // Later: what went through counts, the rest stays open.
+    let (_fake, conn) = routes_double(|asked| match asked.len() {
+        9 => Some((400, "invalid_scope")),
+        4 => None,
+        _ => Some((429, "slow_down")),
+    });
+    let found = conn.start_routes_login().expect("a code");
+    assert!(found.login.is_some() && found.refused.is_empty(), "{:?}", found.refused);
+}
+
+/// A stored connection renews its token without naming a right: a new VerseKit with new rights asks nobody anew.
+#[test]
+fn renewing_names_no_rights() {
+    let issuer_holder = Arc::new(Mutex::new(String::new()));
+    let issuer_for = issuer_holder.clone();
+    let fake = serve(Box::new(move |seen| {
+        let issuer = issuer_for.lock().expect("issuer").clone();
+        match seen.path.as_str() {
+            p if p.ends_with("/.well-known/openid-configuration") => reply(200, &discovery(&issuer)),
+            p if p.ends_with("/token") => reply(200, &token("A1", "R1", 300)),
+            "/exchange/v1/trade-routes/catalog" => reply(404, r#"{"code": "TRADE_ROUTES_DISABLED"}"#),
+            _ => reply(200, "{}"),
+        }
+    }));
+    *issuer_holder.lock().expect("issuer") = fake.issuer();
+    let secrets = Arc::new(MemorySecrets::default());
+    secrets.save(REFRESH_SECRET, "R0").expect("save");
+    let conn = fake.connection(secrets.clone());
+    conn.service_document().expect("connected");
+    // Neither a missing area nor a missing right ends the connection.
+    let gone = conn.request("GET", "/trade-routes/catalog", None, &[], None).expect_err("switched off");
+    assert_eq!((gone.code.as_str(), gone.action()), ("TRADE_ROUTES_DISABLED", Action::Stop));
+    assert!(conn.connected());
+    let seen = fake.seen();
+    assert!(!seen.iter().any(|s| s.path.ends_with("/device/auth")), "no login");
+    let renewals: Vec<_> = seen.iter().filter(|s| s.path.ends_with("/token")).collect();
+    assert!(!renewals.is_empty() && renewals.iter().all(|s| !s.form().contains_key("scope")));
+}
+
+/// An `ETag` goes back as `If-None-Match`, and the empty `304` says that what is held is current.
+#[test]
+fn an_answer_held_is_confirmed_by_its_etag() {
+    let issuer_holder = Arc::new(Mutex::new(String::new()));
+    let issuer_for = issuer_holder.clone();
+    let fake = serve(Box::new(move |seen| {
+        let issuer = issuer_for.lock().expect("issuer").clone();
+        let known = seen.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("If-None-Match") && v == "\"v1\"");
+        match seen.path.as_str() {
+            p if p.ends_with("/.well-known/openid-configuration") => reply(200, &discovery(&issuer)),
+            p if p.ends_with("/token") => reply(200, &token("A1", "R1", 300)),
+            _ if known => reply(304, "").header("ETag", "\"v1\""),
+            _ => reply(200, r#"{"a": 1}"#).header("ETag", "\"v1\"").header("Retry-After", "2"),
+        }
+    }));
+    *issuer_holder.lock().expect("issuer") = fake.issuer();
+    let secrets = Arc::new(MemorySecrets::default());
+    secrets.save(REFRESH_SECRET, "R0").expect("save");
+    let conn = fake.connection(secrets);
+    let first = conn.exchange("GET", "/x", None, &[], None, None).expect("first");
+    assert_eq!((first.unchanged, first.etag.as_deref(), first.retry_after), (false, Some("\"v1\""), Some(2)));
+    let second = conn.exchange("GET", "/x", None, &[], None, first.etag.as_deref()).expect("304");
+    assert!(second.unchanged && second.body.is_empty());
+}
+
 #[test]
 fn login_requests_renewal_and_disconnect() {
     let issuer_holder = Arc::new(Mutex::new(String::new()));

@@ -150,6 +150,7 @@ impl UserCfgBlock {
 /// A box of the block: monospaced, as high as its text (but between `rows`), scrolling beyond that.
 fn lines_box(
     ui: &mut Ui,
+    scheme: &Scheme,
     salt: &str,
     text: &mut dyn egui::TextBuffer,
     lines: usize,
@@ -162,12 +163,15 @@ fn lines_box(
     // A column has no height of its own to offer (its room is open downwards): the area asks for the rows
     // it wants instead of the 64 points a scroll area takes then.
     let wanted = row_height * lines.clamp(rows.0, rows.1) as f32 + 16.0;
-    egui::ScrollArea::vertical()
-        .id_salt((salt, "rollen"))
-        .min_scrolled_height(wanted)
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::vertical()
+            .id_salt((salt, "rollen"))
+            .min_scrolled_height(wanted)
+            .max_height(height)
+            .auto_shrink([false, true]),
+        |ui| {
             let mut edit = egui::TextEdit::multiline(text)
                 .id_salt(salt)
                 .font(TextStyle::Monospace)
@@ -177,8 +181,9 @@ fn lines_box(
                 edit = edit.text_color(tone);
             }
             ui.add(edit);
-        })
-        .inner_rect
+        },
+    )
+    .inner_rect
 }
 
 /// The block. Nothing is shown of the file before the first frame needs it; it is read when the channel changes
@@ -252,7 +257,7 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
         if column == 0 {
             head(ui, t("s_uc_eigene"), t("s_uc_eigene_h"), &mut head_measured);
             let own_lines = if side_by_side { lines } else { block.own.lines().count() };
-            let _drawn = lines_box(ui, "uc-eigene", &mut block.own, own_lines, rows, None);
+            let _drawn = lines_box(ui, scheme, "uc-eigene", &mut block.own, own_lines, rows, None);
             #[cfg(test)]
             {
                 block.drawn[0] = Some(_drawn);
@@ -281,7 +286,7 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
             head(ui, t("s_uc_ganz"), tf("s_uc_ganz_h", &[("0", Arg::from(file.as_str()))]), &mut head_measured);
             let whole_lines = if side_by_side { lines } else { whole.lines().count() };
             let mut shown: &str = &whole;
-            let _drawn = lines_box(ui, "uc-ganz", &mut shown, whole_lines, rows, Some(color(scheme.sub)));
+            let _drawn = lines_box(ui, scheme, "uc-ganz", &mut shown, whole_lines, rows, Some(color(scheme.sub)));
             #[cfg(test)]
             {
                 block.drawn[1] = Some(_drawn);

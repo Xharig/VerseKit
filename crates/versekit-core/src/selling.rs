@@ -659,6 +659,13 @@ fn without_outliers(rows: &[Offer]) -> Vec<&Offer> {
     rows.iter().filter(|z| z.price < highest).collect()
 }
 
+/// The one rule for the best price a good brings: a single absurd offer is dropped unless `with_outliers`, and a
+/// full terminal takes nothing, as on the route of the selling page. `0.0` where no offer is left.
+pub fn best_bid(rows: &[Offer], with_outliers: bool) -> f64 {
+    let kept: Vec<&Offer> = if with_outliers { rows.iter().collect() } else { without_outliers(rows) };
+    kept.iter().filter(|z| z.level < NO_DEMAND).map(|z| z.price).reduce(f64::max).unwrap_or(0.0)
+}
+
 fn without_low_outliers(rows: &[&Offer]) -> Vec<Offer> {
     let mut values: Vec<f64> = rows.iter().map(|z| z.price).collect();
     values.sort_by(f64::total_cmp);
@@ -678,12 +685,9 @@ impl Selling {
         self.goods.get(name).map_or_else(Vec::new, |rows| without_outliers(rows))
     }
 
-    /// What a good brings at most per SCU, or `0.0`. A single absurd offer is
-    /// dropped unless `with_outliers`.
+    /// What a good brings at most per SCU, or `0.0` ([`best_bid`]).
     pub fn best_price(&self, name: &str, with_outliers: bool) -> f64 {
-        let rows = self.goods.get(name).map_or(&[][..], |rows| &rows[..]);
-        let kept: Vec<&Offer> = if with_outliers { rows.iter().collect() } else { without_outliers(rows) };
-        kept.iter().map(|z| z.price).reduce(f64::max).unwrap_or(0.0)
+        best_bid(self.goods.get(name).map_or(&[][..], |rows| &rows[..]), with_outliers)
     }
 
     /// What a good costs at least per SCU, or `0.0`. An empty terminal does not
@@ -811,6 +815,17 @@ pub fn piece_sizes(paths: &Paths) -> std::collections::HashMap<String, f64> {
             };
             if size > 0.0 && !matches!(parts[2], Value::Str(_)) {
                 sizes.insert(crate::stock_data::norm_material(name), size);
+            }
+        }
+    }
+    if let Some(Value::Array(entries)) = data.get("stueckwaren") {
+        for entry in entries {
+            let Value::Array(parts) = entry else { continue };
+            let [name, size] = &parts[..] else { continue };
+            if let (Some(name), Some(size)) = (name.as_str(), crate::stock_data::py_float_value(size))
+                && size > 0.0
+            {
+                sizes.entry(crate::stock_data::norm_material(name)).or_insert(size);
             }
         }
     }

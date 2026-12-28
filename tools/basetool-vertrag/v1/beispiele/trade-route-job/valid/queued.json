@@ -1,0 +1,104 @@
+{
+  "id": "7b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "kind": "SEARCH",
+  "status": "QUEUED",
+  "createdAt": "2026-12-20T19:00:00Z",
+  "startedAt": null,
+  "endedAt": null,
+  "deadlineSeconds": 60,
+  "request": {
+    "ships": [
+      {
+        "shipType": {
+          "bt": "4d9fd150-6e72-4f81-a093-0e1f2a3b4c05"
+        },
+        "count": 2,
+        "quantumDrive": {
+          "bt": "5ea0e261-7f83-4092-b1a4-1f2a3b4c5d06"
+        },
+        "reservedScu": 10,
+        "startingCapital": 500000
+      }
+    ],
+    "maxStops": 5,
+    "roundTrip": false,
+    "startTerminal": {
+      "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02"
+    },
+    "endTerminal": {
+      "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f03"
+    },
+    "objective": "MAX_PROFIT",
+    "timeLimitMinutes": 90,
+    "places": {
+      "starSystems": [
+        {
+          "bt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e01"
+        }
+      ],
+      "locationKinds": [
+        "SPACE_STATION",
+        "CITY"
+      ],
+      "loadingModes": [
+        "AUTO_LOAD"
+      ],
+      "refuellingOnly": false,
+      "armisticeOnly": false,
+      "monitoring": "ANY"
+    },
+    "forcedTerminals": [],
+    "excludedTerminals": [],
+    "commodities": {
+      "categories": [
+        {
+          "bt": "2b7dbf3e-4c50-4d6f-8e71-8c9d0e1f2a03"
+        }
+      ],
+      "included": [],
+      "excluded": [],
+      "illegalAllowed": false,
+      "warningAllowed": true
+    },
+    "offers": {
+      "probablyAvailableOnly": true,
+      "maxDanger": 3.5,
+      "maxBugs": 4,
+      "minAvailabilityPercent": 50
+    },
+    "avoided": {
+      "connections": [
+        {
+          "systems": [
+            {
+              "bt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e01"
+            },
+            {
+              "bt": "0f5b9d1c-2a3e-4b4d-8c5f-6a7b8c9d0e02"
+            }
+          ]
+        }
+      ],
+      "starSystems": []
+    },
+    "plannedRuns": 3
+  },
+  "ships": [
+    {
+      "shipTypeBt": "4d9fd150-6e72-4f81-a093-0e1f2a3b4c05",
+      "plannedScu": 110,
+      "quantumDriveBt": "5ea0e261-7f83-4092-b1a4-1f2a3b4c5d06"
+    },
+    {
+      "shipTypeBt": "4d9fd150-6e72-4f81-a093-0e1f2a3b4c05",
+      "plannedScu": 110,
+      "quantumDriveBt": "5ea0e261-7f83-4092-b1a4-1f2a3b4c5d06"
+    }
+  ],
+  "defaultLoadouts": true,
+  "frozenShipValues": false,
+  "droppedAvoidances": 0,
+  "ahead": 1,
+  "improvements": 0,
+  "result": null
+}

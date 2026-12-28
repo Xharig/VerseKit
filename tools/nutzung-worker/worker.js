@@ -633,7 +633,8 @@ async function data(env, ctx, days) {
       .then((r) => r.results || []).catch(() => []),
     stored(env, 'rueckkehr_ab').then((r) => (r && typeof r.data === 'string' ? r.data : null)),
   ]);
-  return { tage: t.results || [], merkmale: m.results || [], downloads: dl.liste,
+  const github = await trafficData(env, since2);
+  return { github, tage: t.results || [], merkmale: m.results || [], downloads: dl.liste,
            downloads_stand: dl.stand, downloads_alt: dl.alt, kurzlinks: links.results || [],
            bestand: bestand.results || [], verlauf: verlauf.results || [],
            seiten: nav[0], seiten_wege: nav[1], seiten_klicks: nav[2], seiten_fehlgriffe: nav[3],
@@ -786,6 +787,104 @@ export async function snapshot(env, now = Date.now()) {
   return { tag: day, aktiv: win + lin, je_gesehen: row.je || 0 };
 }
 
+// ------------------------------------------------------------ GitHub-Besucher
+
+// Einmal am Tag (UTC): Aufrufe je Tag, Quellen und meistbesuchte Seiten des
+// Repos. GitHub hält nur 14 Tage vor. Braucht das Geheimnis
+// GITHUB_TRAFFIC_TOKEN (Recht „Administration: Read-only“, nur dieses Repo);
+// ohne es geschieht nichts. Scheitert einer der drei Abrufe, wird nichts
+// geschrieben und der nächste stündliche Lauf versucht es wieder.
+const TRAFFIC = {
+  tage: 'views',
+  quelle: 'popular/referrers',
+  seite: 'popular/paths',
+};
+
+const isTotal = (n) => Number.isInteger(n) && n >= 0;
+
+// Die Antworten von GitHub als Zeilen; wirft, wenn die Form nicht passt.
+export function trafficRows(views, referrers, paths) {
+  const fail = () => { throw new Error('unbekannte Antwort'); };
+  const row = (name, r) => {
+    if (!r || typeof name !== 'string' || !name || !isTotal(r.count) || !isTotal(r.uniques)) fail();
+    return [name.slice(0, 200), r.count, r.uniques];
+  };
+  if (!views || !Array.isArray(views.views) || !Array.isArray(referrers) || !Array.isArray(paths)) fail();
+  return {
+    tage: views.views.map((v) => {
+      const day = String(v && v.timestamp).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) fail();
+      return row(day, v);
+    }),
+    quelle: referrers.map((r) => row(r && r.referrer, r)),
+    seite: paths.map((r) => row(r && r.path, r)),
+  };
+}
+
+async function trafficAnswer(env, path) {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/traffic/${path}`, { headers: {
+    'user-agent': 'versekit-statistik', accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28', authorization: 'Bearer ' + env.GITHUB_TRAFFIC_TOKEN,
+  } });
+  if (!r.ok) {
+    // GitHub names the reason in the text and the permission it asks for in a header.
+    throw Object.assign(new Error('GitHub ' + r.status), { status: r.status, pfad: path,
+      recht: r.headers.get('x-accepted-github-permissions'), rest: r.headers.get('x-ratelimit-remaining'),
+      text: (await r.text().catch(() => '')).slice(0, 200) });
+  }
+  return r.json();
+}
+
+export async function traffic(env, now = Date.now()) {
+  if (!env.GITHUB_TRAFFIC_TOKEN) return 'kein Schlüssel';
+  const day = new Date(now).toISOString().slice(0, 10);
+  const last = await stored(env, 'github_zuletzt');
+  if (last && last.data === day) return 'schon geholt';
+  try {
+    const rows = trafficRows(await trafficAnswer(env, TRAFFIC.tage), await trafficAnswer(env, TRAFFIC.quelle),
+      await trafficAnswer(env, TRAFFIC.seite));
+    const list = rows.tage.map(([tag, aufrufe, personen]) => env.DB.prepare(
+      'INSERT INTO github_tage (tag, aufrufe, personen) VALUES (?1, ?2, ?3) ' +
+      'ON CONFLICT (tag) DO UPDATE SET aufrufe = ?2, personen = ?3').bind(tag, aufrufe, personen));
+    list.push(env.DB.prepare('DELETE FROM github_herkunft WHERE tag = ?1').bind(day));
+    for (const art of ['quelle', 'seite']) {
+      for (const [name, aufrufe, personen] of rows[art]) {
+        list.push(env.DB.prepare(
+          'INSERT INTO github_herkunft (tag, art, name, aufrufe, personen) VALUES (?1, ?2, ?3, ?4, ?5) ' +
+          'ON CONFLICT (tag, art, name) DO UPDATE SET aufrufe = ?4, personen = ?5'
+        ).bind(day, art, name, aufrufe, personen));
+      }
+    }
+    list.push(env.DB.prepare(
+      'INSERT INTO ablage (schluessel, inhalt, zeit) VALUES (?1, ?2, ?3) ' +
+      'ON CONFLICT (schluessel) DO UPDATE SET inhalt = ?2, zeit = ?3'
+    ).bind('github_zuletzt', JSON.stringify(day), now));
+    list.push(env.DB.prepare('DELETE FROM ablage WHERE schluessel = ?1').bind('fehler_github'));
+    await env.DB.batch(list);
+    return 'geholt';
+  } catch (e) {
+    await store(env, 'fehler_github', e && e.status
+      ? { status: e.status, pfad: e.pfad, recht: e.recht, rest: e.rest, text: e.text } : { ausnahme: String(e && e.message).slice(0, 200) }, now).catch(() => {});
+    throw e;
+  }
+}
+
+// Für die Übersicht: die Tage ab `since`, die Quellen und Seiten des jüngsten
+// Abrufs und der Stand des Abrufs. Fehlen die Tabellen noch, bleibt es leer.
+async function trafficData(env, since) {
+  const all = (statement) => statement.all().then((r) => r.results || []).catch(() => []);
+  const [tage, herkunft, zuletzt, fehler] = await Promise.all([
+    all(env.DB.prepare('SELECT tag, aufrufe, personen FROM github_tage WHERE tag >= ?1 ORDER BY tag').bind(since)),
+    all(env.DB.prepare('SELECT tag, art, name, aufrufe, personen FROM github_herkunft ' +
+      'WHERE tag = (SELECT MAX(tag) FROM github_herkunft) ORDER BY aufrufe DESC, name')),
+    stored(env, 'github_zuletzt'),
+    stored(env, 'fehler_github'),
+  ]);
+  return { schluessel: !!env.GITHUB_TRAFFIC_TOKEN, tage, herkunft,
+           zuletzt: zuletzt && typeof zuletzt.data === 'string' ? zuletzt.data : null,
+           fehler: fehler ? Number(fehler.data.status) || 0 : null };
+}
+
 // Alles, was die Datenbank weiß — für die Sicherung beim Feierabend.
 async function exportAll(env) {
   const tables = ['tage', 'merkmale', 'downloads', 'download_bestand', 'download_verlauf'];
@@ -793,7 +892,7 @@ async function exportAll(env) {
   for (const t of tables) {
     out[t] = (await env.DB.prepare('SELECT * FROM ' + t).all()).results || [];
   }
-  for (const t of [...NAV_TABLES, 'installationen_alter', 'rueckkehr', ...NEW_TABLES]) {
+  for (const t of [...NAV_TABLES, 'installationen_alter', 'rueckkehr', ...NEW_TABLES, 'github_tage', 'github_herkunft']) {
     out[t] = await env.DB.prepare('SELECT * FROM ' + t).all()
       .then((r) => r.results || []).catch(() => []);
   }
@@ -846,7 +945,9 @@ async function stats(request, env, ctx, verify) {
 
 export default {
   async scheduled(event, env, ctx) {
+    // Getrennt: Scheitert das eine, läuft das andere trotzdem.
     ctx.waitUntil(snapshot(env));
+    ctx.waitUntil(traffic(env));
   },
   async fetch(request, env, ctx, verify = verifyAccess) {
     const url = new URL(request.url);

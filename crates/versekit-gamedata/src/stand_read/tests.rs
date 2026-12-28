@@ -236,6 +236,8 @@ fn a_reading_keeps_the_tiers_of_the_reputation_as_the_cache_does() {
         terms: object(r#"{"t": {"warte": 5}}"#),
         regions: object(r#"{"t": "Stanton"}"#),
         tiers: object(r#"{"t": [200, 400, 800]}"#),
+        ladders: object(r#"{"s": [["Trainee", 0]]}"#),
+        ladder_names: object(r#"{"s": "Hauling"}"#),
         ..Default::default()
     };
     let table = reputation::Table {
@@ -244,9 +246,12 @@ fn a_reading_keeps_the_tiers_of_the_reputation_as_the_cache_does() {
         regions: read.regions.clone(),
         terms: read.terms.clone(),
         tiers: read.tiers.clone(),
+        ladders: read.ladders.clone(),
+        ladder_names: read.ladder_names.clone(),
         ..Default::default()
     };
     assert!(reputation::save(&paths, &table));
+    assert_eq!(reputation::load(&paths).ladder_names, read.ladder_names, "the names of the scales come back");
     let file = paths.app_file(reputation::CACHE_FILE);
     let cached = stand_of_caches(Path::new(&file).parent().unwrap(), "PTU", "5.0.0-ptu.1");
     let cached: BTreeMap<&String, &stands::Area> =

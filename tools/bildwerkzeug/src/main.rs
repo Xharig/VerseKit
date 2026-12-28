@@ -373,7 +373,8 @@ fn gallery_pictures(dir: &str, english: bool) {
         let close = anchor == Some("s_ei_datenschutz");
         let width = if close { 960.0 } else { SIZE.x - left };
         let height = width * 430.0 / 700.0;
-        let top = if close { PAGE_TOP } else { shown_from.map_or(PAGE_TOP, |y| y - 40.0).clamp(PAGE_TOP, SIZE.y - height) };
+        let top =
+            if close { PAGE_TOP } else { shown_from.map_or(PAGE_TOP, |y| y - 40.0).clamp(PAGE_TOP, SIZE.y - height) };
         let page = image::imageops::crop_imm(
             &image,
             (left * SCALE) as u32,
@@ -846,7 +847,10 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
                     delta: vec2(
                         0.0,
                         -((fold.min.y - 346.0).max(0.0)
-                            + std::env::var("VERSEKIT_HANGAR_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0)),
+                            + std::env::var("VERSEKIT_HANGAR_SCROLL")
+                                .ok()
+                                .and_then(|v| v.parse::<f32>().ok())
+                                .unwrap_or(0.0)),
                     ),
                     phase: egui::TouchPhase::Move,
                     source: egui::MouseWheelSource::Unknown,
@@ -879,7 +883,8 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
         let busy = versekit_core::language::t("s_wr_hole");
         for _ in 0..100 {
             s.steps(2);
-            let still = s.harness.query_all_by(|n| n.label().or_else(|| n.value()).is_some_and(|v| v.starts_with(&busy)));
+            let still =
+                s.harness.query_all_by(|n| n.label().or_else(|| n.value()).is_some_and(|v| v.starts_with(&busy)));
             if still.count() == 0 {
                 break;
             }
@@ -966,7 +971,11 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
         touch(name, english, &mut s);
         // The notice about the bindings after the patch asks once: the picture shows the page behind it.
         if name == "belegung" {
-            let later = s.harness.query_all_by_label_contains(&versekit_core::language::t("s_be_spaeter")).next().map(|n| n.rect());
+            let later = s
+                .harness
+                .query_all_by_label_contains(&versekit_core::language::t("s_be_spaeter"))
+                .next()
+                .map(|n| n.rect());
             if let Some(at) = later {
                 s.click(at.center());
                 s.steps(12);
@@ -1099,7 +1108,13 @@ fn good_green_picture(dir: &str, english: bool) {
                     let at = Rect::from_min_size(pos2(LABEL + column as f32 * (CELL + GAP), top), vec2(CELL, CELL));
                     ui.painter().rect_filled(at, 8.0, versekit_ui::color(scheme.surface));
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at.shrink(6.0)));
-                    versekit_ui::telemetry_board::reading_tile(&mut child, scheme, entry, Some(Reading::Number(*value)), &Limits::default());
+                    versekit_ui::telemetry_board::reading_tile(
+                        &mut child,
+                        scheme,
+                        entry,
+                        Some(Reading::Number(*value)),
+                        &Limits::default(),
+                    );
                 }
             }
         });
@@ -1193,14 +1208,14 @@ fn zone_picture(dir: &str, english: bool) {
                     drag_under_buttons: false,
                     hangar: None,
                     hints_outside: false,
-                cooldowns: &[],
-                parts: overlay::Parts::only(Pane::Other),
-                tabs: Some(&WEBSITE_TABS),
-                tab: Pane::Other,
-                dashboard: None,
-                telemetry: None,
-                compass: None,
-                compass_inside: false,
+                    cooldowns: &[],
+                    parts: overlay::Parts::only(Pane::Other),
+                    tabs: Some(&WEBSITE_TABS),
+                    tab: Pane::Other,
+                    dashboard: None,
+                    telemetry: None,
+                    compass: None,
+                    compass_inside: false,
                 };
                 let at = Rect::from_min_size(pos2(MARGIN + column * (width + MARGIN), MARGIN), vec2(width, HEIGHT));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
@@ -1245,9 +1260,7 @@ fn review_pictures(dir: &str) {
         .expect("Bild speichern");
     println!("gespeichert: pruefbild-titelleiste-maximieren");
     // Pages that are shown tall enough to see all of them.
-    for (name, key) in
-        [("allgemein", "hf_allgemein"), ("notizen", "hf_notizen"), ("meinlager", "hf_meinlager")]
-    {
+    for (name, key) in [("allgemein", "hf_allgemein"), ("notizen", "hf_notizen"), ("meinlager", "hf_meinlager")] {
         let mut page = SamplePage::preview_still();
         let mut opened = false;
         let mut installed = false;
@@ -1317,10 +1330,8 @@ fn second_account(paths: &versekit_core::paths::Paths) {
         ("g", "FR-66 Shield", "Shield"),
         ("h", "Atlas Drive", "QuantumDrive"),
     ];
-    let list: Vec<String> = PARTS
-        .iter()
-        .map(|(id, name, kind)| format!("\"{id}\": {{\"n\": \"{name}\", \"a\": \"{kind}\"}}"))
-        .collect();
+    let list: Vec<String> =
+        PARTS.iter().map(|(id, name, kind)| format!("\"{id}\": {{\"n\": \"{name}\", \"a\": \"{kind}\"}}")).collect();
     std::fs::write(
         paths.app_file(versekit_core::catalog_cache::CACHE_FILE),
         format!("{{\"version\": \"5.0.0\",\"bauplaene\": {{{}}}}}", list.join(", ")),
@@ -1389,9 +1400,7 @@ fn real_pictures(
     {
         // Three made-up jobs at the fabricator, entered a while ago: two run, one waits.
         let paths = versekit_core::paths::Paths::new(host.clone());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         for (job, minutes, ago) in
             [("Arclight Pistol", 45, 30.0), ("Pembroke Helmet", 90, 25.0), ("Morozov-SH Helmet", 30, 20.0)]
         {
@@ -1763,12 +1772,12 @@ static DASHBOARD_PICTURE: std::sync::atomic::AtomicU8 = std::sync::atomic::Atomi
 /// telemetry and the small tiles of the sample values; `compass` adds the compass band and tiles of the ranges and of
 /// the compass.
 fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane, compass: bool) {
-    use versekit_core::telemetry::catalog::{self, Reading};
-    use versekit_core::telemetry::{look, warnings::Limits};
     use versekit_core::blueprints::kind_readable;
     use versekit_core::language::{Arg, Phrase, t, tf};
     use versekit_core::live_contracts::Line as ContractLine;
     use versekit_core::overlay::{BarSide, DEFAULT_WIDTH, Message, Row, Rows, Shown};
+    use versekit_core::telemetry::catalog::{self, Reading};
+    use versekit_core::telemetry::{look, warnings::Limits};
     use versekit_ui::overlay::{self, Pane, View};
     // Ground around the window, in points: the corner marks of the window stand on it.
     const MARGIN: f32 = 12.0;
@@ -1829,8 +1838,20 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
     let picture = DASHBOARD_PICTURE.load(std::sync::atomic::Ordering::Relaxed);
     let (kind, as_rows) = (picture % 10, picture >= 10);
     let board_shown = tab == Pane::Dashboard;
-    let height = if compass { HEIGHT + 232.0 } else if board_shown { HEIGHT + 30.0 } else { HEIGHT };
-    let height = if kind >= 2 { 220.0 } else if kind == 1 { height + 40.0 } else { height };
+    let height = if compass {
+        HEIGHT + 232.0
+    } else if board_shown {
+        HEIGHT + 30.0
+    } else {
+        HEIGHT
+    };
+    let height = if kind >= 2 {
+        220.0
+    } else if kind == 1 {
+        height + 40.0
+    } else {
+        height
+    };
     let size = vec2(width + 2.0 * MARGIN, height + 2.0 * MARGIN);
     // A tile as the overlay reads it: the value written short, the ring in the colour of its level or its scale.
     let tile = |key: &str, value: f64| {
@@ -1870,8 +1891,11 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
         names: kind == 0,
         rows: as_rows,
     };
-    let mut alarms =
-        vec![overlay::Alarm { icon: "glass-water", text: tf("ov_warn_durst", &[("0", Arg::from("18 %"))]), severe: false }];
+    let mut alarms = vec![overlay::Alarm {
+        icon: "glass-water",
+        text: tf("ov_warn_durst", &[("0", Arg::from("18 %"))]),
+        severe: false,
+    }];
     let helmet = HELMET_PICTURE.load(std::sync::atomic::Ordering::Relaxed);
     if helmet {
         let text = versekit_core::helmet::text_in(versekit_core::language::current());
@@ -2054,14 +2078,14 @@ fn update_waiting_picture(dir: &str, english: bool) {
                     drag_under_buttons: false,
                     hangar: None,
                     hints_outside: false,
-                cooldowns: &[],
-                parts: versekit_ui::overlay::Parts::CLASSIC,
-                tabs: None,
-                tab: versekit_ui::overlay::Pane::Blueprints,
-                dashboard: None,
-                telemetry: None,
-                compass: None,
-                compass_inside: false,
+                    cooldowns: &[],
+                    parts: versekit_ui::overlay::Parts::CLASSIC,
+                    tabs: None,
+                    tab: versekit_ui::overlay::Pane::Blueprints,
+                    dashboard: None,
+                    telemetry: None,
+                    compass: None,
+                    compass_inside: false,
                 };
                 let at = Rect::from_min_size(
                     pos2(MARGIN + column * (width + MARGIN), 28.0 + MARGIN),
@@ -2269,8 +2293,8 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
             let out = overlay::show(&mut child, &view);
             // As the program does it: the window takes what the contracts lack, up to the edge of the work area.
             if let Some(need) = out.contracts_need {
-                let want = (grow + (need * zoom).round() as i32)
-                    .clamp(0, versekit_core::overlay::growth_room(chosen, work));
+                let want =
+                    (grow + (need * zoom).round() as i32).clamp(0, versekit_core::overlay::growth_room(chosen, work));
                 if (want - grow).abs() > 1 {
                     grow = want;
                     ui.ctx().request_repaint();
@@ -2281,7 +2305,9 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
             ui.painter().text(
                 stripe.center(),
                 egui::Align2::CENTER_CENTER,
-                format!("PRÜFBILD NACHHER · 1366×768, Schrift {points} (größte für diesen Bildschirm), erfundene Aufträge"),
+                format!(
+                    "PRÜFBILD NACHHER · 1366×768, Schrift {points} (größte für diesen Bildschirm), erfundene Aufträge"
+                ),
                 egui::FontId::proportional(12.0 / zoom),
                 egui::Color32::WHITE,
             );
@@ -2426,10 +2452,12 @@ fn main() {
     if what == "wikelo" {
         // The tabs of the page Wikelo and its card on the overview, `pruefbild-wikelo-<name>[-en].png`.
         let end = if english { "-en" } else { "" };
-        for (name, tab, pinned) in [("angebote", 0, false), ("neu", 1, false), ("bedarf", 2, false), ("karte", 0, true)] {
+        for (name, tab, pinned) in [("angebote", 0, false), ("neu", 1, false), ("bedarf", 2, false), ("karte", 0, true)]
+        {
             let mut page = SamplePage::preview_still();
             page.show_wikelo(tab, pinned);
-            let mut s = Shots { dir: dir.clone(), harness: harness(page, vec2(1226.0, if pinned { 1900.0 } else { 900.0 })) };
+            let mut s =
+                Shots { dir: dir.clone(), harness: harness(page, vec2(1226.0, if pinned { 1900.0 } else { 900.0 })) };
             s.steps(12);
             s.snap(&format!("pruefbild-wikelo-{name}{end}"), None);
         }

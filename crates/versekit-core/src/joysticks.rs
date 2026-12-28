@@ -819,7 +819,9 @@ mod tests {
             assert_eq!(found[0].replace('\\', "/"), upper);
         } else {
             let lower = format!("{game}/user/client/0/Profiles/default/actionmaps.xml");
-            put(&lower, "<ActionMaps/>");
+            // Two files to this system: the newer one is read, whichever spelling it has.
+            put(&upper, "<ActionMaps/>");
+            put(&lower, MAPS);
             age(&upper, 600);
             assert_eq!(all_actionmaps(&paths, Some(&game)), vec![lower, upper.clone()]);
         }

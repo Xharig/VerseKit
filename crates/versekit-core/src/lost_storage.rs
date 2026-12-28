@@ -32,8 +32,9 @@ use std::time::{Duration, Instant};
 use crate::data_removal;
 use crate::jsonio::{self, Value};
 use crate::language::{self, Arg};
-use crate::paths::{EARLIER_FOLDER_NAMES, NEW_FOLDER_NAME, Paths, SETTINGS_FILE, STORAGE_KEY};
+use crate::paths::{EARLIER_FOLDER_NAMES, Host, NEW_FOLDER_NAME, Paths, SETTINGS_FILE, STORAGE_KEY};
 use crate::pypath::Flavor;
+use crate::writeguard;
 
 /// How long the answer for one missing folder stands before the places are looked at again.
 const MEMO: Duration = Duration::from_secs(5);
@@ -114,6 +115,23 @@ impl Paths {
         }
     }
 
+    /// Whether `folder` is there only as the empty mount point of a drive that is not mounted (or a folder below it
+    /// with nothing in it): an empty folder whose root does not answer.
+    pub(crate) fn hollow_mount(&self, folder: &str) -> bool {
+        hollow(&self.host, folder)
+    }
+
+    /// `folder` was just chosen: when it is empty and under a mount place that is only the system disk, an empty
+    /// folder is made in it, or it would pass for a drive that is not there ([`Paths::hollow_mount`]). The first
+    /// backup takes it for nothing, so no data appear.
+    pub(crate) fn keep_from_looking_hollow(&self, folder: &str) {
+        if self.hollow_mount(folder)
+            && let Err(error) = std::fs::create_dir(self.host.flavor.join(folder, "Intern"))
+        {
+            crate::errors::record("lost_storage.keep_from_looking_hollow", &error);
+        }
+    }
+
     /// The folder to use when the pointer names `missing` and nothing is there: the one folder with data found
     /// elsewhere (the pointers are written anew), else `missing` itself, left as it is. With a root of `missing`
     /// that does not answer, always `missing` itself, and nothing is looked for.
@@ -133,6 +151,11 @@ impl Paths {
         self.set_lost_memo(memo(Vec::new(), None, waited.clone()));
         jsonio::refuse_creating(missing, true);
         if let Some(root) = self.unready_root(missing, waited.is_none()) {
+            if fs_is_dir(missing) {
+                // ⚠ The folder stands on the system disk: nothing is written into it until the drive is there.
+                let (host, folder) = (self.host.clone(), missing.to_string());
+                writeguard::seal(missing, move || hollow(&host, &folder));
+            }
             self.set_lost_memo(memo(Vec::new(), None, Some(root)));
             return missing.to_string();
         }
@@ -168,7 +191,8 @@ impl Paths {
     pub fn storage_lost(&self) -> Option<Lost> {
         let _ = self.app_folder();
         let memo = self.lost_memo()?;
-        (memo.taken.is_none() && !fs_is_dir(&memo.missing)).then_some(Lost {
+        let away = !fs_is_dir(&memo.missing) || memo.unreachable.is_some();
+        (memo.taken.is_none() && away).then_some(Lost {
             missing: memo.missing,
             found: memo.found,
             unreachable: memo.unreachable,
@@ -229,6 +253,27 @@ impl Paths {
         }
         found
     }
+}
+
+/// [`Paths::hollow_mount`] for the machine `host`.
+fn hollow(host: &Host, folder: &str) -> bool {
+    storage_root(host.flavor, folder)
+        .is_some_and(|root| !mounted_on_the_way(host.flavor, folder, &root, &|place| host.root_ready(place)))
+        && std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Whether the root of `folder` answers, or (Linux) a file system is mounted at a folder between the two.
+fn mounted_on_the_way(flavor: Flavor, folder: &str, root: &str, ready: &dyn Fn(&str) -> bool) -> bool {
+    if flavor == Flavor::Posix {
+        let mut place = folder.trim_end_matches('/');
+        while place.len() > root.len() && place.starts_with(root) {
+            if ready(place) {
+                return true;
+            }
+            place = place.rsplit_once('/').map_or("", |(above, _)| above);
+        }
+    }
+    ready(root)
 }
 
 fn fs_is_dir(path: &str) -> bool {

@@ -93,6 +93,10 @@ impl Default for RouteState {
 /// What the route is calculated from.
 pub(crate) struct Inputs<'a> {
     pub data: &'a Selling,
+    /// The whole price list while `data` is narrowed to space stations.
+    pub full: Option<&'a Selling>,
+    /// SCU per piece of the goods counted in pieces, by name.
+    pub pieces: &'a HashMap<String, f64>,
     pub picks: &'a [String],
     /// The amounts in SCU of the goods.
     pub amounts: &'a HashMap<String, f64>,
@@ -394,8 +398,8 @@ pub(crate) fn results(ui: &mut Ui, scheme: &Scheme, state: &mut RouteState, inpu
         trade::quiet(ui, scheme, &t(key));
     } else if state.job.is_some() {
         widgets::loading(ui, scheme, &t("s_vk_ro_rechnet"));
-    } else if let Some((_, route)) = &state.result {
-        route_view(ui, scheme, lang, route, request.as_ref().and_then(|r| r.query.start.as_deref()), &mut act);
+    } else if let (Some((_, route)), Some(request)) = (&state.result, &request) {
+        route_view(ui, scheme, lang, route, &request.query, inputs, &mut act);
     }
     match act {
         Some(Act::Full(index)) => {
@@ -469,10 +473,21 @@ fn history(ui: &mut Ui, scheme: &Scheme, state: &RouteState, act: &mut Option<Ac
     ui.add_space(GAP);
 }
 
-fn route_view(ui: &mut Ui, scheme: &Scheme, lang: Lang, route: &Route, start: Option<&str>, act: &mut Option<Act>) {
+fn route_view(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    lang: Lang,
+    route: &Route,
+    query: &Query,
+    inputs: &Inputs<'_>,
+    act: &mut Option<Act>,
+) {
     if route.stops.is_empty() {
-        trade::quiet(ui, scheme, &t("s_vk_ro_keine"));
-        unsold_line(ui, scheme, route);
+        // Where a city takes one of the goods, the line below says so instead of "no station".
+        if cities_take(route, query, inputs).is_empty() {
+            trade::quiet(ui, scheme, &t("s_vk_ro_keine"));
+        }
+        unsold_line(ui, scheme, route, query, inputs);
         return;
     }
     ui.label(
@@ -493,20 +508,46 @@ fn route_view(ui: &mut Ui, scheme: &Scheme, lang: Lang, route: &Route, start: Op
     if route.stops.len() > 1 {
         trade::quiet(ui, scheme, &t("s_vk_ro_regel"));
     }
-    unsold_line(ui, scheme, route);
+    unsold_line(ui, scheme, route, query, inputs);
     ui.add_space(GAP);
     for (index, stop) in route.stops.iter().enumerate() {
-        stop_card(ui, scheme, lang, index, stop, start.is_some(), act);
+        stop_card(ui, scheme, lang, (index, stop), query.start.is_some(), inputs.pieces, act);
         ui.add_space(GAP);
     }
 }
 
-fn unsold_line(ui: &mut Ui, scheme: &Scheme, route: &Route) {
-    if route.unsold.is_empty() {
-        return;
+/// The price a terminal states per SCU, for a good in pieces with the price of one beside it.
+pub(crate) fn price_text(lang: Lang, per_scu: f64, size: Option<f64>) -> String {
+    let price = trade::plain(lang, per_scu);
+    match size {
+        Some(size) => {
+            let piece = tf("s_vk_je_stueck", &[("preis", Arg::from(trade::auec(lang, per_scu * size)))]);
+            format!("{price} · {piece}")
+        }
+        None => price,
     }
-    let names: Vec<&str> = route.unsold.iter().map(|(name, _)| name.as_str()).collect();
-    trade::colored(ui, scheme.yellow, &tf("s_vk_ro_unverkauft", &[("waren", Arg::from(names.join(", ")))]));
+}
+
+/// The unsold goods of the route that no space station takes but a city does, while only stations are asked.
+fn cities_take<'r>(route: &'r Route, query: &Query, inputs: &Inputs<'_>) -> Vec<&'r str> {
+    let Some(full) = inputs.full else { return Vec::new() };
+    route
+        .unsold
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|good| sell_route::taken_outside(full, inputs.data, query, good))
+        .collect()
+}
+
+fn unsold_line(ui: &mut Ui, scheme: &Scheme, route: &Route, query: &Query, inputs: &Inputs<'_>) {
+    let cities = cities_take(route, query, inputs);
+    let names: Vec<&str> =
+        route.unsold.iter().map(|(name, _)| name.as_str()).filter(|name| !cities.contains(name)).collect();
+    for (key, goods) in [("s_vk_ro_unverkauft", names), ("s_vk_ro_nur_stadt", cities)] {
+        if !goods.is_empty() {
+            trade::colored(ui, scheme.yellow, &tf(key, &[("waren", Arg::from(goods.join(", ")))]));
+        }
+    }
 }
 
 fn right(grid: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -517,9 +558,9 @@ fn stop_card(
     ui: &mut Ui,
     scheme: &Scheme,
     lang: Lang,
-    index: usize,
-    stop: &Stop,
+    (index, stop): (usize, &Stop),
     has_start: bool,
+    pieces: &HashMap<String, f64>,
     act: &mut Option<Act>,
 ) {
     widgets::list_frame(ui, scheme, |ui| {
@@ -566,11 +607,15 @@ fn stop_card(
                     shown = shown.color(color(tone));
                 }
                 crate::links::name_link_text(grid, &[crate::links::Kind::Ore], &line.good, shown, Some(color(tone)));
+                let size = pieces.get(&line.good).copied();
                 right(grid, |g| {
-                    g.label(formats::amount(lang, line.scu, &t("s_vk_scu_kurz")));
+                    g.label(match size {
+                        Some(size) => formats::amount(lang, (line.scu / size).round(), &t("s_lg_stueck")),
+                        None => formats::amount(lang, line.scu, &t("s_vk_scu_kurz")),
+                    });
                 });
                 right(grid, |g| {
-                    g.label(trade::plain(lang, line.price));
+                    g.label(price_text(lang, line.price, size));
                 });
                 right(grid, |g| {
                     g.label(trade::plain(lang, line.proceeds));

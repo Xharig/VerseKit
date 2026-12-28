@@ -219,6 +219,8 @@ pub struct Comparison {
     pub scales: Vec<ScaleRow>,
     pub rows: Vec<Row>,
     pub warnings: Vec<Warning>,
+    /// The contracts the new build brought ([`crate::new_contracts::between`]); `None` where it cannot be told.
+    pub new_contracts: Option<BTreeSet<String>>,
 }
 
 impl Comparison {
@@ -605,9 +607,11 @@ pub fn compare(old: &Stand, new: &Stand) -> Comparison {
     let reader_changed = old.reader != new.reader;
     let mut cmp = Comparison { from: Meta::of(old), to: Meta::of(new), reader_changed, ..Comparison::default() };
     let names: BTreeSet<&String> = old.areas.keys().chain(new.areas.keys()).collect();
-    for name in names {
+    // The list of records only serves the page; listing its changes would fill the comparison with identifiers.
+    for name in names.into_iter().filter(|n| n.as_str() != crate::change_view::AREA_IDS) {
         compare_area(&mut cmp, name, old.areas.get(name), new.areas.get(name), reader_changed);
     }
+    cmp.new_contracts = crate::new_contracts::between(old, new);
     cmp.warnings.extend(warnings_of(old, new));
     for area in SCALE_AREAS {
         let (before, now) = (scale_of(old, area), scale_of(new, area));
@@ -746,7 +750,7 @@ pub fn to_patch(cmp: &Comparison) -> Value {
             ])
         })
         .collect();
-    Value::Object(vec![
+    let mut patch: Map = vec![
         (
             "summary".into(),
             Value::Object(vec![
@@ -768,7 +772,11 @@ pub fn to_patch(cmp: &Comparison) -> Value {
         ("kennzahlen".into(), Value::Array(counts)),
         ("skalen".into(), Value::Array(scales)),
         ("warnungen".into(), Value::Array(warnings)),
-    ])
+    ];
+    if let Some(keys) = cmp.new_contracts.as_ref().filter(|keys| !keys.is_empty()) {
+        patch.push((crate::new_contracts::FIELD.into(), Value::Array(keys.iter().map(Value::str).collect())));
+    }
+    Value::Object(patch)
 }
 
 /// Why the file was not written.

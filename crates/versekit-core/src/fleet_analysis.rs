@@ -830,13 +830,13 @@ mod tests {
     #[test]
     fn the_bundled_data_is_the_new_state() {
         let d = bundled();
-        assert_eq!(d.ships.len(), 243);
-        assert_eq!(d.loops.len(), 22);
+        assert_eq!(d.ships.len(), 248);
+        assert_eq!(d.loops.len(), 23);
         assert_eq!(d.loops.iter().filter(|l| l.group.is_none()).count(), 2);
         assert_eq!(d.included.len(), 15);
         assert_eq!(d.source.commit.len(), 40);
         // three archetypes x (loops of the group + the two multi loops)
-        assert_eq!(d.slots().len(), 20 + 3 * 2);
+        assert_eq!(d.slots().len(), 21 + 3 * 2);
         assert!(LICENSE.contains("MIT License") && LICENSE.contains("MaluhTV"));
     }
 
@@ -973,21 +973,25 @@ mod tests {
         move |_| Some(guess.clone())
     }
 
+    /// A ship the bundled data do not name.
+    const UNLISTED: &str = "Origin Unlisted";
+
     #[test]
     fn a_ship_the_data_lack_is_placed_by_the_game_data_and_marked_provisional() {
-        let entries = [pledge("Origin M60")];
+        assert!(data().find(UNLISTED, "").is_none());
+        let entries = [pledge(UNLISTED)];
         let refs: Vec<&Map> = entries.iter().collect();
         let a = analyse_guessing(data(), &refs, &said("Combat", "Interceptor"));
         let fighters = place(&a, "fighter", Archetype::Combat);
         assert_eq!(
             fighters.primary,
-            [Listed { name: "Origin M60".into(), included: false, provisional: true, concept: false }]
+            [Listed { name: UNLISTED.into(), included: false, provisional: true, concept: false }]
         );
         assert!(a.unknown.is_empty());
         assert!(!fighters.gap());
         // without game data the ship stays unknown and covers nothing
         let plain = run(&entries);
-        assert_eq!(plain.unknown, ["Origin M60"]);
+        assert_eq!(plain.unknown, [UNLISTED]);
         assert!(place(&plain, "fighter", Archetype::Combat).primary.is_empty());
     }
 
@@ -1003,10 +1007,10 @@ mod tests {
 
     #[test]
     fn a_role_that_names_no_loop_leaves_the_ship_unknown() {
-        let entries = [pledge("Origin M60")];
+        let entries = [pledge(UNLISTED)];
         let refs: Vec<&Map> = entries.iter().collect();
         let a = analyse_guessing(data(), &refs, &said("Combat", "Something new"));
-        assert_eq!(a.unknown, ["Origin M60"]);
+        assert_eq!(a.unknown, [UNLISTED]);
         assert!(provisional_loop("Combat", "").is_none());
     }
 

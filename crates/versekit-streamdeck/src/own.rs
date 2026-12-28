@@ -24,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use versekit_core::basetool::secrets::SystemSecrets;
+use versekit_core::first_run;
 use versekit_core::jsonio;
 use versekit_core::language::Lang;
-use versekit_core::paths::{Host, Paths};
+use versekit_core::paths::Paths;
 use versekit_core::streamdeck::{self, State};
 use versekit_core::telemetry::action::{Fired, Press, Probe};
 use versekit_core::telemetry::passphrase::{self, Passphrase};
@@ -65,19 +66,31 @@ pub struct Telemetry {
     reader: Option<Reader>,
 }
 
-fn own_paths() -> Paths {
-    Paths::new(Host::current())
+/// Paths of its own for a thread or a question, on the computer of `paths`.
+fn beside(paths: &Paths) -> Paths {
+    Paths::new(paths.host.clone())
+}
+
+/// Is VerseKit not set up on this computer yet? Then the plugin reads no setting and keeps nothing: asking for one
+/// would make the data folder, before the player has said where it shall lie.
+fn not_set_up(paths: &Paths) -> bool {
+    first_run::is_new(paths)
 }
 
 impl Telemetry {
     pub fn new(paths: Paths) -> Telemetry {
         let active = Arc::new(AtomicBool::new(false));
-        let settings = own_paths();
-        let probe = Probe::new(telemetry::passphrase_of(own_paths()), move || telemetry::enabled(&settings));
+        let settings = beside(&paths);
+        let probe = Probe::new(telemetry::passphrase_of(beside(&paths)), move || {
+            !not_set_up(&settings) && telemetry::enabled(&settings)
+        });
         Telemetry { paths, active, probe, reader: None }
     }
 
     fn log(&self, line: &str) {
+        if not_set_up(&self.paths) {
+            return;
+        }
         versekit_core::update_run::log_line(std::path::Path::new(&self.paths.app_file("tasten.log")), line);
     }
 }
@@ -86,10 +99,10 @@ impl Game for Telemetry {
     fn set_active(&mut self, on: bool) {
         self.active.store(on, Ordering::Relaxed);
         if on && self.reader.is_none() {
-            let (active, settings) = (Arc::clone(&self.active), own_paths());
+            let (active, settings) = (Arc::clone(&self.active), beside(&self.paths));
             self.reader = Some(Reader::start(
-                telemetry::passphrase_of(own_paths()),
-                move || active.load(Ordering::Relaxed) && telemetry::enabled(&settings),
+                telemetry::passphrase_of(beside(&self.paths)),
+                move || active.load(Ordering::Relaxed) && !not_set_up(&settings) && telemetry::enabled(&settings),
                 || {},
             ));
         }
@@ -101,7 +114,7 @@ impl Game for Telemetry {
         let values = streamdeck::telemetry_value(&game, now, lang, &Limits::default());
         let health = game.read_key("gesundheit", now).and_then(|r| r.number()).map(|share| (share * 100.0, 100.0));
         let class = values.get("schiff_klasse").and_then(|v| v["wert"].as_str()).map(str::to_ascii_lowercase);
-        let shield = class.and_then(|class| {
+        let shield = class.filter(|_| !not_set_up(&self.paths)).and_then(|class| {
             let file = self.paths.app_file(versekit_core::erkul_slots::GAME_SHIPS_FILE);
             streamdeck::shield_kinds_in(&file).get(&class).copied()
         });
@@ -120,13 +133,19 @@ impl Game for Telemetry {
     }
 
     fn remote(&self) -> (String, bool) {
-        let paths = own_paths();
+        if not_set_up(&self.paths) {
+            return (String::new(), false);
+        }
+        let paths = beside(&self.paths);
         let secrets = SystemSecrets::from_host(&paths.host);
         (paths.setting(remote::SETTING).unwrap_or_default(), passphrase::load(&paths, &secrets).is_some())
     }
 
     fn set_remote(&mut self, address: &str, pasted: &str) -> Result<(), &'static str> {
-        let paths = own_paths();
+        if not_set_up(&self.paths) {
+            return Err("einrichtung_nicht_gespeichert");
+        }
+        let paths = beside(&self.paths);
         let address = address.trim();
         if !address.is_empty() && remote::split(address).is_none() {
             return Err("tm_adresse_ungueltig");
@@ -154,5 +173,40 @@ impl Game for Telemetry {
             Fired::Done => Ok(()),
             fired => Err(fired.text_key()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use versekit_core::paths::Host;
+    use versekit_core::pypath::Flavor;
+
+    use super::*;
+
+    /// On a computer VerseKit was never set up on, the plugin makes nothing under Documents.
+    #[test]
+    fn before_the_setup_the_plugin_makes_no_folder() {
+        let home = std::env::temp_dir().join(format!("versekit-sd-neu-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&home);
+        let documents = home.join("Documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        let text = home.to_string_lossy().into_owned();
+        let config = home.join("config").to_string_lossy().into_owned();
+        let host = Host::new(
+            Flavor::native(),
+            &[("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &config), ("XDG_CONFIG_HOME", &config)],
+            &text,
+        );
+        let paths = Paths::new(host);
+        assert!(paths.default_folder().starts_with(&text), "never the folder of this computer");
+        let mut own = Telemetry::new(beside(&paths));
+        own.state(Lang::De);
+        assert!(!own.takes("x"));
+        assert_eq!(own.remote(), (String::new(), false));
+        let _ = own.set_remote("", "");
+        own.log("x");
+        let made: Vec<_> = std::fs::read_dir(&documents).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(made.is_empty(), "{made:?}");
+        let _ = std::fs::remove_dir_all(home);
     }
 }

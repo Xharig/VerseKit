@@ -272,11 +272,23 @@ fn keep_older_format(path: &str) -> bool {
     !older || backup(path)
 }
 
-/// The own hangar, or an empty one. Duplicates are merged and saved.
+/// Merges duplicates after a copy of the file was put beside it ([`backup`]); without that copy the entries stay
+/// as they are. True when something was merged.
+fn merge_with_copy(path: &str, data: &mut Map) -> bool {
+    let mut merged = data.clone();
+    let changed = merge_duplicates(&mut merged);
+    if changed && !backup(path) {
+        return false;
+    }
+    *data = merged;
+    changed
+}
+
+/// The own hangar, or an empty one. Duplicates are merged and saved, the file of before is kept beside it.
 pub fn load(path: &str) -> Map {
     match read(path) {
         Some(mut data) => {
-            if merge_duplicates(&mut data) {
+            if merge_with_copy(path, &mut data) {
                 let _ = save(path, &mut data);
             }
             data
@@ -293,7 +305,7 @@ pub fn load_checked(path: &str) -> Option<Map> {
         return Some(empty());
     }
     let mut data = read(path)?;
-    if merge_duplicates(&mut data) {
+    if merge_with_copy(path, &mut data) {
         let _ = save(path, &mut data);
     }
     Some(data)
@@ -475,7 +487,7 @@ impl Held {
 pub fn load_held(path: &str) -> Held {
     let data = read(path).unwrap_or_else(empty);
     let mut held = Held { base: Some(data.clone()), data };
-    if merge_duplicates(&mut held.data) {
+    if merge_with_copy(path, &mut held.data) {
         let _ = save_held(path, &mut held);
     }
     held
@@ -944,6 +956,67 @@ pub fn from_pledges(entry: &Map) -> bool {
     }
 }
 
+/// The identifiers of the entries from the Basetool that were merged into this one.
+pub const DOUBLE_IDS: &str = "kennungen_doppel";
+/// The identifier a merged double is linked with over there; the sync then uses it instead of the entry's own.
+pub const SYNC_ID: &str = "kennung_basetool";
+
+/// Types that stand under two names (`daten/flottenanalyse.json`), letters and digits only.
+const TWO_NAMES: [(&str, &str); 1] = [("c8rpisces", "c8rpiscesrescue")];
+
+/// The code of a maker written as a word, a full name or a code; empty for one that is not known. Musashi's two
+/// brands count as one.
+fn maker_code(maker: &str) -> &'static str {
+    let plain = slim(maker);
+    let word = match crate::basetool::ship_sync::MAKER_WORDS.iter().find(|(start, _)| plain.starts_with(start)) {
+        Some((_, word)) => slim(word),
+        None => slim(maker.split_whitespace().next().unwrap_or_default()),
+    };
+    let code = CSV_MAKERS.iter().find(|(name, code)| slim(name) == word || slim(code) == word).map_or("", |m| m.1);
+    if code == "MRAI" { "MISC" } else { code }
+}
+
+/// A type name without the maker's word in front, and the maker: the one of that word, else the one said beside it.
+fn bare_type(name: &str, maker: &str) -> (&'static str, String) {
+    let name = py_strip(name);
+    let words = CSV_MAKERS.iter().map(|(full, _)| *full);
+    let words = words.chain(crate::basetool::ship_sync::MAKER_WORDS.iter().map(|(_, word)| *word));
+    for word in words {
+        if let Some((start, rest)) = name.split_at_checked(word.len())
+            && start.eq_ignore_ascii_case(word)
+            && rest.starts_with(' ')
+        {
+            return (maker_code(word), slim(rest));
+        }
+    }
+    (maker_code(maker), slim(name))
+}
+
+/// Whether two names mean the same ship type, however each side writes the maker: the maker's word in front does not
+/// count, two known makers must agree, and a class word at the end (`Frigate`) may be left out. No other words may:
+/// a variant is a type of its own.
+pub fn same_type_name(name: &str, maker: &str, other: &str, other_maker: &str) -> bool {
+    let ((code, name), (other_code, other)) = (bare_type(name, maker), bare_type(other, other_maker));
+    let two_names = TWO_NAMES.iter().any(|(a, b)| (name == *a && other == *b) || (name == *b && other == *a));
+    (code.is_empty() || other_code.is_empty() || code == other_code) && (names_compatible(&name, &other) || two_names)
+}
+
+/// The maker of an entry as written, else its code.
+fn maker_of(entry: &Map) -> &str {
+    let maker = text(entry, "hersteller");
+    if maker.is_empty() { text(entry, "hkurz") } else { maker }
+}
+
+/// Whether two outfits say something else for the same slot.
+fn outfits_differ(a: &Map, b: &Map) -> bool {
+    match (get(a, "belegung"), get(b, "belegung")) {
+        (Some(Value::Object(a)), Some(Value::Object(b))) => {
+            b.iter().any(|(slot, part)| get(a, slot).is_some_and(|mine| !crate::jsonio::py_eq_value(mine, part)))
+        }
+        _ => false,
+    }
+}
+
 /// Does this hangar entry mean the same ship? (`fleet._same_ship`)
 pub fn same_ship(entry: &Map, name: &str, manufacturer: &str, kurz: &str, hkurz: &str) -> bool {
     let wanted = slim(name);
@@ -955,6 +1028,11 @@ pub fn same_ship(entry: &Map, name: &str, manufacturer: &str, kurz: &str, hkurz:
     let e_name = slim_of(entry, "name");
     if wanted.is_empty() {
         return false;
+    }
+    // An entry taken in from the Basetool carries the name as written there.
+    let theirs = if manufacturer.is_empty() { hkurz } else { manufacturer };
+    if text(entry, "herkunft") == BASETOOL && same_type_name(text(entry, "name"), maker_of(entry), name, theirs) {
+        return true;
     }
     let e_hkurz = slim_of(entry, "hkurz");
     let hkurz = slim(hkurz);
@@ -1058,8 +1136,12 @@ fn add_at(
     }
     let mut found = find(ships, name, manufacturer, text(rest, "kurz"), text(rest, "hkurz"));
     if found.is_none() && origin == BASETOOL && py_strip(manufacturer).is_empty() {
-        let same: Vec<usize> =
-            (0..ships.len()).filter(|&i| names_compatible(&slim_of(&ships[i], "name"), &slim(name))).collect();
+        let same: Vec<usize> = (0..ships.len())
+            .filter(|&i| {
+                names_compatible(&slim_of(&ships[i], "name"), &slim(name))
+                    || same_type_name(text(&ships[i], "name"), maker_of(&ships[i]), name, "")
+            })
+            .collect();
         if same.len() == 1 {
             found = Some(same[0]);
         }
@@ -1114,6 +1196,29 @@ pub fn add_ship(data: &mut Map, name: &str, manufacturer: &str, origin: &str, re
     new
 }
 
+/// Keeps the identifiers of a merged double in the entry that stays: the sync must not take them for a ship
+/// removed here.
+fn note_double(target: &mut Map, double: &Map) {
+    let own = crate::basetool::ship_sync::external_id(target);
+    let mut ids: Vec<String> = double_ids(target);
+    for id in double_ids(double).into_iter().chain([crate::basetool::ship_sync::external_id(double)]) {
+        if id != own && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if !ids.is_empty() {
+        map_set(target, DOUBLE_IDS, Value::Array(ids.into_iter().map(Value::str).collect()));
+    }
+}
+
+/// The identifiers of the doubles merged into an entry.
+pub fn double_ids(entry: &Map) -> Vec<String> {
+    match get(entry, DOUBLE_IDS) {
+        Some(Value::Array(ids)) => ids.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Merge duplicate entries; the first stays (`fleet.merge_duplicates`).
 pub fn merge_duplicates(data: &mut Map) -> bool {
     let ships = take_ships(data);
@@ -1128,8 +1233,17 @@ pub fn merge_duplicates(data: &mut Map) -> bool {
             kept.push(s);
             continue;
         };
+        let double = text(&s, "herkunft") == BASETOOL || text(&kept[index], "herkunft") == BASETOOL;
+        // An outfit of a double is never dropped: both entries stay.
+        if double && outfits_differ(&kept[index], &s) {
+            kept.push(s);
+            continue;
+        }
         changed = true;
-        if text(&s, "herkunft") == BASETOOL && text(&kept[index], "herkunft") != BASETOOL {
+        // The bought or entered entry stays; one from the Basetool only stays beside a boat of the catalogue.
+        let (mine, other) = (text(&kept[index], "herkunft"), text(&s, "herkunft"));
+        let bought = |origin: &str| origin != BASETOOL && origin != CATALOG;
+        if (mine == BASETOOL && bought(other)) || (other == BASETOOL && mine == CATALOG) {
             std::mem::swap(&mut kept[index], &mut s);
         }
         let mut rest: Map = IMPORT_KEYS.iter().filter_map(|k| get(&s, k).map(|v| (k.to_string(), v.clone()))).collect();
@@ -1141,12 +1255,21 @@ pub fn merge_duplicates(data: &mut Map) -> bool {
             promote(target, text(&s, "name"), text(&s, "hersteller"), s_origin, &with_source);
         } else if s_origin == CATALOG {
             map_set(&mut rest, "paket", Value::str(""));
-        } else if text(target, "herkunft") == BASETOOL && s_origin != BASETOOL {
-            take_over(target, s_origin, get(&s, "quelle"));
+        } else if s_origin == BASETOOL && text(target, "herkunft") != BASETOOL {
+            map_set(target, FROM_BASETOOL, Value::Bool(true));
         }
         fill(target, &rest);
         if !truthy(get(target, "belegung")) && truthy(get(&s, "belegung")) {
             map_set(target, "belegung", get(&s, "belegung").cloned().unwrap_or(Value::Null));
+        } else if double
+            && let Some(Value::Object(more)) = get(&s, "belegung")
+            && let Some((_, Value::Object(plan))) = target.iter_mut().find(|(k, _)| k == "belegung")
+        {
+            for (slot, part) in more {
+                if get(plan, slot).is_none() {
+                    plan.push((slot.clone(), part.clone()));
+                }
+            }
         }
         for key in [
             "einsatzbereit",
@@ -1159,9 +1282,14 @@ pub fn merge_duplicates(data: &mut Map) -> bool {
             FROM_PLEDGES,
             crate::basetool::ship_sync::ID_FIELD,
         ] {
-            if is_none(get(target, key)) && !is_none(get(&s, key)) {
+            // The identifier of a double from the Basetool is not this entry's; it is noted below.
+            let theirs = key == crate::basetool::ship_sync::ID_FIELD && s_origin == BASETOOL;
+            if !theirs && is_none(get(target, key)) && !is_none(get(&s, key)) {
                 map_set(target, key, get(&s, key).cloned().unwrap_or(Value::Null));
             }
+        }
+        if s_origin == BASETOOL {
+            note_double(target, &s);
         }
     }
     put_ships(data, kept);
@@ -2973,5 +3101,120 @@ mod tests {
         assert_eq!(sync(&skylark), sync(&bare), "the list of pieces does not reach the Basetool");
         assert_eq!(sync(&skylark).len(), 1);
         assert_eq!(crate::basetool::ship_sync::external_id(&skylark), crate::basetool::ship_sync::external_id(&bare));
+    }
+
+    #[test]
+    fn a_ship_type_is_the_same_however_the_maker_is_written() {
+        for (name, maker, other) in [
+            ("Idris-P Frigate", "Aegis Dynamics", "Aegis Idris-P"),
+            ("L-22 Alpha Wolf", "Kruger Intergalactic", "Kruger L-22 Alpha Wolf"),
+            ("Ursa Medivac", "Roberts Space Industries", "RSI Ursa Medivac"),
+            ("C8R Pisces", "Anvil Aerospace", "Anvil C8R Pisces Rescue"),
+            ("F8C Lightning", "", "Anvil F8C Lightning"),
+            ("Razor EX", "Musashi Industrial & Starflight Concern", "Mirai Razor EX"),
+            // The Basetool names some types without a maker.
+            ("RSI Arrastra", "", "Arrastra"),
+            ("C.O. Pioneer", "", "Pioneer"),
+        ] {
+            assert!(same_type_name(name, maker, other, ""), "{name} / {other}");
+            assert!(same_type_name(other, "", name, maker), "{other} / {name}");
+        }
+        for (name, maker, other) in [
+            ("Gladius Valiant", "Aegis Dynamics", "Aegis Gladius"),
+            ("Carrack", "Anvil Aerospace", "Anvil Carrack Expedition"),
+            ("C8 Pisces", "Anvil Aerospace", "Anvil C8R Pisces Rescue"),
+            ("C8X Pisces Expedition", "Anvil Aerospace", "Anvil C8R Pisces Rescue"),
+            ("Razor", "Mirai", "Mirai Razor EX"),
+            ("Ursa", "Roberts Space Industries", "RSI Ursa Medivac"),
+            ("F8C Lightning", "Anvil Aerospace", "Aegis F8C Lightning"),
+            ("Sabre", "Aegis Dynamics", "Aegis Sabre Raven EX"),
+        ] {
+            assert!(!same_type_name(name, maker, other, ""), "{name} / {other}");
+        }
+        // The one pair of two names stands in the table of the fleet analysis.
+        let table = include_str!("../../../daten/flottenanalyse.json");
+        let at = table.find("\"name\": \"C8R Pisces Rescue\"").expect("listed");
+        assert!(table[at..at + 120].contains("\"C8R Pisces\""), "{}", &table[at..at + 120]);
+    }
+
+    /// The bought entry stays with everything it has; the entry from the Basetool only fills what is missing and
+    /// leaves its identifier behind.
+    #[test]
+    fn a_double_from_the_basetool_is_merged_into_the_bought_entry() {
+        let mut data = parse(
+            r#"{"format": 1, "schiffe": [
+            {"name": "Idris-P Frigate", "hersteller": "Aegis Dynamics", "herkunft": "pledge", "kennung": "vk-own",
+             "paket": "Idris", "preis": "1500", "behalten": true, "einsatzbereit": true, "belegung": {"a": "gun"}},
+            {"name": "Aegis Idris-P", "hersteller": "", "herkunft": "basetool", "kennung": "vk-double",
+             "einsatzbereit": false, "einheit": "unit-1", "lti": true, "belegung": {}},
+            {"name": "Gladius Valiant", "hersteller": "Aegis Dynamics", "herkunft": "pledge", "kurz": "AEGS_Gladius",
+             "belegung": {}},
+            {"name": "Aegis Gladius", "hersteller": "", "herkunft": "basetool", "belegung": {}}]}"#,
+        );
+        assert!(merge_duplicates(&mut data));
+        let left = ships(&data);
+        let names: Vec<&str> = left.iter().map(|s| text(s, "name")).collect();
+        assert_eq!(names, ["Idris-P Frigate", "Gladius Valiant", "Aegis Gladius"]);
+        let idris = left[0];
+        for (key, value) in [
+            ("kennung", "vk-own"),
+            ("herkunft", "pledge"),
+            ("paket", "Idris"),
+            ("preis", "1500"),
+            ("einheit", "unit-1"),
+        ] {
+            assert_eq!(text(idris, key), value, "{key}");
+        }
+        assert_eq!(get(idris, "einsatzbereit"), Some(&Value::Bool(true)));
+        assert_eq!(get(idris, KEEP), Some(&Value::Bool(true)));
+        assert_eq!(get(idris, "lti"), Some(&Value::Bool(true)), "missing here, so from the double");
+        assert_eq!(get(idris, DOUBLE_IDS), Some(&Value::Array(vec![Value::str("vk-double")])));
+        assert!(!merge_duplicates(&mut data), "steady");
+    }
+
+    /// Before entries go together, the file of before lies beside the hangar; without that copy both entries stay,
+    /// in memory and on disk.
+    #[test]
+    fn doubles_go_together_only_after_a_copy_was_made() {
+        let start = r#"{"format": 2, "schiffe": [
+            {"name": "Idris-P Frigate", "hersteller": "Aegis Dynamics", "herkunft": "pledge", "belegung": {}},
+            {"name": "Aegis Idris-P", "hersteller": "", "herkunft": "basetool", "kennung": "vk-double", "belegung": {}}]}"#;
+        type Way = fn(&str) -> Map;
+        let ways: [(&str, Way); 3] = [
+            ("load", load),
+            ("load_checked", |path| load_checked(path).expect("readable")),
+            ("load_held", |path| load_held(path).data),
+        ];
+        for (name, way) in ways {
+            let path = scratch(&format!("kopie-{name}"), start);
+            let copy = jsonio::backup_name(&path);
+            assert_eq!(ships(&way(&path)).len(), 1, "{name}");
+            assert_eq!(ships(&on_disk(&path)).len(), 1, "{name}");
+            assert_eq!(std::fs::read_to_string(&copy).expect("copy"), start, "{name}: the file of before");
+
+            let path = scratch(&format!("ohne-kopie-{name}"), start);
+            std::fs::create_dir(jsonio::backup_name(&path)).expect("in the way");
+            assert_eq!(ships(&way(&path)).len(), 2, "{name}: no copy, nothing merged");
+            assert_eq!(std::fs::read_to_string(&path).expect("file"), start, "{name}: untouched");
+        }
+    }
+
+    /// Two outfits that differ are both kept, as two entries; outfits that agree go together.
+    #[test]
+    fn an_outfit_of_the_double_is_never_lost() {
+        let both = |mine: &str, double: &str| {
+            parse(&format!(
+                r#"{{"format": 1, "schiffe": [
+                {{"name": "Idris-P Frigate", "hersteller": "Aegis Dynamics", "herkunft": "pledge", "belegung": {mine}}},
+                {{"name": "Aegis Idris-P", "hersteller": "", "herkunft": "basetool", "belegung": {double}}}]}}"#
+            ))
+        };
+        let mut data = both(r#"{"a": "gun"}"#, r#"{"a": "laser"}"#);
+        merge_duplicates(&mut data);
+        assert_eq!(ships(&data).len(), 2);
+        let mut data = both(r#"{"a": "gun"}"#, r#"{"a": "gun", "b": "shield"}"#);
+        assert!(merge_duplicates(&mut data));
+        assert_eq!(ships(&data).len(), 1);
+        assert_eq!(get(ships(&data)[0], "belegung"), Some(&Value::Object(parse(r#"{"a": "gun", "b": "shield"}"#))));
     }
 }

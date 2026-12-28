@@ -333,7 +333,7 @@ fn learn_merge(sub: &mut Map, old: &str, merge: &stock_sync::Merge, names: &BTre
 }
 
 /// `bt`s the Basetool answered with `unmatched` and the catalog did not lead anywhere yet: old `bt` in lower case →
-/// `{bt, item, names, at}`. Asked again once an hour ([`feed::RESOLVE_AGAIN`]), as an old id may resolve to the entry
+/// `{bt, item, names, at}`. Asked again after [`feed::RESOLVE_AGAIN`], as an old id may resolve to the entry
 /// it was folded into from a later release of the Basetool on, while its name never does.
 const ORPHANS: &str = "unmatched_ids";
 
@@ -375,7 +375,7 @@ fn orphan_bt(sub: &mut Map, bt: &str, item: bool, now: f64) {
     put_orphans(sub, orphans);
 }
 
-/// Asks the catalog again for the `bt`s kept by [`orphan_bt`] whose hour is over.
+/// Asks the catalog again for the `bt`s kept by [`orphan_bt`] that are due.
 fn ask_orphans(pass: &Pass<'_>, sub: &mut Map) -> Result<(), ApiError> {
     let kept = match get(sub, ORPHANS) {
         Some(Value::Object(orphans)) => orphans.clone(),
@@ -385,7 +385,7 @@ fn ask_orphans(pass: &Pass<'_>, sub: &mut Map) -> Result<(), ApiError> {
         .iter()
         .filter_map(|(_, entry)| {
             let Value::Object(entry) = entry else { return None };
-            (pass.now - number(get(entry, "at")) >= feed::RESOLVE_AGAIN).then(|| {
+            (pass.now - number(get(entry, "at")) >= pass.conn.resolve_again()).then(|| {
                 (
                     get(entry, "bt").and_then(Value::as_str).unwrap_or_default().to_string(),
                     get(entry, "item").is_some_and(truthy),
@@ -394,26 +394,36 @@ fn ask_orphans(pass: &Pass<'_>, sub: &mut Map) -> Result<(), ApiError> {
             })
         })
         .collect();
-    for (bt, item, names) in due.into_iter().filter(|(bt, _, _)| !bt.is_empty()) {
-        let kind = if item { "ITEM" } else { "MATERIAL" };
-        let reference = Value::Object(vec![("bt".into(), Value::str(&bt))]);
-        match feed::resolve_now(pass.conn, kind, &[reference])?.into_iter().next() {
-            Some(feed::Resolved::Found { bt: new, name }) if new.to_lowercase() != bt.to_lowercase() => {
-                learn_merge(sub, &bt, &stock_sync::Merge { bt: new, name, item }, &names);
-            }
-            _ => {
-                let mut orphans = take_object(sub, ORPHANS);
-                if let Some(Value::Object(entry)) =
-                    orphans.iter_mut().find(|(k, _)| *k == bt.to_lowercase()).map(|(_, v)| v)
-                {
-                    map_set(entry, "at", Value::Float(pass.now));
+    for (kind, item) in KINDS {
+        let of_kind: Vec<_> = due.iter().filter(|(bt, i, _)| *i == item && !bt.is_empty()).collect();
+        let ids: Vec<&str> = of_kind.iter().map(|(bt, _, _)| bt.as_str()).collect();
+        // Over the daily limit they count as asked and wait for the next time; the sync goes on.
+        let answers = match feed::resolve_ids(pass.conn, kind, &ids) {
+            Err(error) if feed::catalog_quota(&error) => vec![feed::Resolved::Not(String::new()); ids.len()],
+            answers => answers?,
+        };
+        for ((bt, _, names), answer) in of_kind.into_iter().zip(answers) {
+            match answer {
+                feed::Resolved::Found { bt: new, name } if new.to_lowercase() != bt.to_lowercase() => {
+                    learn_merge(sub, bt, &stock_sync::Merge { bt: new, name, item }, names);
                 }
-                put_orphans(sub, orphans);
+                _ => {
+                    let mut orphans = take_object(sub, ORPHANS);
+                    if let Some(Value::Object(entry)) =
+                        orphans.iter_mut().find(|(k, _)| *k == bt.to_lowercase()).map(|(_, v)| v)
+                    {
+                        map_set(entry, "at", Value::Float(pass.now));
+                    }
+                    put_orphans(sub, orphans);
+                }
             }
         }
     }
     Ok(())
 }
+
+/// The two kinds of the stock with whether they are items.
+const KINDS: [(&str, bool); 2] = [("MATERIAL", false), ("ITEM", true)];
 
 /// Lookup key of a row → the name it takes, for the rows of folded materials.
 fn renames_of(sub: &Map) -> BTreeMap<String, String> {
@@ -436,17 +446,31 @@ fn merged_bts(sub: &Map) -> BTreeMap<String, String> {
 /// a merge; otherwise the names resolved to it are asked again by name at the next pass, and the `bt` once a day.
 fn after_unmatched(pass: &Pass<'_>, sub: &mut Map, lots: &[(String, bool)]) -> Result<(), ApiError> {
     let mut asked: BTreeSet<String> = BTreeSet::new();
-    for (bt, item) in lots {
-        if !asked.insert(bt.to_lowercase()) {
-            continue;
-        }
-        let kind = if *item { "ITEM" } else { "MATERIAL" };
-        let reference = Value::Object(vec![("bt".into(), Value::str(bt))]);
-        match feed::resolve_now(pass.conn, kind, &[reference])?.into_iter().next() {
-            Some(feed::Resolved::Found { bt: new, name }) if new.to_lowercase() != bt.to_lowercase() => {
-                learn_merge(sub, bt, &stock_sync::Merge { bt: new, name, item: *item }, &BTreeSet::new());
+    // A `bt` the catalog was asked about already is not asked again before it is due ([`ask_orphans`]): a lot held
+    // back as refused comes by at every pass.
+    let orphans = take_object(sub, ORPHANS);
+    let fresh = |bt: &str| {
+        matches!(get(&orphans, &bt.to_lowercase()), Some(Value::Object(entry))
+            if pass.now - number(get(entry, "at")) < pass.conn.resolve_again())
+    };
+    let once: Vec<&(String, bool)> =
+        lots.iter().filter(|(bt, _)| !fresh(bt) && asked.insert(bt.to_lowercase())).collect();
+    put_orphans(sub, orphans);
+    for (kind, item) in KINDS {
+        let ids: Vec<&str> = once.iter().filter(|(_, i)| *i == item).map(|(bt, _)| bt.as_str()).collect();
+        // The change set went out already: over the daily limit the sync must not fail here. The ids are kept as
+        // unanswered, so their names are looked up at a later pass, before anything is sent.
+        let answers = match feed::resolve_ids(pass.conn, kind, &ids) {
+            Err(error) if feed::catalog_quota(&error) => vec![feed::Resolved::Not(String::new()); ids.len()],
+            answers => answers?,
+        };
+        for (bt, answer) in ids.into_iter().zip(answers) {
+            match answer {
+                feed::Resolved::Found { bt: new, name } if new.to_lowercase() != bt.to_lowercase() => {
+                    learn_merge(sub, bt, &stock_sync::Merge { bt: new, name, item }, &BTreeSet::new());
+                }
+                _ => orphan_bt(sub, bt, item, pass.now),
             }
-            _ => orphan_bt(sub, bt, *item, pass.now),
         }
     }
     Ok(())
@@ -585,10 +609,15 @@ impl StockArea {
         let mut server_raw = split_complete(pass, sub, server_raw)?;
         // A material the Basetool folded into another: its lot went, the lot of the other came or grew by its
         // amount. Taken over only when the catalog agrees.
-        for (old, merge) in stock_sync::merge_candidates(&before, &server_raw) {
-            let kind = if merge.item { "ITEM" } else { "MATERIAL" };
-            if feed::confirms_merge(pass.conn, kind, &old, &merge.bt)? {
-                learn_merge(sub, &old, &merge, &BTreeSet::new());
+        let candidates: Vec<(String, stock_sync::Merge)> =
+            stock_sync::merge_candidates(&before, &server_raw).into_iter().collect();
+        for (kind, item) in KINDS {
+            let of_kind: Vec<_> = candidates.iter().filter(|(_, merge)| merge.item == item).collect();
+            let pairs: Vec<(&str, &str)> = of_kind.iter().map(|(old, m)| (old.as_str(), m.bt.as_str())).collect();
+            for ((old, merge), confirmed) in of_kind.into_iter().zip(feed::confirms_merges(pass.conn, kind, &pairs)?) {
+                if confirmed {
+                    learn_merge(sub, old, merge, &BTreeSet::new());
+                }
             }
         }
         ask_orphans(pass, sub)?;

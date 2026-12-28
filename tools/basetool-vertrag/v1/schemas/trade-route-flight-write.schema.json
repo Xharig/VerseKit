@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-flight-write.schema.json",
+  "title": "Trade-route flight writes",
+  "description": "The bodies and answers of the flight writes. No body carries a stop, a plan or the profit; the server takes the route from the job.",
+  "$defs": {
+    "start": {
+      "type": "object",
+      "description": "Starts a flight on a route a job found.",
+      "properties": {
+        "startId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id the client makes for one wish of the member to fly, kept for every repeat. While its flight runs the answer is that flight; once it has ended it is 409 TRADE_ROUTE_FLIGHT_START_USED."
+        },
+        "jobId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "A job of the client that ended with a route, at most 30 minutes ago."
+        },
+        "routeIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "The index of the route in the job's result."
+        }
+      },
+      "required": [
+        "startId",
+        "jobId",
+        "routeIndex"
+      ],
+      "additionalProperties": false
+    },
+    "position": {
+      "type": "object",
+      "description": "Moves the convoy one step.",
+      "properties": {
+        "flightId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id of the flight the client shows; a flight started since is 404 TRADE_ROUTE_NO_FLIGHT."
+        },
+        "fromStep": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step the client shows."
+        },
+        "toStep": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The step it takes, one more or one less."
+        },
+        "stepCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The flight's stepCounter the client shows; a stale one is 409 VERSION_CONFLICT."
+        }
+      },
+      "required": [
+        "flightId",
+        "fromStep",
+        "toStep",
+        "stepCounter"
+      ],
+      "additionalProperties": false
+    },
+    "tick": {
+      "type": "object",
+      "description": "Ticks or unticks a loading job.",
+      "properties": {
+        "ticked": {
+          "type": "boolean",
+          "description": "Whether the loading job is done."
+        },
+        "actualScu": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000,
+          "description": "What was traded, in SCU; left out, the planned quantity. 0 for a trade that did not happen."
+        },
+        "actualPrice": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999,
+          "description": "The actual price of one SCU, in aUEC; left out, the planned price."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The loading job's counter the client last read."
+        }
+      },
+      "required": [
+        "ticked",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "marks": {
+      "type": "object",
+      "description": "Replaces the marks.",
+      "properties": {
+        "flightId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id of the flight the client shows; a flight started since is 404 TRADE_ROUTE_NO_FLIGHT."
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "trade-route-step.schema.json#/$defs/mark"
+          },
+          "description": "Every mark of the flight; the list replaces the flight's."
+        },
+        "routeCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The flight's routeCounter the client last read."
+        }
+      },
+      "required": [
+        "flightId",
+        "marks",
+        "routeCounter"
+      ],
+      "additionalProperties": false
+    },
+    "counter": {
+      "type": "object",
+      "description": "Undoes or repeats an edit, or ends the flight.",
+      "properties": {
+        "flightId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The id of the flight the client shows; a flight started since is 404 TRADE_ROUTE_NO_FLIGHT."
+        },
+        "routeCounter": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The flight's routeCounter the client last read."
+        }
+      },
+      "required": [
+        "flightId",
+        "routeCounter"
+      ],
+      "additionalProperties": false
+    },
+    "delete": {
+      "type": "object",
+      "description": "Deletes the history entry the path names; the body is an empty object.",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "description": "An entry of the flight history.",
+      "properties": {
+        "historyId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The entry of the flight history that was made or deleted."
+        }
+      },
+      "required": [
+        "historyId"
+      ]
+    }
+  }
+}

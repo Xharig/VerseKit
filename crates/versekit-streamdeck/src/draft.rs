@@ -427,6 +427,30 @@ pub fn lamp_key(ctx: &Ctx, name: &str, s: u8) -> String {
     )
 }
 
+/// A warning lamp of the ship with its symbol (the body of a symbol of 24 by 24) above its name: `s` is 0 (well,
+/// green), 1 (attention), 2 (warning, blinking) as in [`lamp_key`], 3 off (grey) and `None` without a state (grey,
+/// with a dash). The green is that of the state, not the main colour of the deck.
+pub fn warning_key(ctx: &Ctx, name: &str, s: Option<u8>, symbol: &str) -> String {
+    let (f, opacity, ink) = match s {
+        Some(0) => (GAIN, 0.1, GAIN),
+        Some(1) => (O, 0.85, "#1b1200"),
+        Some(2) => (R, 0.85 * blink(ctx), W),
+        _ => (D, 0.0, M),
+    };
+    let icon = format!(
+        r#"<g transform="translate(39 20) scale(2.75)" fill="none" stroke="{ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>"#
+    );
+    let (name_at, dash) = match s {
+        Some(_) => (118.0, String::new()),
+        None => (106.0, text(72.0, 130.0, 24.0, M, "–", "middle")),
+    };
+    format!(
+        r#"<svg viewBox="0 0 144 144"><rect width="144" height="144" rx="20" fill="{GROUND}"/><rect x="8" y="8" width="128" height="128" rx="15" fill="{f}" opacity="{}"/><rect x="8" y="8" width="128" height="128" rx="15" fill="none" stroke="{f}" stroke-width="4"/>{icon}{}{dash}</svg>"#,
+        num(opacity),
+        text(72.0, name_at, fit(name, 86.0, 26.0), ink, name, "middle")
+    )
+}
+
 /// `schalter`: a switch with its state word.
 pub fn switch_key(ctx: &Ctx, name: &str, on: bool, word: &str) -> String {
     let g = &ctx.g;
@@ -575,22 +599,6 @@ pub fn action_key(name: &str, symbol: Option<&str>, f: &str, pressed: bool) -> S
         None => text(72.0, 82.0, fit(name, 114.0, 29.0), W, name, "middle"),
     };
     key(&inner, f, if pressed { "#26331a" } else { GROUND })
-}
-
-/// `nav` held down: a bar along the foot of the key fills (0 to 1); full, letting go goes back.
-pub fn with_hold_bar(mut svg: String, ctx: &Ctx, here: bool, hold: f64) -> String {
-    if hold <= 0.0 {
-        return svg;
-    }
-    let colour = if here { DARK } else { ctx.g.as_str() };
-    let bar = format!(
-        r#"<rect x="18" y="124" width="108" height="8" rx="4" fill="{colour}" opacity=".28"/><rect x="18" y="124" width="{}" height="8" rx="4" fill="{colour}"/>"#,
-        num((108.0 * hold).clamp(8.0, 108.0))
-    );
-    if let Some(end) = svg.rfind("</svg>") {
-        svg.insert_str(end, &bar);
-    }
-    svg
 }
 
 /// `nav`: a key of the column of pages: the area large, the page below, one dot for each page of the area.

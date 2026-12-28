@@ -1264,19 +1264,23 @@ impl HandleSearch {
         } else {
             let height = if wide { MEMBERS_HEIGHT_PAGE } else { MEMBERS_HEIGHT };
             let mut send = None;
-            egui::ScrollArea::vertical()
-                .id_salt(("org-mitglieder", wide))
-                .max_height(height)
-                .min_scrolled_height(height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
+            crate::widgets::scroll_area(
+                ui,
+                scheme,
+                egui::ScrollArea::vertical()
+                    .id_salt(("org-mitglieder", wide))
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .auto_shrink([false, true]),
+                |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for member in &roster.members {
                         if let Some(handle) = self.member_row(ui, scheme, member, &roster.sid, wide) {
                             send = Some(handle);
                         }
                     }
-                });
+                },
+            );
             if let Some(handle) = send {
                 self.search(ui.ctx(), &handle, false);
             }
@@ -1667,9 +1671,9 @@ pub(crate) mod tests {
         ))
     }
 
-    /// Waits until the list asked for came (a thread of its own), at most ten seconds.
+    /// Waits until the list asked for came (a thread of its own).
     fn wait_for_list(search: &mut HandleSearch) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + crate::wait_limit();
         while search.list_loading() && std::time::Instant::now() < end {
             search.tick();
             std::thread::sleep(std::time::Duration::from_millis(5));

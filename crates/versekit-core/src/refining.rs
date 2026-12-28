@@ -246,14 +246,37 @@ fn whole(value: &Value) -> i64 {
     }
 }
 
-/// A bonus as a number, for comparing and showing.
-fn bonus_of(value: &Value) -> f64 {
-    match value {
-        Value::Int(n) => n.parse().unwrap_or(0.0),
-        Value::Float(x) => *x,
-        Value::Bool(b) => f64::from(u8::from(*b)),
-        _ => 0.0,
+/// The bonus of a profile for a material, compared by the key: the one value the table and the box below an ore
+/// show. 0 where the profile does not name it.
+fn bonus(mining: &MiningData, profile: &str, material: &str) -> i64 {
+    let wanted = mining.material_key(material);
+    mining
+        .profiles()
+        .iter()
+        .find(|(id, _)| id == profile)
+        .and_then(|(_, values)| values.iter().find(|(m, _)| mining.material_key(m) == wanted))
+        .map_or(0, |(_, v)| whole(v))
+}
+
+impl Row {
+    /// Whether the column holds the best value of the row: every column with it, none where all are the same.
+    pub fn is_best(&self, column: usize) -> bool {
+        let top = self.values.iter().max();
+        self.best.is_some() && self.values.get(column) == top
     }
+}
+
+/// The names of the refineries with the best bonus of [`for_ore`], each once.
+pub fn best_names(rows: &[(Vec<String>, String, f64)]) -> String {
+    let Some(top) = rows.first().map(|row| row.2) else { return String::new() };
+    let mut names: Vec<String> = Vec::new();
+    for (stations, _, _) in rows.iter().take_while(|row| row.2 == top) {
+        let name = short_name(stations);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
 }
 
 /// The stations bundled per (system, profile), in the order they first appear; only stations whose profile
@@ -295,36 +318,30 @@ pub fn matrix(mining: &MiningData) -> (Vec<Column>, Vec<Row>) {
         .iter()
         .map(|((system, _), names)| Column { names: sorted_names(names), system: system.clone() })
         .collect();
+    // Materials with the same key are one row, under the name met first.
     let mut materials: Vec<String> = Vec::new();
+    let add = |materials: &mut Vec<String>, name: &str| {
+        let key = mining.material_key(name);
+        if !materials.iter().any(|known| mining.material_key(known) == key) {
+            materials.push(name.to_string());
+        }
+    };
     for (_, values) in mining.profiles() {
         for (material, _) in values {
-            if !materials.contains(material) {
-                materials.push(material.clone());
-            }
+            add(&mut materials, material);
         }
     }
     // Ores and raw materials no profile names still get a row (all 0 %), so a new ore is not missing.
     for element in mining.elements() {
-        let refinable = element.name.ends_with(" (Ore)") || element.name.ends_with(" (Raw)");
-        if refinable && !materials.contains(&element.name) {
-            materials.push(element.name.clone());
+        if element.name.ends_with(" (Ore)") || element.name.ends_with(" (Raw)") {
+            add(&mut materials, &element.name);
         }
     }
     materials.sort_by_cached_key(|m| lower(m));
     let rows = materials
         .into_iter()
         .map(|material| {
-            let values: Vec<i64> = order
-                .iter()
-                .map(|((_, profile), _)| {
-                    mining
-                        .profiles()
-                        .iter()
-                        .find(|(id, _)| id == profile)
-                        .and_then(|(_, values)| values.iter().find(|(m, _)| *m == material))
-                        .map_or(0, |(_, v)| whole(v))
-                })
-                .collect();
+            let values: Vec<i64> = order.iter().map(|((_, profile), _)| bonus(mining, profile, &material)).collect();
             let best = match values.iter().max() {
                 Some(top) if values.iter().any(|v| v != top) => values.iter().position(|v| v == top),
                 _ => None,
@@ -342,20 +359,12 @@ pub fn for_ore(mining: &MiningData, material: &str) -> Vec<(Vec<String>, String,
     if mining.profiles().is_empty() {
         return Vec::new();
     }
-    let wanted = mining.material_key(material);
-    let bonus = |profile: &str| {
-        mining
-            .profiles()
-            .iter()
-            .find(|(id, _)| id == profile)
-            .and_then(|(_, values)| values.iter().find(|(m, _)| mining.material_key(m) == wanted))
-            .map_or(0.0, |(_, v)| bonus_of(v))
-    };
     let mut result: Vec<(Vec<String>, String, f64)> = bundles(mining)
         .into_iter()
         .map(|((system, profile), mut names)| {
             names.sort();
-            (names, system, bonus(&profile))
+            let percent = bonus(mining, &profile, material) as f64;
+            (names, system, percent)
         })
         .collect();
     result.sort_by(|a, b| {
@@ -366,9 +375,9 @@ pub fn for_ore(mining: &MiningData, material: &str) -> Vec<(Vec<String>, String,
     result
 }
 
-/// The short name of a column (`pages._refinery_short`): the first word of the first station; a gateway gets
-/// "-Gate", since "Pyro Gateway" stands in Nyx and "Pyro" alone would say the wrong system.
-pub fn short_name(names: &[String]) -> String {
+/// The short names of stations (`pages._refinery_short`): the first word of each, once; a gateway gets "-Gate",
+/// since "Pyro Gateway" stands in Nyx and "Pyro" alone would say the wrong system.
+fn short_names(names: &[String]) -> Vec<String> {
     let mut shorts: Vec<String> = Vec::new();
     for name in names.iter().filter(|n| !n.is_empty()) {
         let mut word = name.split(' ').next().unwrap_or_default().to_string();
@@ -379,23 +388,19 @@ pub fn short_name(names: &[String]) -> String {
             shorts.push(word);
         }
     }
-    shorts.into_iter().next().unwrap_or_else(|| "—".to_string())
+    shorts
 }
 
-/// The short name of the first station in the box of an ore (`pages.py`, the box below an ore): the first
-/// word, without "-Gate", and how many other short names there are.
+/// The short name of a column: that of its first station.
+pub fn short_name(names: &[String]) -> String {
+    short_names(names).into_iter().next().unwrap_or_else(|| "—".to_string())
+}
+
+/// The short name of the first station in the box of an ore and how many other short names there are.
 pub fn box_name(names: &[String]) -> (String, usize) {
-    let mut shorts: Vec<&str> = Vec::new();
-    for name in names {
-        let word = name.split(' ').next().unwrap_or_default();
-        if !shorts.contains(&word) {
-            shorts.push(word);
-        }
-    }
-    match shorts.first() {
-        Some(first) => (first.to_string(), shorts.len() - 1),
-        None => (String::new(), 0),
-    }
+    let shorts = short_names(names);
+    let more = shorts.len().saturating_sub(1);
+    (shorts.into_iter().next().unwrap_or_default(), more)
 }
 
 /// The widest short name that stands on one line above a column.
@@ -537,7 +542,7 @@ mod tests {
         assert!(found.iter().all(|(_, _, bonus)| *bonus == 3.0), "{found:?}");
         let gold = for_ore(&data(), "Gold");
         assert_eq!(gold[0].2, 5.0);
-        assert_eq!(gold.last().unwrap().2, -2.7);
+        assert_eq!(gold.last().unwrap().2, -2.0, "the value of the table: cut toward zero");
         assert_eq!((gold[0].1.as_str(), gold[0].0[0].as_str()), ("Nyx", "Levski"));
         assert!(for_ore(&data(), "Quantainium").iter().all(|(_, _, bonus)| *bonus == 0.0));
     }
@@ -548,7 +553,7 @@ mod tests {
         assert_eq!(short_name(&names(&["Pyro Gateway (Nyx)"])), "Pyro-Gate");
         assert_eq!(short_name(&names(&["ARC-L1 Wide", "CRU-L1 Dream"])), "ARC-L1");
         assert_eq!(short_name(&[]), "—");
-        assert_eq!(box_name(&names(&["Pyro Gateway", "Pyro Gateway (Nyx)", "Levski"])), ("Pyro".to_string(), 1));
+        assert_eq!(box_name(&names(&["Pyro Gateway", "Pyro Gateway (Nyx)", "Levski"])), ("Pyro-Gate".to_string(), 1));
         assert_eq!(head("ARC-L1"), "ARC-L1");
         assert_eq!(head("Checkmate"), "Check\nmate");
         assert_eq!(head("Pyro-Gate"), "Pyro-\nGate");

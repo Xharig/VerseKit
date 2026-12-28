@@ -482,7 +482,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
         let host =
-            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy())
+                .with_drives(&[]);
         (Paths::for_copy(host, &root.to_string_lossy()).expect("a copy"), root)
     }
 

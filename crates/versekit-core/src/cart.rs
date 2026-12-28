@@ -277,6 +277,49 @@ pub struct Invoice {
     pub without_slot_data: Vec<String>,
 }
 
+impl Invoice {
+    /// The lines of the ships in the hangar and on the wish list, in the order of the window: those still to get
+    /// and those ticked off. The farm notes are no part of them.
+    pub fn of_ships(&self) -> (Vec<Line>, Vec<Line>) {
+        let mut all: Vec<Line> = self.lines.iter().filter(|l| l.origin != Origin::Notepad).cloned().collect();
+        bill_order(&mut all);
+        all.into_iter().partition(|l| !l.done)
+    }
+}
+
+/// Sources that know the slots of the ships only: which lines a bill holds needs no price and no recipe.
+pub struct SlotsOnly<'a>(pub &'a dyn Fn(&Map, &Map) -> Vec<Slot>);
+
+impl Sources for SlotsOnly<'_> {
+    fn shop_known(&self, _reference: &str) -> bool {
+        false
+    }
+
+    fn cheapest(&self, _reference: &str) -> Option<(f64, String, String)> {
+        None
+    }
+
+    fn shops_for(&self, _reference: &str) -> Vec<Offer> {
+        Vec::new()
+    }
+
+    fn raw_buy_price(&self, _material: &str) -> f64 {
+        0.0
+    }
+
+    fn recipe_for(&self, _reference: &str, _name: &str) -> Option<Recipe> {
+        None
+    }
+
+    fn ship_offers(&self, _name: &str) -> Vec<Offer> {
+        Vec::new()
+    }
+
+    fn slots(&self, ship: &Map, chosen: &Map) -> Vec<Slot> {
+        (self.0)(ship, chosen)
+    }
+}
+
 // ------------------------------------------------------------ the equipment
 
 fn loadout(entry: &Map) -> &[(String, Value)] {
@@ -522,6 +565,17 @@ pub fn line_items(entry: &Map, sources: &dyn Sources) -> (State, Vec<Line>) {
     result.sort_by(|a, b| (&a.slot_kind, &a.path).cmp(&(&b.slot_kind, &b.path)));
     let state = if result.is_empty() { State::NothingOpen } else { State::Open };
     (state, result)
+}
+
+/// The parts a ship still has to get, the one number of its mark in the hangar and of the shopping list: the open
+/// lines of its bill. Without slot data no bill can be made: then the parts of its plan not ticked off.
+pub fn still_to_get(entry: &Map, sources: Option<&dyn Sources>) -> usize {
+    let planned = crate::hangar::open_count(entry);
+    let Some(sources) = sources.filter(|_| planned > 0) else { return planned };
+    match line_items(entry, sources) {
+        (State::NoData, _) => planned,
+        (_, lines) => lines.iter().filter(|line| !line.done).count(),
+    }
 }
 
 // ------------------------------------------------------------ the two ways

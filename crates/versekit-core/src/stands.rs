@@ -80,6 +80,10 @@ const HEADER_KEYS: [&str; 10] = [
     "angaben_quelle",
 ];
 
+/// Lists that show again what another area holds: the places contracts are taken at are part of their regions. A stand
+/// made before such a list was kept has none, so a comparison would call every entry new.
+const SECOND_VIEWS: [(&str, &str); 1] = [("auftragsruf", "annahme")];
+
 /// The fields that name an entry of a list, in the order they are tried.
 const IDENTITY: [&str; 9] = ["key", "klasse", "class", "className", "tag", "guid", "id", "titel_key", "name"];
 
@@ -262,6 +266,9 @@ pub fn add_areas(cache: &CacheFile, root: &Value, into: &mut BTreeMap<String, Ar
     let Some(Value::Object(map)) = base else { return };
     for (key, value) in map {
         if HEADER_KEYS.contains(&key.as_str()) || !matches!(value, Value::Array(_) | Value::Object(_)) {
+            continue;
+        }
+        if SECOND_VIEWS.contains(&(cache.area, key.as_str())) {
             continue;
         }
         let name = format!("{}.{key}", cache.area);

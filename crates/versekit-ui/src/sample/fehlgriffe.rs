@@ -115,14 +115,14 @@ fn the_choice_of_the_start_page_is_a_row_of_the_general_page_and_is_written() {
         texts.iter().find(|(text, _)| *text == t("hf_gruppe_industrie").to_uppercase()).expect("the menu").1.x + 100.0;
     let field = texts.iter().find(|(text, at)| *text == t("hf_uebersicht") && at.x > menu).expect("the field").1;
     bench.click_at(field);
-    let wanted = format!("{} › {}", t("hf_gruppe_industrie"), t("hf_auftragslog"));
+    let wanted = format!("{} › {}", t("hf_gruppe_industrie"), t("hf_herstellung"));
     let list = bench.settle();
     let entry = list.iter().find(|(text, _)| *text == wanted).unwrap_or_else(|| panic!("{wanted}: {list:?}")).1;
     bench.click_at(entry);
     bench.settle();
-    assert_eq!(bench.page.start_page, "hf_auftragslog");
+    assert_eq!(bench.page.start_page, "hf_herstellung");
     let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
-    assert!(file.contains("\"startseite\": \"hf_auftragslog\""), "{file}");
+    assert!(file.contains("\"startseite\": \"hf_herstellung\""), "{file}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

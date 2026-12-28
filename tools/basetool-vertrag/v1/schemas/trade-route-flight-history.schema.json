@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/trade-route-flight-history.schema.json",
+  "title": "Trade-route flight history",
+  "description": "The member's ended flights, the last ended first. No entry holds a stop, leg or route time.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Its id."
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "What it was started from: COMPUTED, SAVED, UNIT, SHARED or MISSION. Read a value you do not know as UNKNOWN."
+          },
+          "outcome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "FINISHED, ABANDONED or EXPIRED. Read a value you do not know as UNKNOWN."
+          },
+          "stopReached": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The number of the stop it ended at, counted from 1."
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "stops": {
+            "$ref": "saved-trade-route-list.schema.json#/properties/items/items/properties/stops",
+            "description": "Its stops in order."
+          },
+          "ships": {
+            "$ref": "saved-trade-route-list.schema.json#/properties/items/items/properties/ships",
+            "description": "Its ships by type."
+          },
+          "figuresWithheld": {
+            "type": "boolean",
+            "description": "Whether its figures are withheld, because a stored loadout or a hangar ship the client may not read counts in it. It cannot be deleted through the client then either."
+          },
+          "earned": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The margin of the ticked sales, in aUEC; null when withheld."
+          },
+          "planned": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The profit planned at the start, in aUEC; null when withheld."
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "outcome",
+          "stopReached",
+          "endedAt",
+          "stops",
+          "ships",
+          "figuresWithheld",
+          "earned",
+          "planned"
+        ]
+      },
+      "description": "The flights; a member keeps the 100 last ones for 90 days."
+    }
+  },
+  "required": [
+    "items"
+  ]
+}

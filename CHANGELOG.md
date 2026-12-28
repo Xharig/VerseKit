@@ -6,6 +6,71 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.14.0 - 2026-12-28
+
+> Update 5.14.0 zeigt gleiche Angaben überall gleich: Baupläne, Belohnungen, Finanzen,
+> Lager und Statistik stimmen auf Seite, Overlay und Stream Deck überein. Dazu kommen
+> ein neuer Auftragsfinder, farbige Warnkacheln mit eigenen Symbolen, ein Skelett in
+> der Biometrie-Karte und der Weg zurück auf dein eigenes Stream-Deck-Profil.
+
+### Neu
+
+- **Lange Seiten:** Suche, Filter und Spaltenköpfe bleiben oben stehen, nur die Liste läuft darunter durch. Nach etwa einer Fensterhöhe erscheint unten rechts ein Knopf „Nach oben“.
+- **Stream Deck, automatischer Wechsel und Taste „Zurück“:** Startet Star Citizen, wechselt dein Stream Deck von selbst auf das VerseKit-Profil. Mit der neuen Taste „Zurück“ kommst du wieder auf dein eigenes Profil. Sie ersetzt den langen Druck auf „VerseKit“, dafür das neue Profil einrichten. Den Wechsel kannst du auf der Seite „Stream Deck“ abschalten.
+- **Stream Deck, Taste „VerseKit-Profil öffnen“:** Die neue Taste legst du auf dein eigenes Profil, auch als Schritt einer Multi-Aktion. Sie öffnet das VerseKit-Profil, mit „Zurück“ kommst du wieder auf dein eigenes. Sie geht auch ohne laufendes VerseKit.
+- **Stream Deck, mehr Tasten auf kleinen Geräten:** Auf Mini, Neo, MK.2 und XL gibt es jetzt auch die Tasten, die dort fehlten, zum Beispiel Scan-Winkel, Salvage-Modifier, Haltung und Rolle. Auch sie kommen mit dem neuen Profil.
+- **Joystick-Karte, VKB Gladiator links:** Der VKB Gladiator NXT EVO für die linke Hand hat jetzt auch sein eigenes Bild. VerseKit erkennt ihn am Namen.
+- **Bergbau:** Die QV Breaker Stations in Nyx stehen als eigener Ort mit Savrilium und Torit in der Liste.
+- **Flottenanalyse:** Neuer Bereich „Crafting / Fertigung“ und neue Schiffe wie M60, Marauder und Hyūn. Die Daten stammen von Maluh.
+- **Handelsrouten aus dem Basetool, für Mitglieder mit Basetool-Verbindung:** Unter „Handel“ kannst du im Reiter „Fahrten“ neben der Rechnung von VerseKit auch die Handelsrouten des KRT Profit Basetools suchen, speichern und Schritt für Schritt abfliegen. Das geht, sobald das Basetool sie freigibt und du beim Basetool in den Einstellungen die Erlaubnis dafür erteilst. Ohne Verbindung bleibt die Seite, wie sie ist.
+- **Einrichtung fragt zuerst nach dem Datenordner:** Auf einem neuen Rechner fragt VerseKit, wo deine Daten liegen sollen, und speichert vorher nichts. Lässt sich der Ordner nicht beschreiben, sagt es dir, warum. Danke an tpihl.
+- **Auftragsfinder, neue Aufträge:** Aufträge aus dem neuesten Patch tragen die Marke „Neu“, und ein Auswahlfeld zeigt nur die Neuen einer Spielversion.
+- **Menü:** Unter Allgemein kannst du abschalten, dass beim Springen auf eine Seite ihre Menügruppe zuklappt.
+
+### Geändert
+
+- **Warnkacheln:** Die Warnkacheln für dein Schiff zeigen jetzt Grün, Gelb oder Rot, haben eigene Symbole und kürzere, größere Titel, auch auf dem Stream Deck. Statt „Leuchtet schwach“ und „Leuchtet stark“ steht dort „Warnung“ oder „Kritisch“. Kein Titel verschwindet mehr, auch nicht beim Quantenantrieb. Die Kachel „Warnlampen“ zeigt in jedem Feld das Symbol. (Danke an Lord Cyberus)
+- **Biometrie, neue Figur:** Statt der Flächen zeigt die Karte ein Skelett in deiner Farbe. Verletzte Körperteile leuchten in der Farbe des Med-Betts; bei niedriger Gesundheit warnt die Hülle.
+- **Alte Stream-Deck-Profile:** Statt zwei Meldungen sagt jetzt eine für jedes Gerät, welches VerseKit-Profil du behältst und welche weg können.
+- **Seite „Geänderte Spielwerte“ neu:** Eine Seite ohne Reiter und ohne Knopf „Vergleichen“. Oben wählst du „Was ist neu in … verglichen mit …“, darunter stehen Suche, Abschnitte und Karten mit „alt → neu“; Blau heißt besser, Gelb schlechter. Gleiche Änderungen an vielen Teilen stehen in einem Sammelkasten, und was es vorher schon gab, heißt nicht mehr „neu“, sondern „Jetzt mit“ diesen Werten.
+- **Auftragsfinder:** Er ist jetzt eine Liste mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen. Klappst du einen Auftrag auf, stehen oben, wo du ihn annimmst und welchen Rang und Ruf du brauchst, darunter, was zu tun ist. Leere [CONTRACTOR]-Einträge sind weg. „Aufträge & Protokoll“ heißt jetzt „Auftragsprotokoll“ und steht direkt darunter. Hat ein Auftraggeber mehrere Rang-Leitern, etwa Covalex, stehen sie in der Rang-Auswahl getrennt.
+- **Weniger Arbeitsspeicher:** VerseKit braucht deutlich weniger Arbeitsspeicher. Auch der Wechsel zwischen LIVE und PTU braucht viel weniger und liest die Spieldaten nicht jedes Mal neu.
+- **Stream Deck, mehr auf einen Blick:** Die CrimeStat-Taste und der Pilot-Regler zeigen die Stufe („CS 1“ bis „CS 5“) statt nur „GESUCHT“. Das Schiff-Feld zeigt Hersteller und Waffen, das Auftragsfeld die Belohnung.
+- **Basetool:** VerseKit ist für die neuen Katalogrechte des Basetools vorbereitet. Bitte verbinde dich einmal neu, sobald VerseKit darauf hinweist.
+- **Fehlerbericht:** Er nennt, warum keine Telemetrie-Passphrase gefunden wurde, ohne sie zu zeigen.
+- **Stream Deck:** Der Schalter „Regler kompakt“ ist weg, weil die neuen Regler ihn nicht mehr nutzen. Einfache Regler zeigen immer Name und Wert.
+
+### Behoben
+
+- **Hangar und Basetool:** Der Abgleich legt Schiffe nicht mehr doppelt an, vorhandene Doppel werden zusammengelegt, außer sie sind verschieden bestückt. Vorher legt VerseKit eine Kopie des Hangars an. Beim Verknüpfen bleibt auch der Schiffsname im Basetool erhalten.
+- **Stream Deck:** Die Seite zeigt jetzt alle Geräte, für die es ein fertiges Profil gibt, auch wenn sie gerade nicht angeschlossen sind.
+- **Herstellung:** Bei Kühlern, Kraftwerken und Quantenantrieben zeigt die Wertetabelle jetzt auch Kühlleistung, Energie, Tempo und Treibstoffverbrauch je nach Qualität.
+- **Handel, Stückware:** Waren, die du im Spiel einzeln in der Hand trägst, etwa die Cryptokeys, zählt der Handel jetzt in Stück statt in SCU. Nimmt nur eine Stadt eine Ware ab, sagt die Route das.
+- **Verkauf von Handgepäck:** Verkaufst du Waren, die du in der Hand trägst, steht im Kontoauszug der Betrag ohne die falsche Angabe „1 SCU“, und VerseKit schlägt nicht mehr vor, 1 SCU auszubuchen.
+- **Absturz beim Aufwachen:** VerseKit stürzt nicht mehr ab, wenn der Bildschirm aus dem Energiesparen aufwacht.
+- **Baupläne, Visiere sind keine Magazine:** Visiere, Laufaufsätze und Unterlaufaufsätze heißen nicht mehr „Magazin“. Overlay, Bauplan-Suche, Filter, Fortschritt und die Suche der Herstellung unterscheiden sie jetzt.
+- **Shops:** Der Axiom L-22 Repeater steht nicht mehr an den Orten des ATVS Repeater.
+- **Schiffswerte, Fracht:** Die Anvil Auxilia zeigt ihre Fracht von 2 SCU an.
+- **Datenordner:** Ein vorhandener Datenordner wird gesichert, bevor VerseKit ihn übernimmt.
+- **Telemetrie:** Nach einem Wechsel der Telemetrie-Adresse endet die alte Verbindung.
+- **Stream Deck, Spielaktionen einschalten:** Eine Zeile in deiner `user.cfg`, die das Spiel nicht liest, verhindert das Einschalten nicht mehr. Danke an Autobrake.
+- **Stream Deck, Abfragen beim Einrichten:** Sie kommen nicht mehr doppelt, und du siehst vorher, für welches Gerät sie sind. Die Profile tragen den Gerätenamen.
+- **Stream Deck, deutsche Reglernamen:** Vier Regler hießen im deutschen Stream-Deck-Programm noch englisch.
+- **Linux:** Während der Launcher patcht, liest VerseKit das Spielarchiv nicht mehr, auch wenn das Spiel außerhalb von `drive_c` liegt. Fehlt das Laufwerk mit deinen Daten, schreibt VerseKit nicht mehr auf die Systemplatte. Der Menüfilter findet „Beim Anmelden starten“, und beim Entfernen der eigenen Daten verschwinden auch die Einträge im Schlüsselbund. Eine Sicherheitslücke in einem fremden Baustein (zbus) ist geschlossen.
+- **Baupläne, eine Zahl überall:** Overlay, Bauplan-Katalog, Herstellung und Stream Deck zeigen jetzt dieselbe Zahl an Bauplänen. Baupläne, die du besitzt, werden nicht mehr ausgeblendet, auch wenn es für sie keinen bekannten Weg gibt. Mehrdeutige Namen und Einträge ohne Rezept oder Katalogeintrag stehen als „davon …“ dahinter. Der alte Name „Parallax“ wird zur „Parallax Energy Assault Rifle“. Im Katalog stehen Baupläne ohne Katalogeintrag als eigene Zeilen, sodass „alle“, „habe ich“ und „fehlt mir“ aufgehen; spielt ein zweiter Account, steht sein Name an seiner Zahl. Gemeldet von Morkhan.
+- **Finanzen, „heute“ ist überall gleich:** Startseite, Finanzen, Overlay und Stream Deck nennen dasselbe Ergebnis. Auf dem Stream Deck heißt es jetzt „Ergebnis“ statt „Umsatz“.
+- **Belohnung und Ruf:** Auftragsfinder, Baupläne, Finanzen und Stream Deck nennen dieselbe Belohnung, ungefähre Werte überall mit „ca.“. Der Ruf ist überall der Anteil des Auftraggebers.
+- **Lager und Mengen:** Volle Terminals zählen beim Wert deines Lagers nirgends mehr mit. Mengen in SCU und Stück, „Noch zu besorgen“ und der Bedarf der Einheit stehen überall gleich da, auch die Zahl am Schiff im Hangar.
+- **Statistik:** Kacheln und Seiten zeigen dieselben Zahlen. „Letzte 7 Tage“ meint überall dieselben sieben Tage, abgeschlossene Aufträge und Quantensprünge zählen nur deine eigenen, das Auftragsprotokoll zeigt deine Ortszeit.
+- **Stream Deck und Touch Portal:** Raffinerie-Taste und laufende Aufträge zählen wie Seite und Overlay. Startseite und Auftragsprotokoll zeigen genau die Aufträge als offen, die auch das Overlay zeigt.
+- **Bergbau:** Seite, Overlay und Lager nennen zu einer Scannerzahl und einem Erz überall dasselbe. Beste Raffinerie und Teilepreise stimmen in allen Ansichten überein.
+- **Executive-Hangar und Raffinerie:** Seite, Overlay, Stream Deck und Touch Portal zeigen dieselbe Phase und dieselbe Restzeit, auch während des Neustarts.
+- **Overlay, laufende Aufträge:** Mehrere laufende Aufträge mit demselben Titel werden sofort alle gezählt.
+- **Update-Suche:** Antwortet GitHub einmal nicht rechtzeitig, meldet VerseKit das nicht mehr als Fehler. Danke an Rhinopias.
+- **Hauptfenster:** Es bleibt bei ausgelastetem Rechner nicht mehr stehen, während es nachsieht, ob das Spiel läuft.
+- **Auftragsziele:** Platzhalter wie „%ls“ aus dem Spiel stehen nicht mehr im Text.
+- **Stream Deck:** „Tasten anzeigen“ wirkt auch auf den neuen Tasten, und Warnungen wie „nicht belegt“ stehen dort jetzt ebenfalls.
+
 ## v5.13.2 - 2026-12-23
 
 > 5.13.2 behebt einen Fehler beim ersten Start, wenn Windows den Ordner „Dokumente“

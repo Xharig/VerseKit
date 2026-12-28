@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/stop-rating-reports.schema.json",
+  "title": "Own stop reports",
+  "description": "The member's own reports that still count, the newest first.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": {
+        "$ref": "#/$defs/report"
+      },
+      "description": "The reports."
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "$defs": {
+    "report": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Its id, which deletes it."
+        },
+        "scale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "DANGER, BUGS or AVAILABILITY. Read a value you do not know as UNKNOWN."
+        },
+        "place": {
+          "oneOf": [
+            {
+              "$ref": "trade-place.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The place, for danger; null otherwise or when nothing names it any more."
+        },
+        "terminal": {
+          "oneOf": [
+            {
+              "$ref": "trade-route-job.schema.json#/$defs/named"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The terminal, for bugs and availability; null otherwise or when it is gone."
+        },
+        "commodity": {
+          "oneOf": [
+            {
+              "$ref": "trade-route-job.schema.json#/$defs/named"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commodity, for availability; null otherwise or when it is gone."
+        },
+        "side": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "PURCHASE rates the terminal's stock, SALE its demand. Null for the other scales."
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "1 to 5, or 100, 50 or 0 for availability."
+        },
+        "reportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was made."
+        },
+        "weightPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "How much it still weighs: 100 when new, 50 after one half-life."
+        },
+        "countsUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Until when it counts, unless a patch change ends it earlier."
+        }
+      },
+      "required": [
+        "id",
+        "scale",
+        "place",
+        "terminal",
+        "commodity",
+        "side",
+        "value",
+        "reportedAt",
+        "weightPercent",
+        "countsUntil"
+      ]
+    }
+  }
+}

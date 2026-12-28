@@ -36,6 +36,7 @@ use versekit_core::stock_scan_book::{self, Journal, Scan, UndoError, UnitStock, 
 use versekit_core::theme::Scheme;
 
 use super::modified;
+use crate::blueprint_list::{GRID_GAP, GridColumns};
 use crate::widgets::{self, ButtonKind};
 use crate::{color, layout};
 
@@ -269,18 +270,18 @@ fn clock(at: i64) -> String {
 
 /// The name of a stock with its colour: the own stock in the accent, the stock of the unit in gold, as the notice
 /// over the game shows them.
-fn target_label(ui: &mut Ui, scheme: &Scheme, target: Target) {
+fn target_label(ui: &mut Ui, scheme: &Scheme, target: Target) -> egui::Response {
     let tint = match target {
         Target::Own => scheme.accent,
         Target::Unit => scheme.gold,
     };
-    ui.label(RichText::new(t(stock_scan_book::target_title_key(target))).strong().color(color(tint)));
+    ui.label(RichText::new(t(stock_scan_book::target_title_key(target))).strong().color(color(tint)))
 }
 
 /// A text in a cell of a table that wraps between its words only: the cell is at least as wide as its longest word.
-fn words_cell(ui: &mut Ui, text: &str, tint: Option<egui::Color32>) {
+fn words_cell(ui: &mut Ui, text: &str, tint: Option<egui::Color32>) -> egui::Response {
     let galley = words_galley(ui, text, tint);
-    ui.add(egui::Label::new(galley));
+    ui.add(egui::Label::new(galley))
 }
 
 /// `text` laid out for [`words_cell`].
@@ -300,10 +301,6 @@ fn words_galley(ui: &Ui, text: &str, tint: Option<egui::Color32>) -> Arc<egui::G
     // Laid out here at a width of never less than the longest word, so the label does not wrap it again narrower.
     let width = ui.available_width().max(longest.ceil() + 1.0);
     egui::WidgetText::from(rich(text)).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body)
-}
-
-fn column_head(ui: &mut Ui, scheme: &Scheme, key: &str) {
-    ui.label(RichText::new(t(key)).strong().color(color(scheme.sub)));
 }
 
 /// Why the button of a scan is blocked, `None` where it works.
@@ -357,206 +354,276 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
         ui.add(egui::Label::new(RichText::new(&note.text).color(color(tint))).wrap());
         ui.add_space(4.0);
     }
-    egui::ScrollArea::vertical().id_salt("lager-scans").auto_shrink([false, false]).show(ui, |ui| {
-        if !tab.journal.confirms.is_empty() {
-            widgets::card_title(ui, scheme, &t("s_lsc_bestaetigen_kopf"));
-            ui.label(RichText::new(t("s_lsc_bestaetigen_text")).color(color(scheme.sub)));
-            ui.add_space(4.0);
-            egui::Grid::new("lager-bestaetigen").num_columns(7).striped(true).spacing([14.0, 8.0]).show(ui, |grid| {
-                for key in [
+    crate::widgets::scroll_area(
+        ui,
+        scheme,
+        egui::ScrollArea::vertical().id_salt("lager-scans").auto_shrink([false, false]),
+        |ui| {
+            if !tab.journal.confirms.is_empty() {
+                widgets::card_title(ui, scheme, &t("s_lsc_bestaetigen_kopf"));
+                ui.label(RichText::new(t("s_lsc_bestaetigen_text")).color(color(scheme.sub)));
+                ui.add_space(4.0);
+                let mut heads = [
                     "s_lsc_sp_zeit",
                     "s_lsc_sp_ziel",
                     "s_lsc_sp_gegenstand",
                     "s_lsc_sp_ort",
                     "s_lsc_sp_soll",
                     "s_lsc_sp_vorgemerkt",
-                ] {
-                    column_head(grid, scheme, key);
-                }
-                grid.label("");
-                grid.end_row();
-                for (i, waiting) in tab.journal.confirms.iter().enumerate() {
-                    let item = &waiting.pending.item;
-                    grid.label(clock(waiting.at));
-                    target_label(grid, scheme, waiting.target);
-                    words_cell(grid, &item.name, None);
-                    words_cell(grid, &waiting.pending.place, Some(color(scheme.sub)));
-                    let mut after = item.clone();
-                    after.quantity = waiting.pending.wanted;
-                    grid.label(stock_scan_book::amount_in(language::current(), &after));
-                    let mut held = item.clone();
-                    held.quantity = waiting.reserved;
-                    grid.label(stock_scan_book::amount_in(language::current(), &held));
-                    grid.horizontal(|cell| {
-                        let word = t("s_lsc_trotzdem");
-                        let spoken = tf("s_lsc_trotzdem_n", &[("0", Arg::from(item.name.as_str()))]);
-                        let book =
-                            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("check").spoken(&spoken);
-                        if cell.add(book).clicked() {
-                            work = Some(Work::Confirm(i));
-                        }
-                        let word = t("s_lsc_verwerfen");
-                        let spoken = tf("s_lsc_verwerfen_n", &[("0", Arg::from(item.name.as_str()))]);
-                        let drop = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x").spoken(&spoken);
-                        if cell.add(drop).clicked() {
-                            work = Some(Work::DropConfirm(i));
-                        }
-                    });
-                    grid.end_row();
-                }
-            });
-            ui.add_space(layout::GAP + 6.0);
-        }
-        widgets::card_title(ui, scheme, &t("s_lsc_fragen_kopf"));
-        if tab.journal.questions.is_empty() {
-            ui.label(RichText::new(t("s_lsc_keine_fragen")).color(color(scheme.sub)));
-        } else {
-            ui.label(RichText::new(t("s_lsc_frage_text")).color(color(scheme.sub)));
-            ui.add_space(4.0);
-            let mut asking = tab.asking.take();
-            egui::Grid::new("lager-fragen").num_columns(6).striped(true).spacing([14.0, 8.0]).show(ui, |grid| {
-                for key in [
+                ]
+                .map(t)
+                .to_vec();
+                heads.push(String::new());
+                let mut columns = GridColumns::new(ui, "lager-bestaetigen", &heads);
+                crate::scrolling::pinned_head(
+                    ui,
+                    scheme,
+                    "lager-bestaetigen",
+                    scheme.bg,
+                    &mut columns,
+                    |head, columns| columns.heads(head, scheme, &heads),
+                    |body, columns, ()| {
+                        let grid = egui::Grid::new("lager-bestaetigen").num_columns(7).striped(true).start_row(1);
+                        grid.spacing([GRID_GAP, 8.0]).show(body, |grid| {
+                            for (i, waiting) in tab.journal.confirms.iter().enumerate() {
+                                let item = &waiting.pending.item;
+                                columns.cell(grid, 0, |cell| cell.label(clock(waiting.at)));
+                                columns.cell(grid, 1, |cell| target_label(cell, scheme, waiting.target));
+                                columns.cell(grid, 2, |cell| words_cell(cell, &item.name, None));
+                                columns.cell(grid, 3, |cell| {
+                                    words_cell(cell, &waiting.pending.place, Some(color(scheme.sub)))
+                                });
+                                let mut after = item.clone();
+                                after.quantity = waiting.pending.wanted;
+                                columns.cell(grid, 4, |cell| {
+                                    cell.label(stock_scan_book::amount_in(language::current(), &after))
+                                });
+                                let mut held = item.clone();
+                                held.quantity = waiting.reserved;
+                                columns.cell(grid, 5, |cell| {
+                                    cell.label(stock_scan_book::amount_in(language::current(), &held))
+                                });
+                                columns.cell(grid, 6, |cell| {
+                                    cell.horizontal(|cell| {
+                                        let word = t("s_lsc_trotzdem");
+                                        let spoken = tf("s_lsc_trotzdem_n", &[("0", Arg::from(item.name.as_str()))]);
+                                        let book = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                            .icon("check")
+                                            .spoken(&spoken);
+                                        if cell.add(book).clicked() {
+                                            work = Some(Work::Confirm(i));
+                                        }
+                                        let word = t("s_lsc_verwerfen");
+                                        let spoken = tf("s_lsc_verwerfen_n", &[("0", Arg::from(item.name.as_str()))]);
+                                        let drop = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                            .icon("x")
+                                            .spoken(&spoken);
+                                        if cell.add(drop).clicked() {
+                                            work = Some(Work::DropConfirm(i));
+                                        }
+                                    })
+                                    .response
+                                });
+                                grid.end_row();
+                            }
+                        });
+                    },
+                );
+                columns.keep(ui);
+                ui.add_space(layout::GAP + 6.0);
+            }
+            widgets::card_title(ui, scheme, &t("s_lsc_fragen_kopf"));
+            if tab.journal.questions.is_empty() {
+                ui.label(RichText::new(t("s_lsc_keine_fragen")).color(color(scheme.sub)));
+            } else {
+                ui.label(RichText::new(t("s_lsc_frage_text")).color(color(scheme.sub)));
+                ui.add_space(4.0);
+                let mut asking = tab.asking.take();
+                let heads = [
                     "s_lsc_sp_zeit",
                     "s_lsc_sp_ziel",
                     "s_lsc_sp_bild",
                     "s_lsc_sp_gelesen",
                     "s_lsc_sp_ort",
                     "s_lsc_sp_wahl",
-                ] {
-                    column_head(grid, scheme, key);
-                }
-                grid.end_row();
-                for (i, asked) in tab.journal.questions.iter().enumerate() {
-                    grid.label(clock(asked.at));
-                    target_label(grid, scheme, asked.target);
-                    match &asked.picture {
-                        Some(picture) => {
-                            let uri = format!("bytes://lager-frage/{}-{i}-{}.png", asked.at, picture.len());
-                            let image = egui::Image::from_bytes(uri, picture.clone());
-                            grid.add(image.clone().fit_to_exact_size(QUESTION_PICTURE)).on_hover_ui(|tip| {
-                                tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
-                            });
-                        }
-                        None => {
-                            grid.label("–");
-                        }
-                    }
-                    grid.vertical(|cell| {
-                        cell.set_max_width(READ_COLUMN);
-                        // An amount the scan did not read (0) is no number: it shows as a question mark.
-                        let read = if asked.item.quantity > 0.0 {
-                            stock_scan_book::amount_in(language::current(), &asked.item)
-                        } else {
-                            "?".to_string()
-                        };
-                        let text =
-                            if asked.item.name.is_empty() { read } else { format!("{read} {}", asked.item.name) };
-                        words_cell(cell, &text, Some(color(scheme.sub)));
-                    });
-                    words_cell(grid, &asked.place, Some(color(scheme.sub)));
-                    grid.vertical(|cell| {
-                        if let Some(open) = asking.as_mut().filter(|a| a.index == i && a.at == asked.at) {
-                            let label = cell.label(tf("s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))]));
-                            cell.add(egui::TextEdit::singleline(&mut open.typed).desired_width(90.0))
-                                .labelled_by(label.id);
-                            let amount = stock::parse_number(&open.typed)
-                                .filter(|a| stock_scan_book::usable_amount(asked.item.measure, *a));
-                            let missing = t("s_lsc_menge_fehlt");
-                            let word = t("s_lsc_menge_buchen");
-                            let book = widgets::Button::new(&word, ButtonKind::Normal, scheme)
-                                .icon("check")
-                                .blocked(amount.is_none().then_some(missing.as_str()));
-                            if cell.add(book).clicked() && amount.is_some() {
-                                work = Some(Work::Answer(i, Some(open.name.clone()), amount));
+                ]
+                .map(t);
+                let mut columns = GridColumns::new(ui, "lager-fragen", &heads);
+                crate::scrolling::pinned_head(
+                    ui,
+                    scheme,
+                    "lager-fragen",
+                    scheme.bg,
+                    &mut columns,
+                    |head, columns| columns.heads(head, scheme, &heads),
+                    |body, columns, ()| {
+                        let grid = egui::Grid::new("lager-fragen").num_columns(6).striped(true).start_row(1);
+                        grid.spacing([GRID_GAP, 8.0]).show(body, |grid| {
+                            for (i, asked) in tab.journal.questions.iter().enumerate() {
+                                columns.cell(grid, 0, |cell| cell.label(clock(asked.at)));
+                                columns.cell(grid, 1, |cell| target_label(cell, scheme, asked.target));
+                                columns.cell(grid, 2, |cell| match &asked.picture {
+                                    Some(picture) => {
+                                        let uri = format!("bytes://lager-frage/{}-{i}-{}.png", asked.at, picture.len());
+                                        let image = egui::Image::from_bytes(uri, picture.clone());
+                                        cell.add(image.clone().fit_to_exact_size(QUESTION_PICTURE)).on_hover_ui(|tip| {
+                                            tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
+                                        })
+                                    }
+                                    None => cell.label("–"),
+                                });
+                                columns.cell(grid, 3, |cell| {
+                                    cell.vertical(|cell| {
+                                        cell.set_max_width(READ_COLUMN);
+                                        // An amount the scan did not read (0) is no number: it shows as a question mark.
+                                        let read = if asked.item.quantity > 0.0 {
+                                            stock_scan_book::amount_in(language::current(), &asked.item)
+                                        } else {
+                                            "?".to_string()
+                                        };
+                                        let text = if asked.item.name.is_empty() {
+                                            read
+                                        } else {
+                                            format!("{read} {}", asked.item.name)
+                                        };
+                                        words_cell(cell, &text, Some(color(scheme.sub)));
+                                    })
+                                    .response
+                                });
+                                columns.cell(grid, 4, |cell| words_cell(cell, &asked.place, Some(color(scheme.sub))));
+                                columns.cell(grid, 5, |cell| {
+                                    cell.vertical(|cell| {
+                                        if let Some(open) = asking.as_mut().filter(|a| a.index == i && a.at == asked.at)
+                                        {
+                                            let label = cell.label(tf(
+                                                "s_lsc_menge_frage",
+                                                &[("0", Arg::from(open.name.as_str()))],
+                                            ));
+                                            cell.add(egui::TextEdit::singleline(&mut open.typed).desired_width(90.0))
+                                                .labelled_by(label.id);
+                                            let amount = stock::parse_number(&open.typed)
+                                                .filter(|a| stock_scan_book::usable_amount(asked.item.measure, *a));
+                                            let missing = t("s_lsc_menge_fehlt");
+                                            let word = t("s_lsc_menge_buchen");
+                                            let book = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                                .icon("check")
+                                                .blocked(amount.is_none().then_some(missing.as_str()));
+                                            if cell.add(book).clicked() && amount.is_some() {
+                                                work = Some(Work::Answer(i, Some(open.name.clone()), amount));
+                                            }
+                                            let word = t("s_lsc_menge_abbrechen");
+                                            let cancel =
+                                                widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x");
+                                            if cell.add(cancel).clicked() || work.is_some() {
+                                                asking = None;
+                                            }
+                                            return;
+                                        }
+                                        for name in &asked.candidates {
+                                            let button = widgets::Button::new(name, ButtonKind::Normal, scheme);
+                                            if cell.add(button).clicked() {
+                                                if asked.item.quantity > 0.0 {
+                                                    work = Some(Work::Answer(i, Some(name.clone()), None));
+                                                } else {
+                                                    asking = Some(Asking {
+                                                        index: i,
+                                                        at: asked.at,
+                                                        name: name.clone(),
+                                                        typed: String::new(),
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        let word = t("s_lsc_keiner_davon");
+                                        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme);
+                                        if cell.add(button).clicked() {
+                                            work = Some(Work::Answer(i, None, None));
+                                        }
+                                    })
+                                    .response
+                                });
+                                grid.end_row();
                             }
-                            let word = t("s_lsc_menge_abbrechen");
-                            let cancel = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x");
-                            if cell.add(cancel).clicked() || work.is_some() {
-                                asking = None;
-                            }
-                            return;
-                        }
-                        for name in &asked.candidates {
-                            if cell.add(widgets::Button::new(name, ButtonKind::Normal, scheme)).clicked() {
-                                if asked.item.quantity > 0.0 {
-                                    work = Some(Work::Answer(i, Some(name.clone()), None));
-                                } else {
-                                    asking = Some(Asking {
-                                        index: i,
-                                        at: asked.at,
-                                        name: name.clone(),
-                                        typed: String::new(),
-                                    });
-                                }
-                            }
-                        }
-                        let word = t("s_lsc_keiner_davon");
-                        if cell.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
-                            work = Some(Work::Answer(i, None, None));
-                        }
-                    });
-                    grid.end_row();
-                }
-            });
-            tab.asking = asking;
-            ui.add_space(6.0);
-            let word = t("s_lsc_alle_verwerfen");
-            discard = ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x")).clicked();
-        }
-        ui.add_space(layout::GAP + 6.0);
-        widgets::card_title(ui, scheme, &t("s_lsc_zuletzt"));
-        if tab.journal.scans.is_empty() {
-            ui.label(RichText::new(t("s_lsc_keine_scans")).color(color(scheme.sub)));
-            return;
-        }
-        egui::Grid::new("lager-scans-liste").num_columns(7).striped(true).spacing([14.0, 4.0]).show(ui, |grid| {
-            for key in [
+                        });
+                    },
+                );
+                columns.keep(ui);
+                tab.asking = asking;
+                ui.add_space(6.0);
+                let word = t("s_lsc_alle_verwerfen");
+                discard = ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x")).clicked();
+            }
+            ui.add_space(layout::GAP + 6.0);
+            widgets::card_title(ui, scheme, &t("s_lsc_zuletzt"));
+            if tab.journal.scans.is_empty() {
+                ui.label(RichText::new(t("s_lsc_keine_scans")).color(color(scheme.sub)));
+                return;
+            }
+            let mut heads = [
                 "s_lsc_sp_zeit",
                 "s_lsc_sp_ziel",
                 "s_lsc_sp_gegenstand",
                 "s_lsc_sp_menge",
                 "s_lsc_sp_ort",
                 "s_lsc_sp_ergebnis",
-            ] {
-                column_head(grid, scheme, key);
-            }
-            grid.label("");
-            grid.end_row();
-            for scan in tab.journal.newest_first() {
-                grid.label(clock(scan.at));
-                target_label(grid, scheme, scan.target);
-                words_cell(grid, &scan.item.name, None);
-                grid.label(stock_scan_book::amount_in(language::current(), &scan.item));
-                words_cell(grid, &scan.place, Some(color(scheme.sub)));
-                words_cell(grid, &result_text(scan), Some(color(scheme.sub)));
-                if scan.undone {
-                    grid.label("");
-                } else {
-                    let reason = blocked_reason(tab, scan);
-                    let word = t("s_lsc_rueckgaengig");
-                    let spoken = tf("s_lsc_rueckgaengig_n", &[("0", Arg::from(scan.item.name.as_str()))]);
-                    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
-                        .icon("undo-2")
-                        .spoken(&spoken)
-                        .blocked(reason.as_deref());
-                    let hover = tf(
-                        "s_lsc_rueckgaengig_h",
-                        &[
-                            ("0", Arg::from(scan.place.as_str())),
-                            ("1", Arg::from(t(stock_scan_book::target_title_key(scan.target)))),
-                        ],
-                    );
-                    // A blocked button says why on hover by itself.
-                    let response = grid.add(button);
-                    let response = if reason.is_none() { response.on_hover_text(hover) } else { response };
-                    if response.clicked() && reason.is_none() {
-                        work = Some(Work::Undo(scan.id));
-                    }
-                }
-                grid.end_row();
-            }
-        });
-    });
+            ]
+            .map(t)
+            .to_vec();
+            heads.push(String::new());
+            let mut columns = GridColumns::new(ui, "lager-scans-liste", &heads);
+            crate::scrolling::pinned_head(
+                ui,
+                scheme,
+                "lager-scans-liste",
+                scheme.bg,
+                &mut columns,
+                |head, columns| columns.heads(head, scheme, &heads),
+                |body, columns, ()| {
+                    let grid = egui::Grid::new("lager-scans-liste").num_columns(7).striped(true).start_row(1);
+                    grid.spacing([GRID_GAP, 4.0]).show(body, |grid| {
+                        for scan in tab.journal.newest_first() {
+                            columns.cell(grid, 0, |cell| cell.label(clock(scan.at)));
+                            columns.cell(grid, 1, |cell| target_label(cell, scheme, scan.target));
+                            columns.cell(grid, 2, |cell| words_cell(cell, &scan.item.name, None));
+                            columns.cell(grid, 3, |cell| {
+                                cell.label(stock_scan_book::amount_in(language::current(), &scan.item))
+                            });
+                            columns.cell(grid, 4, |cell| words_cell(cell, &scan.place, Some(color(scheme.sub))));
+                            columns.cell(grid, 5, |cell| words_cell(cell, &result_text(scan), Some(color(scheme.sub))));
+                            columns.cell(grid, 6, |cell| {
+                                if scan.undone {
+                                    return cell.label("");
+                                }
+                                let reason = blocked_reason(tab, scan);
+                                let word = t("s_lsc_rueckgaengig");
+                                let spoken = tf("s_lsc_rueckgaengig_n", &[("0", Arg::from(scan.item.name.as_str()))]);
+                                let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                    .icon("undo-2")
+                                    .spoken(&spoken)
+                                    .blocked(reason.as_deref());
+                                let hover = tf(
+                                    "s_lsc_rueckgaengig_h",
+                                    &[
+                                        ("0", Arg::from(scan.place.as_str())),
+                                        ("1", Arg::from(t(stock_scan_book::target_title_key(scan.target)))),
+                                    ],
+                                );
+                                // A blocked button says why on hover by itself.
+                                let response = cell.add(button);
+                                let response = if reason.is_none() { response.on_hover_text(hover) } else { response };
+                                if response.clicked() && reason.is_none() {
+                                    work = Some(Work::Undo(scan.id));
+                                }
+                                response
+                            });
+                            grid.end_row();
+                        }
+                    });
+                },
+            );
+            columns.keep(ui);
+        },
+    );
     if discard {
         if let Some(paths) = &tab.paths {
             stock_scan_book::discard_questions(paths);
@@ -723,6 +790,34 @@ mod tests {
             for row in &rows {
                 assert!(row.split_whitespace().all(|word| whole.contains(&word)), "a row cut a word: {rows:?}");
             }
+        }
+    }
+
+    /// The column heads stand apart from the rows so that they can stay; each one is exactly over its column.
+    #[test]
+    fn the_heads_stand_over_their_columns() {
+        let dir = Dir::new("lagerscan-reiter-spalten");
+        let paths = paths_in(&dir);
+        language::set_thread_language(language::Choice::De);
+        scan(&paths, Target::Own, "Parallax", 5.0, 1);
+        let harness = harness(open_tab(&paths));
+        fn places(shape: &egui::Shape, found: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| places(inner, found)),
+                egui::Shape::Text(text) => found.push((text.galley.job.text.clone(), text.pos.x)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in &harness.output().shapes {
+            places(&clipped.shape, &mut found);
+        }
+        let x = |wanted: &str| {
+            found.iter().find(|(text, _)| text == wanted).unwrap_or_else(|| panic!("painted: {wanted}")).1
+        };
+        for (head, cell) in [("Zeit", clock(1)), ("Gegenstand", "Parallax".to_string()), ("Ort", "Orison".to_string())]
+        {
+            assert!((x(head) - x(&cell)).abs() < 1.0, "{head} at {}, its cell at {}", x(head), x(&cell));
         }
     }
 

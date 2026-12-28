@@ -186,6 +186,16 @@ impl Drop for Dir {
     }
 }
 
+/// The `AppData\Local` folder of a made-up player below `home`, where the game keeps its settings: in the home
+/// folder on Windows, in the Wine prefix `.wine` elsewhere.
+pub fn local_appdata(home: &str) -> String {
+    if cfg!(windows) {
+        format!("{home}/AppData/Local")
+    } else {
+        format!("{home}/.wine/drive_c/users/spieler/AppData/Local")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

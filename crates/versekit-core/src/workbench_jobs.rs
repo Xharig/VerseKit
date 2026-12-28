@@ -461,7 +461,7 @@ mod tests {
         let jobs = [job(4, 60, -90_000.0), job(1, 600, 0.0), job(2, 300, 0.0), job(3, 120, 0.0)];
         let lines = lines(&jobs, 100.0);
         assert_eq!(lines.len(), 3, "the job done more than a day ago is left out: {lines:?}");
-        assert!(lines[0].0.starts_with("Teil 1 · noch 8m 20s · fertig um "), "{lines:?}");
+        assert!(lines[0].0.starts_with("Teil 1 · noch 08:20 · fertig um "), "{lines:?}");
         assert!(lines[2].0.starts_with("Teil 3 · wartet"), "{lines:?}");
         assert!(lines.iter().all(|(_, done)| !done));
         let later = super::lines(&jobs, 350.0);

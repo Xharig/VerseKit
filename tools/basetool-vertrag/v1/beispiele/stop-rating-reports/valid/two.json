@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "scale": "AVAILABILITY",
+      "place": null,
+      "terminal": {
+        "bt": "1a6cae2d-3b4f-4c5e-9d60-7b8c9d0e1f02",
+        "uexId": 89,
+        "name": "Admin - Baijini Point"
+      },
+      "commodity": {
+        "bt": "3c8ec04f-5d61-4e70-9f82-9d0e1f2a3b04",
+        "uexId": 41,
+        "name": "Iron"
+      },
+      "side": "PURCHASE",
+      "value": 50,
+      "reportedAt": "2026-12-20T19:05:00Z",
+      "weightPercent": 100,
+      "countsUntil": "2026-12-27T19:05:00Z"
+    },
+    {
+      "id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e",
+      "scale": "DANGER",
+      "place": {
+        "name": "Baijini Point",
+        "uex": {
+          "kind": "SPACE_STATION",
+          "id": 12
+        },
+        "guid": "8c1f0d2e-3b4a-4c5d-9e6f-7a8b9c0d1e2f",
+        "starmapName": "Baijini Point"
+      },
+      "terminal": null,
+      "commodity": null,
+      "side": null,
+      "value": 2,
+      "reportedAt": "2026-12-20T19:05:00Z",
+      "weightPercent": 100,
+      "countsUntil": "2026-12-27T19:05:00Z"
+    }
+  ]
+}

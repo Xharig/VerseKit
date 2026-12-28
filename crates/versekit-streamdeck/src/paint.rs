@@ -736,10 +736,13 @@ pub fn png_gauged(
         Tone::Warning => s.colour("warnung"),
         Tone::Error => s.colour("fehler"),
     };
-    symbol(&mut pixmap, look.icon, icon_colour, s.symbol, s.symbol_middle);
+    // A picture without a name and without a state has its symbol in the middle of the card.
+    let symbol_middle =
+        if look.label.is_empty() && look.badge.is_none() { s.size as f32 / 2.0 } else { s.symbol_middle };
+    symbol(&mut pixmap, look.icon, icon_colour, s.symbol, symbol_middle);
     // A dangerous game action held down: a ring round the symbol fills in the colour of warnings, from the top.
     if let Some(held) = look.hold {
-        let middle = (s.size as f32 / 2.0, s.symbol_middle);
+        let middle = (s.size as f32 / 2.0, symbol_middle);
         let radius = s.symbol / 2.0 + 8.0;
         let warning = s.colour("warnung");
         arc_around(&mut pixmap, middle, radius, 0.0, 360.0, 5.0, mixed(warning, s.card, 0.25));
@@ -948,9 +951,9 @@ pub fn place_on_info(place: &str) -> String {
     })
 }
 
-/// A place name for the value beside the symbol of a dial (`compact`: the larger one), cut in the middle.
-pub fn place_on_dial(place: &str, compact: bool) -> String {
-    let (icon_size, start) = if compact { (26.0, 28.0) } else { (18.0, 22.0) };
+/// A place name for the value beside the symbol of a dial, cut in the middle.
+pub fn place_on_dial(place: &str) -> String {
+    let (icon_size, start) = (18.0, 22.0);
     let width = DIAL_TEXT_WIDTH - icon_size - 6.0;
     versekit_core::text::middle_cut(place, &|text| fitting(text, width, start, FIELD_MIN).is_some())
 }
@@ -967,7 +970,7 @@ fn fitting(text: &str, width: f32, start: f32, smallest: f32) -> Option<f32> {
     None
 }
 
-/// The field of a dial as PNG: with its name (the standard) or compact; − left and + right on one height, the ring
+/// The field of a dial as PNG: with its name; − left and + right on one height, the ring
 /// below, the value or the symbol between them, nothing made up where no value comes.
 #[cfg(test)]
 pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
@@ -1006,14 +1009,12 @@ pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<
         symbol_at(&mut pixmap, "power", colour, 15.0, 27.0, 15.0);
         title_left = 38.0;
     }
-    if !look.compact {
-        let (name, size) = match fitting(&look.label, 176.0 - title_left, 14.0, 13.0) {
-            Some(size) => (look.label.clone(), size),
-            None => (shortened(&look.label, 13.0, 176.0 - title_left), 13.0),
-        };
-        line_at(&mut pixmap, &name, size, title_left + line_width(&name, size) / 2.0, 15.0, k);
-    }
-    let sign_y = if look.compact { 42.0 } else { 46.0 };
+    let (name, size) = match fitting(&look.label, 176.0 - title_left, 14.0, 13.0) {
+        Some(size) => (look.label.clone(), size),
+        None => (shortened(&look.label, 13.0, 176.0 - title_left), 13.0),
+    };
+    line_at(&mut pixmap, &name, size, title_left + line_width(&name, size) / 2.0, 15.0, k);
+    let sign_y = 46.0;
     let width = 108.0;
     if let Some(warning) = &look.warning {
         let (lines, size) = field_lines(warning, width, 24.0, width);
@@ -1024,12 +1025,11 @@ pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<
             line_at(&mut pixmap, &lines[0], size, 100.0, sign_y, s.colour("warnung"));
         }
     } else if let Some(value) = &look.value {
-        let start = if look.compact { 40.0 } else { 36.0 };
-        let (value, size) = fitted_line(value, width, start);
+        let (value, size) = fitted_line(value, width, 36.0);
         let colour = if motion.pulse > 0.0 { mixed(k, white, 0.5 + 0.5 * f64::from(motion.pulse)) } else { white };
         line_at(&mut pixmap, &value, size, 100.0, sign_y + 1.0, colour);
     } else {
-        symbol_at(&mut pixmap, look.icon, k, if look.compact { 40.0 } else { 30.0 }, 100.0, sign_y);
+        symbol_at(&mut pixmap, look.icon, k, 30.0, 100.0, sign_y);
     }
     // The bar below: the share the value states, else full or dimmed by what the game says; a dangerous press held
     // down fills it from the left in the colour of warnings.
@@ -1818,7 +1818,6 @@ mod tests {
             value: None,
             on: None,
             warning: None,
-            compact: false,
             energy: false,
             motion: crate::render::Motion::default(),
             hold: None,
@@ -2351,12 +2350,12 @@ mod tests {
                 share,
             })
         };
-        let dial_with = |value: Option<&str>, warning: Option<&str>, compact: bool| {
+        let dial_with = |value: Option<&str>, warning: Option<&str>| {
             dial_png(&crate::render::DialLook {
                 value: value.map(str::to_string),
                 warning: warning.map(str::to_string),
                 label: "Schildverteilung".into(),
-                ..dial(compact)
+                ..dial()
             })
         };
         let objective = |text: &str, stand: Option<&str>| {
@@ -2409,9 +2408,8 @@ mod tests {
                 "objective-long",
                 objective("Sammle die Fracht an der Abholstelle bei Everus Harbour ein und bringe sie heim", None),
             ),
-            ("dial-value", dial_with(Some("216 m/s"), None, false)),
-            ("dial-warning", dial_with(None, Some("Belegung unbekannt"), false)),
-            ("dial-compact", dial_with(Some("216 m/s"), None, true)),
+            ("dial-value", dial_with(Some("216 m/s"), None)),
+            ("dial-warning", dial_with(None, Some("Belegung unbekannt"))),
         ]
     }
 
@@ -2516,7 +2514,7 @@ mod tests {
         canvas.save(sheet).expect("save");
     }
 
-    fn dial(compact: bool) -> crate::render::DialLook {
+    fn dial() -> crate::render::DialLook {
         crate::render::DialLook {
             label: "Schilde".into(),
             icon: "shield-half",
@@ -2524,7 +2522,6 @@ mod tests {
             value: None,
             on: None,
             warning: None,
-            compact,
             energy: false,
             motion: crate::render::Motion::default(),
             hold: None,
@@ -2551,41 +2548,32 @@ mod tests {
     }
 
     #[test]
-    fn the_minus_and_the_plus_of_a_dial_stand_on_one_height_in_both_forms() {
-        for compact in [false, true] {
-            let png = dial_png(&dial(compact));
-            let sign_y = if compact { 42.0 } else { 46.0 };
-            let (_, mt, mw, mh) = dial_box(&png, 12..46, 26..62);
-            let (_, pt, pw, ph) = dial_box(&png, 154..192, 26..62);
-            let (minus_mid, plus_mid) = (mt as f32 + mh as f32 / 2.0, pt as f32 + ph as f32 / 2.0);
-            assert!((minus_mid - plus_mid).abs() <= 1.0, "compact {compact}: − at {minus_mid}, + at {plus_mid}");
-            assert!(mw.abs_diff(pw) <= 1 && mw >= 18, "compact {compact}: − {mw} wide, + {pw}");
-            assert!(ph >= 18 && mh <= 7, "compact {compact}: a plus {ph} high, a minus {mh}");
-            assert!((plus_mid - sign_y).abs() <= 1.0, "compact {compact}: at {plus_mid}");
-        }
+    fn the_minus_and_the_plus_of_a_dial_stand_on_one_height() {
+        let png = dial_png(&dial());
+        let (_, mt, mw, mh) = dial_box(&png, 12..46, 26..62);
+        let (_, pt, pw, ph) = dial_box(&png, 154..192, 26..62);
+        let (minus_mid, plus_mid) = (mt as f32 + mh as f32 / 2.0, pt as f32 + ph as f32 / 2.0);
+        assert!((minus_mid - plus_mid).abs() <= 1.0, "− at {minus_mid}, + at {plus_mid}");
+        assert!(mw.abs_diff(pw) <= 1 && mw >= 18, "− {mw} wide, + {pw}");
+        assert!(ph >= 18 && mh <= 7, "a plus {ph} high, a minus {mh}");
+        assert!((plus_mid - 46.0).abs() <= 1.0, "at {plus_mid}");
     }
 
     #[test]
-    fn the_standard_dial_has_its_name_above_and_the_compact_one_none_but_a_larger_symbol() {
-        let named = dial_png(&dial(false));
-        let compact = dial_png(&dial(true));
-        let (_, top, width, high) = dial_box(&named, 30..170, 4..26);
+    fn a_dial_has_its_name_above() {
+        let (_, top, width, high) = dial_box(&dial_png(&dial()), 30..170, 4..26);
         assert!(width >= 30 && high >= 8 && top >= 5, "name {width}×{high} from {top}");
-        assert_eq!(dial_box(&compact, 30..170, 4..20).2, 0, "nothing above in the compact form");
-        let (_, _, small, _) = dial_box(&named, 70..130, 30..62);
-        let (_, _, large, _) = dial_box(&compact, 70..130, 24..62);
-        assert!(large > small + 6, "symbol {small} with the name, {large} compact");
     }
 
     #[test]
     fn a_dial_shows_a_value_or_a_warning_only_where_one_is_given() {
-        let plain = dial_png(&dial(false));
-        let with_value = dial_png(&crate::render::DialLook { value: Some("216 m/s".into()), ..dial(false) });
+        let plain = dial_png(&dial());
+        let with_value = dial_png(&crate::render::DialLook { value: Some("216 m/s".into()), ..dial() });
         assert_ne!(grey(&plain), grey(&with_value), "a value stands in place of the symbol");
         let (_, _, value_wide, _) = dial_box(&with_value, 50..150, 28..62);
         let (_, _, symbol_wide, _) = dial_box(&plain, 50..150, 28..62);
         assert!(value_wide > symbol_wide, "value {value_wide}, symbol {symbol_wide}");
-        let warned = dial_png(&crate::render::DialLook { warning: Some("Nicht belegt".into()), ..dial(false) });
+        let warned = dial_png(&crate::render::DialLook { warning: Some("Nicht belegt".into()), ..dial() });
         let picture = image::load_from_memory(&warned).expect("png").to_rgba8();
         let warning = style().colour("warnung");
         let near = |p: &image::Rgba<u8>| {
@@ -2598,9 +2586,9 @@ mod tests {
         // A bar under the value only where the value is a share or the game says on or off.
         assert_eq!(dial_box(&plain, 30..170, 72..86).2, 0, "no bar without a value");
         assert_eq!(dial_box(&with_value, 30..170, 72..86).2, 0, "no bar for a value that is no share");
-        let share = dial_png(&crate::render::DialLook { value: Some("41 %".into()), ..dial(false) });
+        let share = dial_png(&crate::render::DialLook { value: Some("41 %".into()), ..dial() });
         assert!(dial_box(&share, 30..170, 72..86).2 >= 30, "a bar for a share");
-        let on = dial_png(&crate::render::DialLook { on: Some(true), ..dial(false) });
+        let on = dial_png(&crate::render::DialLook { on: Some(true), ..dial() });
         assert!(dial_box(&on, 30..170, 72..86).2 >= 120, "the bar stands full when the game says on");
     }
 
@@ -2608,13 +2596,11 @@ mod tests {
     fn a_turn_lights_the_sign_it_turned_to() {
         let turned = |turn: i8| {
             let motion = crate::render::turn_frames(turn)[2];
-            image::load_from_memory(&dial_png(&crate::render::DialLook { motion, ..dial(false) }))
-                .expect("png")
-                .to_rgba8()
+            image::load_from_memory(&dial_png(&crate::render::DialLook { motion, ..dial() })).expect("png").to_rgba8()
         };
         let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
         let (r, l) = (turned(1), turned(-1));
-        let rest = image::load_from_memory(&dial_png(&dial(false))).expect("png").to_rgba8();
+        let rest = image::load_from_memory(&dial_png(&dial())).expect("png").to_rgba8();
         let sign = |img: &image::RgbaImage, x: u32| lum(img.get_pixel(x, 46));
         assert!(sign(&r, PLUS_X as u32 - 6) > sign(&rest, PLUS_X as u32 - 6) + 20.0, "+ lit by a right turn");
         assert_eq!(sign(&r, MINUS_X as u32), sign(&rest, MINUS_X as u32), "− stays");
@@ -2632,13 +2618,13 @@ mod tests {
 
     #[test]
     fn an_energy_dial_has_the_power_symbol_before_its_name() {
-        let plain = dial_png(&dial(false));
-        let energy = dial_png(&crate::render::DialLook { energy: true, ..dial(false) });
+        let plain = dial_png(&dial());
+        let energy = dial_png(&crate::render::DialLook { energy: true, ..dial() });
         let (_, _, w, h) = dial_box(&energy, 18..36, 6..26);
         assert!(w >= 8 && h >= 8, "a symbol of about 15 pixels: {w}×{h}");
         assert!(dial_box(&plain, 18..36, 6..26).0 <= 21, "the name starts at the left without the symbol");
         assert!(dial_box(&energy, 38..170, 6..26).0 >= 38, "the name moves right of the symbol");
-        let on = dial_png(&crate::render::DialLook { energy: true, on: Some(true), ..dial(false) });
+        let on = dial_png(&crate::render::DialLook { energy: true, on: Some(true), ..dial() });
         let green = style().colour("gruen");
         let picture = image::load_from_memory(&on).expect("png").to_rgba8();
         let near = |p: &image::Rgba<u8>| {
@@ -2847,7 +2833,7 @@ mod tests {
         assert!(near(key(Some(1.0)).get_pixel(ex, ey)), "full after the second");
         assert!(!near(key(None).get_pixel(fx, fy)), "no ring while nothing is held");
         // The dial: its ring fills from the left.
-        let dial_held = |hold| dial_png(&crate::render::DialLook { hold, ..dial(false) });
+        let dial_held = |hold| dial_png(&crate::render::DialLook { hold, ..dial() });
         assert_ne!(grey(&dial_held(Some(0.5))), grey(&dial_held(None)));
     }
 
@@ -2873,9 +2859,9 @@ mod tests {
         ] {
             assert!(on_key(&place_on_key(place)), "{place} on the key");
             assert!(on_info(&place_on_info(place)), "{place} on the info dial");
-            assert!(on_dial(&place_on_dial(place, false)), "{place} on the dial");
+            assert!(on_dial(&place_on_dial(place)), "{place} on the dial");
             // The cut stands in the middle: the beginning and the end of the name are there, never the end cut off.
-            for shown in [place_on_info(place), place_on_dial(place, false), place_on_key(place)] {
+            for shown in [place_on_info(place), place_on_dial(place), place_on_key(place)] {
                 assert!(shown.contains('…') && shown.starts_with(&first[..1]), "{place}: {shown}");
                 assert!(shown.ends_with(&last[last.len() - 4..]), "{place}: {shown}");
             }

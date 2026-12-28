@@ -943,6 +943,7 @@ pub const DETACHED_FLAGS: u32 = windows_sys::Win32::System::Threading::CREATE_NO
 /// The processes running exactly this program file, without this one; `None` when the list cannot be read
 /// (and outside Windows).
 pub fn processes_of(program: &Path) -> Option<Vec<u32>> {
+    crate::game_start::note_process_list();
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};

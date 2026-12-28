@@ -23,6 +23,7 @@
 //! Unlike 4.12 the search and the filters stay when the page is left, and the page reads the mining data
 //! again as soon as the file changes (4.12 built itself anew only when it had no data).
 
+use crate::game_look::GameLook;
 use std::collections::HashSet;
 use std::time::SystemTime;
 
@@ -40,7 +41,7 @@ use versekit_gamedata::farm;
 use versekit_gamedata::values_store;
 
 use crate::color;
-use crate::farm_page::share_text;
+use crate::farm_page::share_label;
 use crate::trade::{self, Job, Polled};
 use crate::widgets::{self, ButtonKind};
 
@@ -92,6 +93,8 @@ pub struct MiningState {
     methods_asked: bool,
     /// When the wish for the file was last looked at ([`ASK_SECONDS`]).
     methods_checked: f64,
+    /// The look at the running game, asked beside the window.
+    pub(crate) game_look: GameLook,
     /// The fetch of the mining data that runs, and what the last one said (and whether it failed).
     fetch: Option<Job<Fetched>>,
     said: Option<(String, bool)>,
@@ -178,6 +181,7 @@ impl Default for MiningState {
             methods_reading: None,
             methods_asked: false,
             methods_checked: f64::NEG_INFINITY,
+            game_look: GameLook::default(),
             fetch: None,
             said: None,
             scanner: crate::scanner_ui::ScannerState::default(),
@@ -218,10 +222,14 @@ impl MiningState {
         if self.methods_asked || self.methods_seen.is_some() || now - self.methods_checked < ASK_SECONDS {
             return;
         }
-        // Whether the game runs is looked up in the process list and the logs: not at every look of the page.
-        self.methods_checked = now;
         let (Some(paths), Some(supply)) = (&self.paths, &self.supply) else { return };
-        if !supply.reads_archive() || values_store::reading() || !archive_lock::may_read(paths) {
+        if !supply.reads_archive() || values_store::reading() {
+            return;
+        }
+        // Whether the game runs is looked up beside the window; without an answer yet, asked again at the next look.
+        let Some(seen) = self.game_look.get(now, paths, Some(ctx)) else { return };
+        self.methods_checked = now;
+        if !archive_lock::may_read_seen(paths, seen.process, seen.state) {
             return;
         }
         let folder = paths.game_folder().map(std::path::PathBuf::from);
@@ -236,9 +244,8 @@ impl MiningState {
 
     fn reload(&mut self) {
         let Some(paths) = &self.paths else { return };
-        let file = paths.app_file(mining_data::FILE);
-        self.seen = mining_data::changed_at(&file);
-        self.mining = MiningData::load(&file);
+        self.seen = mining_data::changed_at_of(paths);
+        self.mining = MiningData::load_of(paths);
         self.reload_methods();
     }
 
@@ -259,7 +266,7 @@ impl MiningState {
         }
         self.looked_at = now;
         let Some(paths) = &self.paths else { return };
-        if mining_data::changed_at(&paths.app_file(mining_data::FILE)) != self.seen {
+        if mining_data::changed_at_of(paths) != self.seen {
             self.reload();
         } else if file_time(&paths.app_file(refining::GAME_FILE)) != self.methods_seen {
             self.reload_methods();
@@ -431,7 +438,7 @@ fn fetch(paths: &Paths) -> Fetched {
             return Fetched { text: t("s_bg_holen_weg"), failed: true };
         }
     };
-    let places = || MiningData::load(&paths.app_file(mining_data::FILE)).places().len();
+    let places = || MiningData::load_of(paths).places().len();
     match stock_fetch::update_mining(paths, &build, &user_agent) {
         Outcome::Fresh => Fetched { text: tf("m_b_geladen", &[("0", Arg::from(places()))]), failed: false },
         Outcome::Current => Fetched { text: tf("m_b_aktuell", &[("0", Arg::from(places()))]), failed: false },
@@ -501,9 +508,29 @@ fn sides(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The ways of mining at a place in a fixed order: `FPS · Fahrzeug`.
+/// The names of the ways of mining in `order` that `has`, one name for each way in every place that shows one:
+/// `Handabbau · Fahrzeug`.
+pub(crate) fn kind_names(order: &[&str], has: impl Fn(&str) -> bool) -> String {
+    order.iter().filter(|k| has(k)).map(|k| t(&format!("s_bg_art_{k}"))).collect::<Vec<_>>().join(" · ")
+}
+
+/// The ways of mining at a place in a fixed order.
 fn kinds_text(kinds: &std::collections::BTreeSet<String>) -> String {
-    KINDS.iter().filter(|k| kinds.contains(**k)).map(|k| t(&format!("s_bg_art_{k}"))).collect::<Vec<_>>().join(" · ")
+    kind_names(&KINDS, |kind| kinds.contains(kind))
+}
+
+/// A signature value as every place writes it, in the notation of the language.
+fn whole(value: f64) -> String {
+    versekit_core::signature_window::value_text(value.max(0.0) as u64)
+}
+
+/// How far a hit lies from the value, in percent; none where it fits exactly.
+fn off_text(deviation: f64) -> Option<String> {
+    let size = deviation.abs();
+    (size >= 0.005).then(|| {
+        let shape = if size < 1.0 { "{0:+.2f}" } else { "{0:+.1f}" };
+        format!("{} %", fill(shape, &[("0", Arg::from(deviation))]))
+    })
 }
 
 /// The share of a place with its level, or "the only one here"; nothing where the share is unknown.
@@ -512,9 +539,9 @@ fn share_words(share: f64, level: u8, alone: bool) -> Option<(String, u8)> {
         return None;
     }
     if alone {
-        return Some((t("s_bg_einziges"), level));
+        return Some((share_label(share, alone), level));
     }
-    Some((format!("{} · {}", share_text(share), t(&format!("s_bg_st_{level}"))), level))
+    Some((format!("{} · {}", share_label(share, alone), t(&format!("s_bg_st_{level}"))), level))
 }
 
 fn level_color(scheme: &Scheme, level: u8) -> versekit_core::theme::Color {
@@ -542,10 +569,7 @@ fn share_at(place: &OrePlace, tool: Option<&str>) -> (f64, u8, bool) {
             .iter()
             .find(|s| s.tool == tool)
             .map_or((0.0, 1, false), |s| (s.share, s.level, s.ores_there <= 1)),
-        None => match place.per_tool.as_slice() {
-            [only] => (place.share, place.level, only.ores_there <= 1),
-            _ => (place.share, place.level, false),
-        },
+        None => (place.share, place.level, place.alone()),
     }
 }
 
@@ -645,12 +669,26 @@ pub fn show_page_with(
     }
     signature_box(ui, scheme, state);
     ui.add_space(10.0);
-    search_head(ui, scheme, state);
-    let ores = state.mining.ores().len();
-    ui.label(sub(scheme, tf("s_bg_orte", &[("0", Arg::from(state.mining.places().len())), ("1", Arg::from(ores))])));
-    ui.label(sub(scheme, t("s_bg_anteil_hilfe")));
-    ui.add_space(4.0);
-    if list(ui, scheme, state) {
+    // The search, its filters and the counts stay while the list scrolls below them.
+    let to_refineries = crate::scrolling::pinned_head(
+        ui,
+        scheme,
+        "bergbau",
+        scheme.bg,
+        state,
+        |head, state| {
+            search_head(head, scheme, state);
+            let places = Arg::from(state.mining.places().len());
+            let ores = Arg::from(state.mining.ores().len());
+            head.label(sub(scheme, tf("s_bg_orte", &[("0", places), ("1", ores)])));
+        },
+        |body, state, ()| {
+            body.label(sub(scheme, t("s_bg_anteil_hilfe")));
+            body.add_space(4.0);
+            list(body, scheme, state)
+        },
+    );
+    if to_refineries {
         action = Some(Action::ToRefineries);
     }
     ui.add_space(8.0);
@@ -818,7 +856,6 @@ fn signature_body(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
     if typed.is_empty() {
         return;
     }
-    let whole = |value: f64| format!("{}", value.trunc() as i64);
     if typed.chars().any(char::is_alphabetic) {
         let rows = state.mining.signatures_of(&typed);
         if rows.is_empty() {
@@ -854,7 +891,7 @@ fn signature_body(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
         }
         return;
     }
-    let hits = state.mining.find_signature(&typed);
+    let hits = state.mining.seen_signature(&typed);
     if hits.is_empty() {
         ui.label(RichText::new(t("s_bg_sig_nichts")).color(color(scheme.yellow)));
         return;
@@ -863,11 +900,7 @@ fn signature_body(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
         if hits.len() == 1 { t("s_bg_sig_anzahl_1") } else { tf("s_bg_sig_anzahl", &[("0", Arg::from(hits.len()))]) };
     ui.label(sub(scheme, count));
     for hit in hits.iter().take(SHOWN_HITS) {
-        let off = if hit.deviation.abs() >= 0.05 {
-            format!("{} %", fill("{0:+.1f}", &[("0", Arg::from(hit.deviation))]))
-        } else {
-            t("s_bg_sig_genau")
-        };
+        let off = off_text(hit.deviation).unwrap_or_else(|| t("s_bg_sig_genau"));
         let shown = versekit_core::signature_window::display_name(&hit.name);
         let name = tf("s_bg_sig_treffer", &[("0", Arg::from(hit.chunks)), ("1", Arg::from(shown.as_str()))]);
         sides(
@@ -1246,7 +1279,7 @@ fn refinery_box(ui: &mut Ui, scheme: &Scheme, mining: &MiningData, ore: &str) ->
             "s_bg_raff_klappe_beste",
             &[
                 ("0", Arg::from(t("s_bg_raff_kopf"))),
-                ("1", Arg::from(refining::box_name(&best.0).0)),
+                ("1", Arg::from(refining::best_names(&rows))),
                 ("2", Arg::from(best.2)),
             ],
         )
@@ -1319,3 +1352,7 @@ fn refinery_box(ui: &mut Ui, scheme: &Scheme, mining: &MiningData, ore: &str) ->
 #[cfg(test)]
 #[path = "mining_page/tests.rs"]
 mod bench;
+
+#[cfg(test)]
+#[path = "mining_page/one_source_tests.rs"]
+mod one_source;

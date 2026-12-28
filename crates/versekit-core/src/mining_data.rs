@@ -42,13 +42,26 @@ pub const PLACES_FORMAT: i64 = 1;
 /// The time of the latest change of the mining data `file` or of the places beside it ([`PLACES_FILE`]); `None`
 /// where neither exists. A page that shows the data loads them again when it differs from the one it saw.
 pub fn changed_at(file: &str) -> Option<std::time::SystemTime> {
+    changed_at_with(file, &rocks_beside(file))
+}
+
+/// [`changed_at`] of the mining data of `paths`, with the signatures of the channel they follow.
+pub fn changed_at_of(paths: &crate::paths::Paths) -> Option<std::time::SystemTime> {
+    changed_at_with(&paths.app_file(FILE), &paths.app_file(ROCK_SIGNATURES_FILE))
+}
+
+fn changed_at_with(file: &str, rocks: &str) -> Option<std::time::SystemTime> {
     let time = |path: &std::path::Path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let beside = std::path::Path::new(file).parent().map(|folder| folder.join(PLACES_FILE));
-    let rocks = std::path::Path::new(file).parent().map(|folder| folder.join(ROCK_SIGNATURES_FILE));
-    [time(std::path::Path::new(file)), beside.as_deref().and_then(time), rocks.as_deref().and_then(time)]
+    [time(std::path::Path::new(file)), beside.as_deref().and_then(time), time(std::path::Path::new(rocks))]
         .into_iter()
         .flatten()
         .max()
+}
+
+fn rocks_beside(file: &str) -> String {
+    let folder = std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(""));
+    folder.join(ROCK_SIGNATURES_FILE).to_string_lossy().into_owned()
 }
 
 /// Which group of the data is which way of mining; any other is no ore.
@@ -143,6 +156,13 @@ pub struct OrePlace {
     pub level: u8,
     /// The share per tool, as it was computed.
     pub per_tool: Vec<ToolShare>,
+}
+
+impl OrePlace {
+    /// Whether nothing else lies there, over all tools: only where one tool finds the ore and it finds no other.
+    pub fn alone(&self) -> bool {
+        matches!(self.per_tool.as_slice(), [only] if only.ores_there <= 1)
+    }
 }
 
 /// One ore with its places, the richest first.
@@ -393,12 +413,23 @@ impl MiningData {
     /// the file, and without the file the places stand alone. The signatures the game data gave
     /// ([`ROCK_SIGNATURES_FILE`] beside the file) win over the file where they are there.
     pub fn load(file: &str) -> MiningData {
+        MiningData::load_with(file, &rocks_beside(file))
+    }
+
+    /// [`MiningData::load`] of the mining data of `paths`, with the signatures of the channel they follow
+    /// ([`crate::paths::CHANNEL_CACHES`]).
+    pub fn load_of(paths: &crate::paths::Paths) -> MiningData {
+        MiningData::load_with(&paths.app_file(FILE), &paths.app_file(ROCK_SIGNATURES_FILE))
+    }
+
+    /// [`MiningData::load`] with the file of the signatures given.
+    pub fn load_with(file: &str, rocks: &str) -> MiningData {
         let folder = std::path::Path::new(file).parent();
         let read_beside =
             |name: &str| folder.and_then(|folder| jsonio::read_json(&folder.join(name).to_string_lossy()).ok());
         let scmdb = jsonio::read_json(file).ok().filter(|data| crate::stock_data::format_is(data, 1));
         let places = read_beside(PLACES_FILE).and_then(|places| game_places(&places));
-        let rocks = read_beside(ROCK_SIGNATURES_FILE);
+        let rocks = jsonio::read_json(rocks).ok();
         let mut mining = match (scmdb, places) {
             (Some(data), None) => MiningData::of(&data),
             (data, Some(places)) => {
@@ -895,15 +926,20 @@ impl MiningData {
         rows
     }
 
-    /// What a value seen in the game can be: [`MiningData::find_signature`], and a plain number also finds what lies
-    /// within [`SIGNATURE_TOLERANCE`] of it.
+    /// What a value seen in the game can be, the nearest first: [`MiningData::find_signature`], and a plain number
+    /// that hits nothing exactly finds what lies within [`SIGNATURE_TOLERANCE`] of it.
     pub fn seen_signature(&self, query: &str) -> Vec<SignatureHit> {
         let Some((value, mut low, mut high)) = signature_range(query) else { return Vec::new() };
-        if low == high && value > 0.0 {
+        let plain = low == high && value > 0.0;
+        if plain {
             let slack = value * SIGNATURE_TOLERANCE;
             (low, high) = (value - slack, value + slack);
         }
-        self.hits_between(value, low, high)
+        let mut hits = self.hits_between(value, low, high);
+        if plain && hits.iter().any(|h| h.deviation == 0.0) {
+            hits.retain(|h| h.deviation == 0.0);
+        }
+        hits
     }
 
     /// The other way (`mining.signatures_of`): per raw material whose name holds the text, the signature of
@@ -915,7 +951,8 @@ impl MiningData {
         }
         let series = |signature: f64, most: u32| (1..=most).map(|n| signature * f64::from(n)).collect::<Vec<_>>();
         let mut rows: Vec<(String, f64, Vec<f64>)> = Vec::new();
-        for element in self.elements.iter().filter(|e| e.signature != 0.0 && lower(&e.name).contains(&text)) {
+        let named = |name: &str| crate::signature_window::name_matches(name, &text);
+        for element in self.elements.iter().filter(|e| e.signature != 0.0 && named(&e.name)) {
             let row = (element.name.clone(), element.signature, series(element.signature, max_chunks(&element.rarity)));
             // A later raw material of the same name takes the place of the earlier one.
             match rows.iter_mut().find(|(name, _, _)| *name == element.name) {
@@ -924,7 +961,7 @@ impl MiningData {
             }
         }
         for (name, signature, most) in self.deposits() {
-            if lower(&name).contains(&text) && !rows.iter().any(|(n, _, _)| *n == name) {
+            if named(&name) && !rows.iter().any(|(n, _, _)| *n == name) {
                 rows.push((name, signature, series(signature, most)));
             }
         }

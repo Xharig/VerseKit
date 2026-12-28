@@ -164,7 +164,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vk-fehlgriff-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
         let host =
-            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy())
+                .with_drives(&[]);
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         let png = vec![137, 80, 78, 71, 1, 2, 3];
         let card = CardOutcome {

@@ -172,14 +172,14 @@ pub fn with_own_uuids(file: &[u8]) -> std::io::Result<Vec<u8>> {
     zip.finish().map_err(|e| std::io::Error::other(e.0))
 }
 
-/// The name every shipped profile gets in the list of the Stream Deck program: the version that installed it. The
-/// list is per device, so it names no device.
-pub fn shipped_title() -> String {
-    format!("VerseKit {}", numbers_of(env!("CARGO_PKG_VERSION")))
+/// The name a shipped profile gets: the version that installed it and the kind of device (`base`), which is all the
+/// question of the Stream Deck program says about where it goes.
+pub fn shipped_title(base: &str) -> String {
+    format!("VerseKit {} · {}", numbers_of(env!("CARGO_PKG_VERSION")), streamdeck::device_label(base))
 }
 
 /// The profile file with [`shipped_title`] as the name in its top manifest.
-pub fn with_shipped_title(file: &[u8]) -> std::io::Result<Vec<u8>> {
+pub fn with_shipped_title(file: &[u8], base: &str) -> std::io::Result<Vec<u8>> {
     let entries = versekit_core::zip::entries(file).map_err(|e| std::io::Error::other(e.0))?;
     let mut zip = versekit_core::zip::Builder::new((2026, 1, 1, 0, 0, 0));
     for entry in &entries {
@@ -189,8 +189,33 @@ pub fn with_shipped_title(file: &[u8]) -> std::io::Result<Vec<u8>> {
             && folder.ends_with(".sdProfile")
         {
             let mut value: Value = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
-            value["Name"] = json!(shipped_title());
+            value["Name"] = json!(shipped_title(base));
             bytes = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
+        }
+        zip.add(&entry.name, &bytes).map_err(|e| std::io::Error::other(e.0))?;
+    }
+    zip.finish().map_err(|e| std::io::Error::other(e.0))
+}
+
+/// The profile file with the edition written into every key that names its profile: the plugin knows by such a
+/// key that this edition is installed on the device showing it.
+pub fn with_edition(file: &[u8], edition: u32) -> std::io::Result<Vec<u8>> {
+    let entries = versekit_core::zip::entries(file).map_err(|e| std::io::Error::other(e.0))?;
+    let mut zip = versekit_core::zip::Builder::new((2026, 1, 1, 0, 0, 0));
+    for entry in &entries {
+        let mut bytes = versekit_core::zip::read(file, entry).map_err(|e| std::io::Error::other(e.0))?;
+        if entry.name.ends_with("manifest.json")
+            && let Ok(mut page) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(controllers) = page["Controllers"].as_array_mut()
+        {
+            for controller in controllers {
+                for action in controller["Actions"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+                    if action["Settings"]["profil"].is_string() {
+                        action["Settings"]["ausgabe"] = json!(edition);
+                    }
+                }
+            }
+            bytes = serde_json::to_vec_pretty(&page).map_err(std::io::Error::other)?;
         }
         zip.add(&entry.name, &bytes).map_err(|e| std::io::Error::other(e.0))?;
     }
@@ -253,8 +278,8 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
             });
             // Every key has a settings page: its colour at least.
             entry["PropertyInspectorPath"] = json!("ui/inspector.html");
-            // The circle of a dial in the editor shows its own symbol, without writing: else the program takes the
-            // picture of the key, with the English name.
+            // A dial has a symbol of its own for the circle in the editor. The program shows the state picture there
+            // where the profile hides that symbol, so that picture has no writing either.
             if let Some(texts) = trigger_description(*action, Lang::En) {
                 entry["Encoder"] =
                     json!({"layout": DIAL_LAYOUT_FILE, "TriggerDescription": texts, "Icon": format!("images/dials/{id}")});
@@ -376,16 +401,13 @@ fn trigger_text_keys() -> Vec<&'static str> {
 }
 
 /// The picture a key shows before the plugin draws it, or when the plugin does not run: the house style with the
-/// name in English, as the manifest is English.
+/// name in English, as the manifest is English. An action that can sit on a dial has no name in it: the program
+/// shows this picture under the dial, whatever its language.
 fn key_picture(action: Action) -> Vec<u8> {
-    let look = Look {
-        icon: action.icon(),
-        icon_tone: Tone::Accent,
-        label: language::t_in(Lang::En, &action.label_key()),
-        badge: None,
-        colour: None,
-        hold: None,
-    };
+    let name =
+        if trigger_keys(action).is_some() { String::new() } else { language::t_in(Lang::En, &action.label_key()) };
+    let look =
+        Look { icon: action.icon(), icon_tone: Tone::Accent, label: name, badge: None, colour: None, hold: None };
     paint::png(&look, action)
 }
 
@@ -446,7 +468,9 @@ pub fn write(target: &Path) -> std::io::Result<PathBuf> {
                 // The edition goes into the name the manifest and the switches use (see PROFILE_EDITION).
                 let packed = packed_profile(stem, PROFILE_EDITION)
                     .ok_or_else(|| std::io::Error::other(format!("{stem}: no name")))?;
-                profiles.push((packed, with_shipped_title(&with_own_uuids(&bytes)?)?));
+                let marked = with_edition(&with_own_uuids(&bytes)?, PROFILE_EDITION)?;
+                let base = stem.rsplit_once('-').map_or(stem, |(base, _)| base);
+                profiles.push((packed, with_shipped_title(&marked, base)?));
             }
         }
     }
@@ -480,7 +504,7 @@ mod tests {
     /// new name, that is with a new edition.
     #[test]
     fn a_changed_profile_has_a_new_edition() {
-        const SHIPPED: (u32, &str) = (8, "6f30c347ece73ba9007eb06aa3c6242f75b70b2aeebd37d33365c825df187135");
+        const SHIPPED: (u32, &str) = (11, "663af08f4e2bd57bd233d0c2e42e82095bb97ac40bd8e75035ccd7164cf09182");
         let folder = repository().join("streamdeck-plugin").join("profiles");
         let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
             .expect("profiles")
@@ -501,6 +525,39 @@ mod tests {
             SHIPPED,
             "a shipped profile changed: raise PROFILE_EDITION and write the new pair here"
         );
+    }
+
+    /// The Stream Deck program shows the state picture of an action under its dial. The picture is one for every
+    /// language, so for an action that can sit on a dial it holds the symbol and no name.
+    #[test]
+    fn the_picture_of_an_action_of_a_dial_has_no_writing() {
+        let manifest = manifest(&[]);
+        let files = files(&[]);
+        let mut dials = 0;
+        for action in Action::ALL {
+            let entry = manifest["Actions"]
+                .as_array()
+                .expect("actions")
+                .iter()
+                .find(|a| a["UUID"] == action.uuid())
+                .expect("in the manifest");
+            if !entry["Controllers"].as_array().expect("controllers").iter().any(|c| c == "Encoder") {
+                continue;
+            }
+            dials += 1;
+            let image = format!("{}.png", entry["States"][0]["Image"].as_str().expect("image"));
+            let (_, shown) = files.iter().find(|(n, _)| *n == image).expect("in the package");
+            let symbol = Look {
+                icon: action.icon(),
+                icon_tone: Tone::Accent,
+                label: String::new(),
+                badge: None,
+                colour: None,
+                hold: None,
+            };
+            assert_eq!(*shown, paint::png(&symbol, action), "{}: a name stands in the picture", action.id());
+        }
+        assert!(dials > 10, "{dials} actions of dials");
     }
 
     #[test]
@@ -768,7 +825,7 @@ mod tests {
         // Edition 6 is shipped (the new layout of all devices): the package names carry it.
         assert_eq!(
             packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(),
-            Some("VerseKit-StreamDeck-MK2-DE-8")
+            Some("VerseKit-StreamDeck-MK2-DE-11")
         );
         assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-3", 3), None, "sources are named as the first edition");
     }
@@ -983,6 +1040,32 @@ mod tests {
     }
 
     #[test]
+    fn every_page_of_a_shipped_profile_has_a_key_naming_the_profile_and_its_edition() {
+        for (name, source) in shipped() {
+            let file = with_edition(&source, PROFILE_EDITION).expect("marked");
+            let mut pages = 0;
+            for entry in versekit_core::zip::entries(&file).expect("zip") {
+                let bytes = versekit_core::zip::read(&file, &entry).expect("entry");
+                let Ok(page) = serde_json::from_slice::<Value>(&bytes) else { continue };
+                let Some(controllers) = page["Controllers"].as_array() else { continue };
+                let keys: Vec<&Value> = controllers
+                    .iter()
+                    .flat_map(|c| c["Actions"].as_object().into_iter().flat_map(|m| m.values()))
+                    .map(|a| &a["Settings"])
+                    .filter(|s| s["profil"].is_string())
+                    .collect();
+                if controllers.iter().all(|c| c["Actions"].as_object().is_none_or(|m| m.is_empty())) {
+                    continue;
+                }
+                pages += 1;
+                assert!(!keys.is_empty(), "{name}: a page without a key naming the profile: {}", entry.name);
+                assert!(keys.iter().all(|s| s["ausgabe"] == PROFILE_EDITION), "{name}: {}", entry.name);
+            }
+            assert!(pages > 0, "{name}");
+        }
+    }
+
+    #[test]
     fn a_shipped_profile_carries_uuids_of_its_own_and_stays_whole() {
         for (name, source) in shipped() {
             let shipped = with_own_uuids(&source).expect("own uuids");
@@ -1017,9 +1100,12 @@ mod tests {
     /// Every profile installed is named after the version of this build, and the manifest watches the game.
     #[test]
     fn a_shipped_profile_is_named_after_the_version() {
-        assert_eq!(shipped_title(), concat!("VerseKit ", env!("CARGO_PKG_VERSION")));
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(shipped_title("VerseKit-StreamDeck-PlusXL"), format!("VerseKit {version} · + XL"));
+        assert_eq!(shipped_title("VerseKit-StreamDeck-Mobile"), format!("VerseKit {version} · Mobile"));
         for (name, source) in shipped() {
-            let file = with_shipped_title(&source).expect("titled");
+            let base = name.rsplit_once('-').expect("language").0;
+            let file = with_shipped_title(&source, base).expect("titled");
             let entries = versekit_core::zip::entries(&file).expect("zip");
             assert_eq!(entries.len(), versekit_core::zip::entries(&source).expect("zip").len(), "{name}");
             let top = entries
@@ -1028,7 +1114,7 @@ mod tests {
                 .expect("top");
             let manifest: Value =
                 serde_json::from_slice(&versekit_core::zip::read(&file, top).expect("top")).expect("json");
-            assert_eq!(manifest["Name"], shipped_title(), "{name}");
+            assert_eq!(manifest["Name"], shipped_title(base), "{name}");
             assert_eq!(profile_model(&file), profile_model(&source), "{name}");
         }
         assert_eq!(manifest(&[])["ApplicationsToMonitor"]["windows"], json!(["StarCitizen.exe"]));

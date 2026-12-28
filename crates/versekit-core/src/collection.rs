@@ -85,6 +85,9 @@ pub const RESTORABLE: [&str; 3] = ["log", "nachlese", "start"];
 /// From this many words on, matching by word set is allowed.
 pub const MIN_WORDS: usize = 2;
 
+/// Names a blueprint was stored under that no other rule leads back to its catalog name: (old, catalog name).
+const OLD_NAMES: [(&str, &str); 1] = [("parallax", "Parallax Energy Assault Rifle")];
+
 /// The collection file in the app folder.
 pub const FILE_NAME: &str = "bestand.json";
 
@@ -793,6 +796,12 @@ impl Collection<'_> {
         let short = py_strip(&SUFFIX_RE.replace(name, "")).to_string();
         if !short.is_empty() && short != name && known.contains(&name_key(&short)) {
             return short;
+        }
+        let old = name_key(if short.is_empty() { name } else { &short });
+        if let Some((_, current)) = OLD_NAMES.iter().find(|(was, _)| *was == old)
+            && let Some(listed) = known.get(&name_key(current))
+        {
+            return listed.unwrap_or(current).to_string();
         }
         let found = unique_match(name, known);
         if found != name {
@@ -1761,6 +1770,36 @@ mod tests {
         assert_eq!(c_blocked.align(&mut data), 0);
         assert_eq!(data, before);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    /// An old name is only led to its catalog name where the catalog holds that one; aligning then joins it with an
+    /// entry already there, and keeps a copy of what stood before.
+    #[test]
+    fn an_old_name_leads_to_its_catalog_name_and_joins_the_entry_there() {
+        let home = scratch("altname");
+        let paths = paths_in(&home);
+        let names = Names(Vec::new());
+        let without = Fixed(vec![("balandin", Some("Balandin"))]);
+        let c = Collection { paths: &paths, catalog: &without, names: &names, exports: &NoExports, clock: fixed };
+        assert_eq!(c.catalog_name("Parallax", None), "Parallax", "the target is not in the catalog");
+        let catalog = Fixed(vec![("parallax energy assault rifle", Some("Parallax Energy Assault Rifle"))]);
+        let c = Collection { paths: &paths, catalog: &catalog, names: &names, exports: &NoExports, clock: fixed };
+        assert_eq!(c.catalog_name("Parallax", None), "Parallax Energy Assault Rifle");
+        assert_eq!(c.catalog_name("Parallax (S1)", None), "Parallax Energy Assault Rifle");
+        assert_eq!(c.catalog_name("Energy", None), "Energy", "no guessing for other single words");
+        let mut data = data_with(vec![
+            ("parallax", entry("Parallax", "log", "2026-08-01 10:00:00")),
+            ("parallax energy assault rifle", entry("Parallax Energy Assault Rifle", "log", "2026-09-01 10:00:00")),
+        ]);
+        assert_eq!(c.align(&mut data), 1);
+        assert_eq!(keys(&data), BTreeSet::from(["parallax energy assault rifle".to_string()]));
+        let copies = std::fs::read_dir(paths.app_folder())
+            .expect("folder")
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with(MERGE_BACKUP))
+            .count();
+        assert_eq!(copies, 1);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

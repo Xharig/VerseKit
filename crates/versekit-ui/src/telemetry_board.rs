@@ -641,7 +641,16 @@ fn preset_tile(tile: &tiles::Tile) -> board::Tile {
 
 /// The ring of a value, where it has one, with the thresholds of the warnings.
 pub(crate) fn gauge_of(entry: &Entry, reading: Option<&Reading>, limits: &Limits) -> Option<Gauge> {
-    reading.and_then(|r| look::gauge(entry, r, limits))
+    look::gauge_or_none(entry, reading, limits)
+}
+
+/// The colour of the symbol of a value: that of its state for a warning lamp, the main colour of the scheme for any
+/// other value.
+pub(crate) fn symbol_colour(scheme: &Scheme, gauge: Option<Gauge>) -> Color {
+    match gauge {
+        Some(Gauge::Lamp { tone }) => tone_colour(scheme, tone),
+        _ => scheme.accent,
+    }
 }
 
 /// The orange between the yellow and the red of the warnings; the same in every scheme.
@@ -656,6 +665,7 @@ pub fn tone_colour(scheme: &Scheme, tone: Tone) -> Color {
         Tone::Orange => ORANGE,
         Tone::Red => scheme.red,
         Tone::Blue => scheme.blue,
+        Tone::Muted => scheme.sub,
     }
 }
 
@@ -721,9 +731,12 @@ pub(crate) fn ring(ui: &Ui, scheme: &Scheme, center: egui::Pos2, radius: f32, ga
         fill => {
             let track = Stroke::new(4.0, color(tiles::bar_track(scheme)));
             ui.painter().add(egui::Shape::line(arc(0.0, 1.0), track));
-            if let Some(Gauge::Fill { share, tone }) =
-                fill.filter(|g| matches!(g, Gauge::Fill { share, .. } if *share > 0.0))
-            {
+            let lit = match fill {
+                Some(Gauge::Fill { share, tone }) if share > 0.0 => Some((share, tone)),
+                Some(Gauge::Lamp { tone }) if tone != Tone::Muted => Some((1.0, tone)),
+                _ => None,
+            };
+            if let Some((share, tone)) = lit {
                 let lit = Stroke::new(4.0, color(tone_colour(scheme, tone)));
                 ui.painter().add(egui::Shape::line(arc(0.0, share), lit));
             }
@@ -746,15 +759,22 @@ const LAMP_BLINK: f64 = 0.5;
 /// good colour of one that is well.
 fn lamp_look(scheme: &Scheme, state: u8, lit: bool) -> (Color, Color) {
     let faint = |tone: Color| tone.mix(scheme.surface, 0.8);
-    match state {
-        1 => (faint(scheme.good), scheme.good),
-        3..=6 => {
-            let tone = if state >= 5 { scheme.red } else { scheme.yellow };
+    match look::lamp_tone(state) {
+        Tone::Muted => (faint(scheme.sub), scheme.sub.mix(scheme.surface, 0.4)),
+        Tone::Green => (faint(scheme.good), scheme.good),
+        tone => {
+            let tone = tone_colour(scheme, tone);
             if state == 4 || state == 6 || lit { (tone, scheme.bg) } else { (faint(tone), tone) }
         }
-        _ => (faint(scheme.sub), scheme.sub.mix(scheme.surface, 0.4)),
     }
 }
+
+/// The smallest symbol a lamp of the board carries; a smaller lamp stays plain.
+const LAMP_SYMBOL_LEAST: f32 = 10.0;
+/// The largest symbol on a lamp.
+const LAMP_SYMBOL_MOST: f32 = 18.0;
+/// Room between the symbol of a lamp and its name.
+const LAMP_SYMBOL_GAP: f32 = 3.0;
 
 /// Whether a blinking lamp is in its lit half at `time`; with motion reduced it stays lit.
 pub(crate) fn lamp_lit(time: f64) -> bool {
@@ -771,8 +791,9 @@ fn lamp_grid(rect: egui::Rect) -> (usize, usize) {
     if size(5, 2) > size(2, 5) { (5, 2) } else { (2, 5) }
 }
 
-/// The board of the ten warning lamps in `rect`, each in the look of its state; `labels` writes the name of the
-/// lamp on it where it fits whole. Blinking lamps change with `time` and ask for a new frame.
+/// The board of the ten warning lamps in `rect`, each in the look of its state and with the symbol of its lamp where
+/// it is large enough; `labels` writes the name of the lamp beside the symbol where it fits whole. Blinking lamps
+/// change with `time` and ask for a new frame.
 pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8; 10], time: f64, labels: bool) {
     let (columns, rows) = lamp_grid(rect);
     let across = ((rect.width() - LAMP_GAP * (columns - 1) as f32) / columns as f32).max(1.0);
@@ -783,10 +804,14 @@ pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8
     );
     let origin = rect.center() - used / 2.0;
     let font = egui::TextStyle::Small.resolve(ui.style());
+    let symbol = (down - 4.0).min(across - 4.0).min(LAMP_SYMBOL_MOST).floor();
+    let symbol = (symbol >= LAMP_SYMBOL_LEAST).then_some(symbol);
     let fits = labels
-        && LAMP_LABELS.iter().all(|label| {
-            let size = ui.painter().layout_no_wrap((*label).to_string(), font.clone(), egui::Color32::WHITE).size();
-            size.x + 6.0 <= across && size.y + 2.0 <= down
+        && symbol.is_some_and(|symbol| {
+            LAMP_LABELS.iter().all(|label| {
+                let size = ui.painter().layout_no_wrap((*label).to_string(), font.clone(), egui::Color32::WHITE).size();
+                symbol + LAMP_SYMBOL_GAP + size.x + 6.0 <= across && size.y + 2.0 <= down
+            })
         });
     let still = versekit_core::motion::reduced();
     let lit = lamp_lit(time);
@@ -798,8 +823,18 @@ pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8
         let (fill, ink) = lamp_look(scheme, state, lit);
         let edge = if state == 2 { Stroke::new(1.0, color(scheme.line)) } else { Stroke::NONE };
         ui.painter().rect(lamp, radius, color(fill), edge, egui::StrokeKind::Inside);
-        if fits {
-            ui.painter().text(lamp.center(), egui::Align2::CENTER_CENTER, LAMP_LABELS[i], font.clone(), color(ink));
+        let Some(size) = symbol else { continue };
+        let named = fits.then(|| ui.painter().layout_no_wrap(LAMP_LABELS[i].to_string(), font.clone(), color(ink)));
+        let wide = size + named.as_ref().map_or(0.0, |name| LAMP_SYMBOL_GAP + name.size().x);
+        let left = lamp.center().x - wide / 2.0;
+        let place = egui::Rect::from_min_size(pos2(left, lamp.center().y - size / 2.0), vec2(size, size));
+        let icon = catalog::entry(catalog::LAMPS[i]).map(catalog::icon);
+        if let Some(icon) = icon.and_then(|name| icons::image(name, ink, size)) {
+            icon.paint_at(ui, place);
+        }
+        if let Some(name) = named {
+            let at = pos2(place.right() + LAMP_SYMBOL_GAP, lamp.center().y - name.size().y / 2.0);
+            ui.painter().galley(at, name, color(ink));
         }
     }
     if !still && states.iter().any(|state| matches!(state, 3 | 5)) {
@@ -815,22 +850,76 @@ pub(crate) fn lamp_states_of(reading: Option<&Reading>) -> [u8; 10] {
     }
 }
 
+/// What a warning lamp says on hover in the overlay: that it flashes where it does, and what it is.
+fn lamp_meaning(entry: &Entry, reading: Option<&Reading>) -> String {
+    let lang = versekit_core::language::current();
+    let help = t(&entry.help_key());
+    match reading.map(|r| (catalog::said_in(lang, entry, r), catalog::shown(entry, r))) {
+        Some((said, shown)) if said != shown => format!("{said}\n{help}"),
+        _ => help,
+    }
+}
+
 /// What the board of lamps says on hover: every lamp with its state.
 pub(crate) fn lamp_help(name: &str, whole: &str, states: &[u8; 10]) -> String {
     let mut said = format!("{name}: {whole}");
     for (key, state) in catalog::LAMPS.iter().zip(states) {
-        let lamp = catalog::entry(key).map(Entry::name).unwrap_or_default();
-        let word = catalog::ANNUNCIATOR
-            .get(usize::from(*state))
-            .filter(|k| !k.is_empty())
-            .map_or_else(|| "–".to_string(), |k| t(k));
-        said.push_str(&format!("\n{lamp}: {word}"));
+        // The short title: the long name starts with the word a lamp in the yellow says.
+        let lamp = catalog::entry(key);
+        let title = lamp.map(Entry::title).unwrap_or_default();
+        let word = catalog::ANNUNCIATOR.get(usize::from(*state)).filter(|k| !k.is_empty()).zip(lamp).map_or_else(
+            || "–".to_string(),
+            |(k, lamp)| catalog::said_in(versekit_core::language::current(), lamp, &Reading::Choice(k)),
+        );
+        said.push_str(&format!("\n{title}: {word}"));
     }
     said
 }
 
-/// The tile of the board of warning lamps: its name small above where it fits, the lamps, the number that light
-/// below.
+/// `title` in at most two rows of `font`, centred, never wider than `width`, where that holds it whole: two rows only
+/// between words, no word is torn apart.
+fn whole_title(ui: &Ui, title: &str, font: &egui::FontId, tint: Color, width: f32) -> Option<Arc<egui::Galley>> {
+    let words_fit = title
+        .split_whitespace()
+        .all(|word| ui.painter().layout_no_wrap(word.to_string(), font.clone(), color(tint)).size().x <= width);
+    let rows = if words_fit { 2 } else { 1 };
+    let galley = crate::text_fit::in_rows_centred(ui.painter(), title, font.clone(), color(tint), width, rows);
+    (!galley.elided).then_some(galley)
+}
+
+/// The writing of the titles of the warning lamps on a tile that leaves them `width`, so tiles of one size write them
+/// alike: the largest, at most that of the value below, that holds every one of the ten in one row; where not even the
+/// small one does, the largest that holds every one in two.
+fn lamp_title_font(ui: &Ui, tint: Color, width: f32) -> egui::FontId {
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let heading = egui::TextStyle::Heading.resolve(ui.style()).size;
+    let titles: Vec<String> = catalog::LAMPS.iter().filter_map(|key| catalog::entry(key)).map(Entry::title).collect();
+    for rows in [1, 2] {
+        let mut size = heading;
+        while size >= small.size {
+            let font = egui::FontId::proportional(size);
+            let holds = |title: &String| {
+                whole_title(ui, title, &font, tint, width).is_some_and(|galley| galley.rows.len() <= rows)
+            };
+            if titles.iter().all(holds) {
+                return font;
+            }
+            size -= 1.0;
+        }
+    }
+    small
+}
+
+/// The title of a tile in at most two rows, centred, never wider than `width`, in `font`; where that does not hold
+/// it, in the small writing. A title that writing does not hold either ends in "…".
+fn title_galley(ui: &Ui, title: &str, font: &egui::FontId, tint: Color, width: f32) -> Arc<egui::Galley> {
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    whole_title(ui, title, font, tint, width)
+        .or_else(|| whole_title(ui, title, &small, tint, width))
+        .unwrap_or_else(|| crate::text_fit::in_rows_centred(ui.painter(), title, small, color(tint), width, 2))
+}
+
+/// The tile of the board of warning lamps: its name small above, the lamps, the number that light below.
 fn lamp_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Reading>) {
     let name = entry.name();
     let whole = reading.as_ref().map_or_else(|| "–".to_string(), |r| catalog::shown(entry, r));
@@ -838,13 +927,13 @@ fn lamp_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Readin
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     let mut room = rect.shrink(TILE_GAP * 2.0);
     let line = ui.text_style_height(&egui::TextStyle::Small);
-    if room.height() >= 60.0 {
-        let named =
-            ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.sub));
-        if named.size().x <= room.width() {
-            ui.painter().galley(pos2(room.center().x - named.size().x / 2.0, room.top()), named, color(scheme.sub));
-            room.min.y += line + TILE_GAP;
-        }
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let named = title_galley(ui, &entry.title(), &small, scheme.sub, room.width());
+    // The lamps keep a row of their own below the name.
+    if room.height() - named.size().y - TILE_GAP >= LAMP_SYMBOL_LEAST * 2.0 {
+        let height = named.size().y;
+        ui.painter().galley(pos2(room.center().x, room.top()), named, color(scheme.sub));
+        room.min.y += height + TILE_GAP;
     }
     let valued =
         ui.painter().layout_no_wrap(whole.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.fg));
@@ -870,8 +959,10 @@ const TILE_GAP: f32 = 3.0;
 
 /// One value in its tile, like the small tiles of the overlay, in any size of the tile: the symbol in its ring, the
 /// value large below it and never cut with "…" (the short value or smaller writing where the whole one does not fit),
-/// the name small above them where it fits whole; else the name stands on hover with the value. A tile too low for
-/// ring and value one above the other has the ring left of the value, or the value alone.
+/// the title above them ([`title_galley`]). A tile too low for ring and value one above the other has the ring left
+/// of the value, or the value alone; only a tile too low for title and value together leaves the title to the hover.
+/// The tile of a warning lamp carries its short title larger, its ring and symbol in the colour of its state, and
+/// says on hover what it is.
 pub(crate) fn value_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, state: &State, now: Instant, limits: &Limits) {
     reading_tile(ui, scheme, entry, state.read(entry, now), limits);
 }
@@ -897,6 +988,17 @@ pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option
         ui.painter().layout_no_wrap(text.to_string(), font_of(&style), color(tint))
     };
     let small_row = ui.text_style_height(&egui::TextStyle::Small);
+    let unchecked = (!entry.checked).then(|| icons::image("circle-question-mark", scheme.sub, 12.0)).flatten();
+    let mark_room = if unchecked.is_some() { 16.0 } else { 0.0 };
+    let title_tint = if entry.is_lamp() { scheme.fg } else { scheme.sub };
+    let title_width = rect.width() - mark_room;
+    let title_font = if entry.is_lamp() {
+        lamp_title_font(ui, title_tint, title_width)
+    } else {
+        egui::TextStyle::Small.resolve(ui.style())
+    };
+    let named = title_galley(ui, &entry.title(), &title_font, title_tint, title_width);
+    let name_height = named.size().y + TILE_GAP;
     // The value: large where it fits, the short one or smaller writing where not.
     let tries = [
         (&whole_main, egui::TextStyle::Heading),
@@ -922,56 +1024,65 @@ pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option
         }
         rows_in(&whole_main, egui::TextStyle::Small, if rect.height() >= 2.0 * small_row { 2 } else { 1 })
     });
-    let unchecked = (!entry.checked).then(|| icons::image("circle-question-mark", scheme.sub, 12.0)).flatten();
-    let mark_room = if unchecked.is_some() { 16.0 } else { 0.0 };
-    let named = galley(&name, egui::TextStyle::Small, scheme.sub);
-    let fits_across = named.size().x + mark_room <= rect.width();
-    // The ring takes what the value and the name leave; the name goes where the ring would be too small.
-    let ring_for = |name_height: f32| {
-        (rect.height() - value.size().y - name_height - TILE_GAP * 2.0).min(rect.width()).min(RING_MOST)
-    };
-    let with_name = fits_across && ring_for(named.size().y + TILE_GAP) >= RING_LEAST;
-    let ring_size = ring_for(if with_name { named.size().y + TILE_GAP } else { 0.0 });
+    // The title stays while it and the value fit one above the other; the ring takes what the two leave.
+    let with_name = name_height + value.size().y <= rect.height();
+    let name_height = if with_name { name_height } else { 0.0 };
+    let ring_size = (rect.height() - value.size().y - name_height - TILE_GAP * 2.0).min(rect.width()).min(RING_MOST);
     let gauge = gauge_of(entry, reading.as_ref(), limits);
+    let tint = symbol_colour(scheme, gauge);
+    let draw_name = |top: f32| {
+        let middle = rect.center().x - mark_room / 2.0;
+        ui.painter().galley(pos2(middle, top), named.clone(), color(title_tint));
+        if let Some(mark) = &unchecked {
+            let at = egui::Rect::from_min_size(pos2(middle + named.size().x / 2.0 + 4.0, top), vec2(12.0, 12.0));
+            mark.paint_at(ui, at);
+        }
+    };
     let draw_ring = |center: egui::Pos2, across: f32| {
         let radius = (across / 2.0 - RING_REACH).max(4.0);
         ring_or_rose(ui, scheme, entry, reading.as_ref(), center, radius, gauge);
         let symbol = (across * 0.42).clamp(12.0, 32.0);
-        if let Some(icon) = icons::image(catalog::icon_of(entry, reading.as_ref()), scheme.accent, symbol) {
+        if let Some(icon) = icons::image(catalog::icon_of(entry, reading.as_ref()), tint, symbol) {
             icon.paint_at(ui, egui::Rect::from_center_size(center, vec2(symbol, symbol)));
         }
     };
     if ring_size >= RING_LEAST {
         // Name, ring, value one below the other, together in the middle of the tile.
-        let name_height = if with_name { named.size().y + TILE_GAP } else { 0.0 };
         let total = name_height + ring_size + TILE_GAP + value.size().y;
         let mut top = rect.center().y - total / 2.0;
         if with_name {
-            let left = rect.center().x - (named.size().x + mark_room) / 2.0;
-            ui.painter().galley(pos2(left, top), named.clone(), color(scheme.sub));
-            if let Some(mark) = &unchecked {
-                let at = egui::Rect::from_min_size(pos2(left + named.size().x + 4.0, top), vec2(12.0, 12.0));
-                mark.paint_at(ui, at);
-            }
+            draw_name(top);
             top += name_height;
         }
         draw_ring(pos2(rect.center().x, top + ring_size / 2.0), ring_size);
         top += ring_size + TILE_GAP;
         ui.painter().galley(pos2(rect.center().x - value.size().x / 2.0, top), value.clone(), color(scheme.fg));
     } else {
-        // Low: the ring left of the value where both fit, else the value alone.
-        let ring_size = RING_LEAST.min(rect.height());
+        // Low: below the title the ring left of the value where both fit, else the value alone.
+        let ring_size = RING_LEAST.min(rect.height() - name_height);
+        let row = ring_size.max(value.size().y);
+        let top = rect.center().y - (name_height + row) / 2.0;
+        if with_name {
+            draw_name(top);
+        }
+        let middle = top + name_height + row / 2.0;
         let total = ring_size + 4.0 + value.size().x;
-        if total <= rect.width() {
+        if total <= rect.width() && ring_size >= RING_LEAST {
             let left = rect.center().x - total / 2.0;
-            draw_ring(pos2(left + ring_size / 2.0, rect.center().y), ring_size);
-            let at = pos2(left + ring_size + 4.0, rect.center().y - value.size().y / 2.0);
+            draw_ring(pos2(left + ring_size / 2.0, middle), ring_size);
+            let at = pos2(left + ring_size + 4.0, middle - value.size().y / 2.0);
             ui.painter().galley(at, value.clone(), color(scheme.fg));
         } else {
-            ui.painter().galley(rect.center() - value.size() / 2.0, value.clone(), color(scheme.fg));
+            let at = pos2(rect.center().x - value.size().x / 2.0, middle - value.size().y / 2.0);
+            ui.painter().galley(at, value.clone(), color(scheme.fg));
         }
     }
     let mut said = format!("{name}: {whole}");
+    if entry.is_lamp() {
+        let lang = versekit_core::language::current();
+        let word = reading.as_ref().map_or_else(|| whole.clone(), |r| catalog::said_in(lang, entry, r));
+        said = format!("{}: {word}\n{}", entry.title(), t(&entry.help_key()));
+    }
     if let Some(full) = reading.as_ref().and_then(|r| catalog::whole_text(entry, r)) {
         said = format!("{said}\n{full}");
     }
@@ -1129,15 +1240,19 @@ pub fn dashboard_of(
                 let place = reading.as_ref().and_then(|r| catalog::place_of(entry, r));
                 Some(crate::overlay::DashTile {
                     icon: catalog::icon_of(entry, reading.as_ref()),
-                    name: entry.name(),
+                    name: entry.title(),
                     value: place
                         .clone()
                         .or_else(|| reading.as_ref().map(|r| short_value(entry, r)))
                         .unwrap_or_else(|| "–".to_string()),
                     gauge: gauge_of(entry, reading.as_ref(), limits),
                     lamps: (entry.source == catalog::Source::Lamps).then(|| lamp_states_of(reading.as_ref())),
-                    whole: reading.as_ref().and_then(|r| {
-                        place.as_ref().map(|_| catalog::shown(entry, r)).or_else(|| catalog::whole_text(entry, r))
+                    // A warning lamp says on hover what it is, which its short title alone would not, and that it
+                    // flashes.
+                    whole: entry.is_lamp().then(|| lamp_meaning(entry, reading.as_ref())).or_else(|| {
+                        reading.as_ref().and_then(|r| {
+                            place.as_ref().map(|_| catalog::shown(entry, r)).or_else(|| catalog::whole_text(entry, r))
+                        })
                     }),
                     text: matches!(reading, Some(Reading::Text(_))),
                 })
@@ -1154,3 +1269,5 @@ pub fn short_value(entry: &Entry, reading: &Reading) -> String {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod warning_pictures;

@@ -64,7 +64,7 @@ const SHIPS: &str = r#"{"format": 4, "spielversion": "4.1", "hersteller": {"a": 
     "schiffe": {"s1": {"id": "S", "plaetze": [1, 2]}}}"#;
 const PARTS: &str = r#"{"format": 1, "teile": {"p1": {"size": 2}}}"#;
 const REPUTATION: &str = r#"{"format": 1, "version": "4.1", "auftraege": {"c1": {"rep": 5}}, "regionen": {},
-    "datenfehler": "x", "angaben": {"k": "v"}, "angaben_quelle": "spieldaten"}"#;
+    "annahme": {"c1": "Pyro"}, "datenfehler": "x", "angaben": {"k": "v"}, "angaben_quelle": "spieldaten"}"#;
 const RANKS: &str = r#"{"format": 2, "version": "4.1", "stufen": {"r1": 0, "r2": 100}}"#;
 
 fn write_caches(paths: &Paths) {
@@ -249,7 +249,8 @@ fn the_caches_make_a_stand_without_their_header() {
             "werte.items",
             "werte.recipes",
         ],
-        "format, source, stamp, version and build are no areas, the wrapper is looked through"
+        "format, source, stamp, version and build are no areas, nor the places of taking beside the regions, \
+         the wrapper is looked through"
     );
     let list = &stand.areas["katalog.bauplaene"].entries;
     let keys: Vec<&str> = list.keys().map(String::as_str).collect();

@@ -69,7 +69,7 @@ impl Account {
 
     /// How many blueprints the account has.
     pub fn count(&self) -> usize {
-        collection::count(&self.data)
+        crate::blueprint_count::total(&self.data)
     }
 
     /// Is this the account of `identity`? By number where both know one, else by handle.

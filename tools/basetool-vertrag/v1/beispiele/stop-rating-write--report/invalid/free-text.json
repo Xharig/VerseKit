@@ -1,0 +1,12 @@
+{
+  "scale": "AVAILABILITY",
+  "terminal": {
+    "uexId": 89
+  },
+  "commodity": {
+    "uexId": 41
+  },
+  "side": "PURCHASE",
+  "value": 50,
+  "note": "Pirates at the gate."
+}

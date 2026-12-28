@@ -30,7 +30,7 @@ use versekit_core::theme::Scheme;
 
 use crate::layout::GAP;
 use crate::org_data::{OpenWatch, OrgLink, amount_text, columns_line, status_line};
-use crate::widgets;
+use crate::{scrolling, widgets};
 
 /// How many rows more a click on "show more" adds.
 const PAGE_ROWS: usize = 100;
@@ -236,10 +236,38 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState, link: &
     if state.place > places.len() {
         state.place = 0;
     }
+    scrolling::pinned_head(
+        ui,
+        scheme,
+        "org-lager-filter",
+        scheme.bg,
+        state,
+        |head, state| {
+            let width = head.available_width();
+            widgets::search_field(head, &mut state.search, &t("s_sl_suche"), scheme, width);
+        },
+        |body, state, ()| {
+            body.add_space(GAP);
+            filters(body, scheme, state, &places);
+            body.add_space(GAP);
+            titled_card(body, scheme, &t("s_ol_bestand"), |ui| {
+                scrolling::pinned_head(
+                    ui,
+                    scheme,
+                    "org-lager-liste",
+                    scheme.surface,
+                    state,
+                    |head, state| list_head(head, scheme, state, &lots, &places),
+                    |body, state, rows| list(body, scheme, state, &lots, &rows),
+                );
+            });
+        },
+    );
+}
+
+/// The card with the drop-downs and the switch for the sums.
+fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState, places: &[String]) {
     titled_card(ui, scheme, &t("s_af_filter"), |ui| {
-        let width = ui.available_width();
-        widgets::search_field(ui, &mut state.search, &t("s_sl_suche"), scheme, width);
-        ui.add_space(4.0);
         let kinds = [t("s_ml_alle_arten"), t("s_ml_material"), t("s_ml_items")];
         let place_words: Vec<String> = std::iter::once(t("s_ml_alle_orte")).chain(places.iter().cloned()).collect();
         let (kind_refs, place_refs): (Vec<&str>, Vec<&str>) =
@@ -252,38 +280,51 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState, link: &
         ui.add_space(4.0);
         widgets::switch_row_help(ui, scheme, &t("s_ol_summe"), &t("s_ol_summe_h"), &mut state.sums);
     });
-    ui.add_space(GAP);
-    titled_card(ui, scheme, &t("s_ol_bestand"), |ui| {
-        let rows = arranged(state, &lots, &places);
-        let line = tf("s_ol_zahl", &[("shown", Arg::from(rows.len() as i64)), ("total", Arg::from(lots.len() as i64))]);
-        ui.label(RichText::new(line).small().color(crate::color(scheme.sub)));
-        ui.add_space(4.0);
-        if rows.is_empty() {
-            let text = if lots.is_empty() { t("s_ol_leer") } else { t("s_ol_keine_treffer") };
-            widgets::empty_state(ui, scheme, "warehouse", &text);
-            return;
-        }
-        if state.sums {
-            sums(ui, &lots, &rows);
-            return;
-        }
-        widgets::list_frame(ui, scheme, |ui| {
-            ui.set_min_width(ui.available_width());
-            heads(ui, scheme, state);
-            for n in rows.iter().take(state.shown_rows) {
+}
+
+/// What stays above the rows: how many of them pass and, over the list, the heads of the columns. Returns the
+/// rows that pass, in their order.
+fn list_head(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState, lots: &[OrgLot], places: &[String]) -> Vec<usize> {
+    let rows = arranged(state, lots, places);
+    let line = tf("s_ol_zahl", &[("shown", Arg::from(rows.len() as i64)), ("total", Arg::from(lots.len() as i64))]);
+    ui.label(RichText::new(line).small().color(crate::color(scheme.sub)));
+    ui.add_space(4.0);
+    if !rows.is_empty() && !state.sums {
+        // The heads stand as far in as the rows inside their frame.
+        let inset = (widgets::LIST_FRAME_EXTRA / 2.0) as i8;
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, |ui| heads(ui, scheme, state));
+    }
+    rows
+}
+
+/// The rows that pass, summed or one by one, and the button for more.
+fn list(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState, lots: &[OrgLot], rows: &[usize]) {
+    if rows.is_empty() {
+        let text = if lots.is_empty() { t("s_ol_leer") } else { t("s_ol_keine_treffer") };
+        widgets::empty_state(ui, scheme, "warehouse", &text);
+        return;
+    }
+    if state.sums {
+        sums(ui, lots, rows);
+        return;
+    }
+    widgets::list_frame(ui, scheme, |ui| {
+        ui.set_min_width(ui.available_width());
+        for (at, n) in rows.iter().take(state.shown_rows).enumerate() {
+            if at > 0 {
                 ui.separator();
-                row(ui, &lots[*n]);
             }
-        });
-        let left = rows.len().saturating_sub(state.shown_rows);
-        if left > 0 {
-            ui.add_space(4.0);
-            let word = tf("s_af_mehr", &[("n", Arg::from(left.min(PAGE_ROWS) as i64))]);
-            if ui.add(widgets::Button::new(&word, widgets::ButtonKind::Normal, scheme)).clicked() {
-                state.shown_rows += PAGE_ROWS;
-            }
+            row(ui, &lots[*n]);
         }
     });
+    let left = rows.len().saturating_sub(state.shown_rows);
+    if left > 0 {
+        ui.add_space(4.0);
+        let word = tf("s_af_mehr", &[("n", Arg::from(left.min(PAGE_ROWS) as i64))]);
+        if ui.add(widgets::Button::new(&word, widgets::ButtonKind::Normal, scheme)).clicked() {
+            state.shown_rows += PAGE_ROWS;
+        }
+    }
 }
 
 /// The org the page shows: the one chosen if it still shows, else the first; with several a choice stands on top.

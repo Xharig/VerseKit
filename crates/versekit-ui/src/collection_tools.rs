@@ -25,6 +25,7 @@
 //! logs on their own and how many are lost.
 
 use egui::{RichText, Ui};
+use versekit_core::blueprint_count;
 use versekit_core::collection::{self, Collection, NoCatalog};
 use versekit_core::export::{self, FileExports, Kind};
 use versekit_core::jsonio::{self, Map, Newline};
@@ -112,7 +113,7 @@ pub fn show_export(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, pa
     ui.add(egui::Label::new(t("s_be_aus_h_2")).wrap());
     ui.add_space(6.0);
     let data = load(paths);
-    let count = tf("s_be_n_bp", &[("0", Arg::from(collection::count(&data)))]);
+    let count = tf("s_be_n_bp", &[("0", Arg::from(blueprint_count::total(&data)))]);
     let save_word = t("s_be_speichern_kurz");
     let mut picked = None;
     for kind in SINGLE {
@@ -323,7 +324,7 @@ pub fn show_reset(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, pat
     widgets::status_box(ui, scheme, scheme.gold, "triangle-alert", &t("s_be_reset_warn"), &t("s_be_reset_warn_h_2"));
     if clicked {
         let data = load(paths);
-        state.asking = Some((collection::count(&data), collection::restorable(&data)));
+        state.asking = Some((blueprint_count::total(&data), collection::restorable(&data)));
     }
     let Some((total, back)) = state.asking else { return };
     let mut text = t("s_be_reset_frage");

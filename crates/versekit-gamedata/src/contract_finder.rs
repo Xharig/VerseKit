@@ -16,8 +16,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Every contract the stored game data know, one per title key, for the contract finder: the terms and the
-//! reputation of the reputation table (`auftragsruf.json`), the blueprints of the catalog (`missionen`) and the title
-//! the game shows (`global.ini` that counts). A value the files do not state stays `None`; nothing is filled in.
+//! reputation of the reputation table (`auftragsruf.json`), the blueprints and the payout of the catalog (`missionen`)
+//! and the title and description the game shows (`global.ini` that counts). A value the files do not state stays
+//! `None`; nothing is filled in.
 //!
 //! [`arrange`] filters and sorts the contracts as a [`View`] says; [`Choices`] are the values the filters offer.
 
@@ -26,10 +27,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use versekit_core::contract_enemies as enemies;
+use versekit_core::contract_rewards::Rewards;
 use versekit_core::injection::reputation::{self, key};
-use versekit_core::injection::terms::GIVER;
+use versekit_core::injection::terms::{self, GIVER, LADDER, Waits};
+use versekit_core::injection::{self, form};
 use versekit_core::jsonio::{self, Map, Value};
-use versekit_core::paths::Paths;
+use versekit_core::new_contracts;
+use versekit_core::patch_changes;
+use versekit_core::paths::{Paths, name_key};
 
 /// A reputation a contract gives or takes on success: whom, of which kind, and the amount, `low` to `high` where the
 /// contracts of the title differ. `unknown` marks a gain whose amount the game data do not state (`low` and `high`
@@ -46,6 +51,7 @@ pub struct Gain {
 /// A rank of a faction and the reputation it starts at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rank {
+    /// Empty for a rank the game gives no name of its own.
     pub name: String,
     pub reputation: i64,
 }
@@ -61,34 +67,96 @@ pub struct Contract {
     pub giver: Option<String>,
     /// The reputation it gives; empty where the table names none.
     pub gains: Vec<Gain>,
-    /// The minutes until it can be taken again, `low` to `high`; `None` where it has no personal cooldown or none is
-    /// known.
-    pub cooldown: Option<(i64, i64)>,
-    /// How far that cooldown varies either way, in minutes.
-    pub cooldown_spread: Option<i64>,
+    /// How long until it can be taken again, and whether it can.
+    pub waits: Waits,
     /// Whether it can be shared in a party.
     pub shareable: Option<bool>,
     /// Where it plays, as the table writes it (`Stanton (Crusader, microTech), Pyro`).
     pub region: Option<String>,
     /// The star systems of [`Contract::region`].
     pub systems: Vec<String>,
+    /// Where it is taken, written like [`Contract::region`], which also holds where it leads; `None` where the game
+    /// data do not state it.
+    pub accept: Option<String>,
     /// The lowest rank that gets it.
     pub rank: Option<Rank>,
     /// The highest rank that still gets it.
     pub rank_max: Option<Rank>,
     /// A rank it asks for that nobody can reach any more.
     pub rank_gone: Option<String>,
+    /// The reputation scale its ranks are on, by the id of the scale.
+    pub ladder: Option<String>,
     /// The blueprints it can award, by name; `None` without a catalog.
     pub blueprints: Option<Vec<String>>,
+    /// Those blueprints by the star system that awards them, where the catalog tells them apart.
+    pub by_system: Vec<(String, Vec<String>)>,
+    /// What it pays in aUEC, where the terms or the catalog say.
+    pub reward: Option<i64>,
+    /// The reward is only approximate (a base value, or the lowest of several).
+    pub reward_approx: bool,
+    /// What it costs to take it in aUEC, `low` to `high`.
+    pub buy_in: Option<(i64, i64)>,
+    /// Its description as the game shows it, without what VerseKit added; placeholders still as `~mission(Name)`.
+    pub description: Option<String>,
     /// The enemies the game data expect for it; `None` where they do not clearly state any.
     pub enemies: Option<enemies::Entry>,
+    /// The game version that brought it (`5.0.0`, [`new_contracts`]); `None` where none is known to.
+    pub new_in: Option<String>,
 }
 
 impl Contract {
-    /// The largest reputation it gives any party, `None` without a gain whose amount is known.
-    pub fn best_gain(&self) -> Option<i64> {
-        self.gains.iter().filter(|gain| !gain.unknown).map(|gain| gain.high).max()
+    /// The gain the list shows: what the giver itself gives, else the first one of another party.
+    pub fn shown_gain(&self) -> Option<&Gain> {
+        givers_first(&self.gains, |gain| Some(&gain.who) == self.giver.as_ref())
     }
+
+    /// The amount of [`Contract::shown_gain`], `None` without one or where it is not known.
+    pub fn gain_value(&self) -> Option<i64> {
+        self.shown_gain().filter(|gain| !gain.unknown).map(|gain| gain.high)
+    }
+
+    /// The blueprints it can award in `system` (every one without a system), grouped by star system where the catalog
+    /// tells them apart: `(system, names)`, the system `None` for blueprints no system is named for.
+    pub fn blueprint_groups(&self, system: Option<&str>) -> Vec<(Option<&str>, Vec<&str>)> {
+        let all = self.blueprints.iter().flatten().map(String::as_str);
+        if self.by_system.is_empty() {
+            let all: Vec<&str> = all.collect();
+            return if all.is_empty() { Vec::new() } else { vec![(None, all)] };
+        }
+        let mut groups: Vec<(Option<&str>, Vec<&str>)> = self
+            .by_system
+            .iter()
+            .filter(|(name, _)| system.is_none_or(|wanted| wanted == name))
+            .map(|(name, names)| (Some(name.as_str()), names.iter().map(String::as_str).collect()))
+            .collect();
+        let placed: HashSet<&str> = self.by_system.iter().flat_map(|(_, n)| n.iter().map(String::as_str)).collect();
+        let rest: Vec<&str> = all.filter(|name| !placed.contains(name)).collect();
+        if !rest.is_empty() {
+            groups.push((None, rest));
+        }
+        groups
+    }
+
+    /// The blueprints of [`Contract::blueprint_groups`], each once.
+    pub fn blueprints_in(&self, system: Option<&str>) -> Vec<&str> {
+        let mut found: Vec<&str> = Vec::new();
+        for name in self.blueprint_groups(system).into_iter().flat_map(|(_, names)| names) {
+            if !found.contains(&name) {
+                found.push(name);
+            }
+        }
+        found
+    }
+}
+
+/// Of the reputation a contract gives, the entry every display shows: the first of the giver, else the first one.
+pub(crate) fn givers_first<T>(gains: &[T], is_givers: impl Fn(&T) -> bool) -> Option<&T> {
+    gains.iter().find(|gain| is_givers(gain)).or_else(|| gains.first())
+}
+
+/// Whether the blueprint `name` is among `have` (the name keys of the collection).
+pub fn owns(have: &HashSet<String>, name: &str) -> bool {
+    have.contains(&name_key(name))
 }
 
 /// The contracts of the data folder, with what the files were when they were read.
@@ -98,13 +166,18 @@ pub struct Finder {
     /// The names of the ships of the game data by the tail of their model tag in lower case: what the enemy ships of
     /// [`Contract::enemies`] are called. Empty where no contract has enemies.
     pub ships: HashMap<String, String>,
+    /// The reputation scales by their id, each rank in the order of the game.
+    pub ladders: HashMap<String, Vec<Rank>>,
+    /// The English names of the scales by their id; a scale the game does not name is missing.
+    pub ladder_names: HashMap<String, String>,
     /// The game build of the reputation table, empty without one.
     pub version: String,
 }
 
-/// When the files the finder reads were written and how long they are: reputation table, catalog, language file.
+/// When the files the finder reads were written and how long they are: reputation table, catalog, language file,
+/// and the comparisons of patches.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stamps([Option<(SystemTime, u64)>; 3]);
+pub struct Stamps([Option<(SystemTime, u64)>; 3], Vec<(String, u64, u128)>);
 
 impl Stamps {
     /// The stamps of the files of `paths`.
@@ -113,11 +186,14 @@ impl Stamps {
             let meta = std::fs::metadata(path?).ok()?;
             Some((meta.modified().ok()?, meta.len()))
         };
-        Stamps([
-            written(Some(paths.app_file(reputation::CACHE_FILE))),
-            written(Some(versekit_core::catalog_cache::current_file(paths))),
-            written(versekit_core::game_ini::ini_file(paths)),
-        ])
+        Stamps(
+            [
+                written(Some(paths.app_file(reputation::CACHE_FILE))),
+                written(Some(versekit_core::catalog_cache::current_file(paths))),
+                written(versekit_core::game_ini::ini_file(paths)),
+            ],
+            patch_changes::stamp(paths),
+        )
     }
 }
 
@@ -127,12 +203,226 @@ pub fn load(paths: &Paths) -> Finder {
     let catalog = jsonio::read_json(&versekit_core::catalog_cache::current_file(paths)).ok();
     let missions = catalog.as_ref().map(versekit_core::mission_log::missions_of);
     let wanted = title_keys(&table, missions.as_ref());
-    let titles = versekit_core::game_ini::ini_file(paths)
+    let entries = catalog.as_ref().map(catalog_entries).unwrap_or_default();
+    let described = description_keys(&table, &entries);
+    let ini = versekit_core::game_ini::ini_file(paths);
+    let game_text = ini
+        .as_ref()
         .and_then(|path| std::fs::read(path).ok())
-        .map(|bytes| titles_of(&versekit_core::text::decode_ignore(&bytes), &wanted))
+        .map(|bytes| versekit_core::text::decode_ignore(&bytes))
         .unwrap_or_default();
+    let titles = titles_of(&game_text, &wanted);
+    let originals = ini.as_ref().map(|path| injection::load_origtext_for(paths, path)).unwrap_or_default();
+    let texts = descriptions_of(&game_text, &described.values().cloned().collect(), &originals);
     let ships = if table.enemies.is_empty() { HashMap::new() } else { ship_names(paths) };
-    Finder { contracts: contracts(&table, missions.as_ref(), &titles), version: table.version.clone(), ships }
+    let shown = catalog.as_ref().map(shown_titles).unwrap_or_default();
+    let terms = jsonio::read_json(&paths.app_file(reputation::CACHE_FILE)).unwrap_or(Value::Null);
+    let rewards = Rewards::of_sources(&terms, catalog.as_ref().unwrap_or(&Value::Null), &[]);
+    let mut found = contracts(&table, missions.as_ref(), &titles);
+    for contract in &mut found {
+        // The same source finances and Stream Deck book from.
+        if let Some(reward) = rewards.reward_of_key(&contract.key) {
+            (contract.reward, contract.reward_approx) = (Some(reward.amount), reward.approx);
+        }
+        if let Some(entry) = entries.get(&contract.key) {
+            contract.by_system = by_system(entry);
+        }
+        contract.description = described.get(&contract.key).and_then(|key| texts.get(key)).cloned();
+    }
+    let mut contracts = without_frames(found, &shown);
+    mark_new(&mut contracts, &new_contracts::load(paths));
+    let named = table.ladder_names.iter().filter_map(|(scale, name)| Some((scale.clone(), name.as_str()?.to_string())));
+    Finder {
+        contracts,
+        version: table.version.clone(),
+        ships,
+        ladders: ladders_of(&table.ladders),
+        ladder_names: named.collect(),
+    }
+}
+
+/// Gives each contract the version of `history` that brought it.
+pub fn mark_new(contracts: &mut [Contract], history: &new_contracts::History) {
+    let by_version = new_contracts::by_version(history, contracts.iter().map(|c| c.key.as_str()));
+    for contract in contracts {
+        contract.new_in =
+            by_version.iter().find(|(_, keys)| keys.contains(&contract.key)).map(|(version, _)| version.clone());
+    }
+}
+
+/// Title key → the entry of the contract in the catalog (`missionen`).
+fn catalog_entries(catalog: &Value) -> HashMap<String, &Map> {
+    let missions = catalog.as_object().and_then(|c| field(c, "missionen")).and_then(Value::as_object);
+    missions.into_iter().flatten().filter_map(|(title, mission)| Some((key(title), mission.as_object()?))).collect()
+}
+
+/// The blueprints of a contract of the catalog by star system (`je_system`).
+fn by_system(entry: &Map) -> Vec<(String, Vec<String>)> {
+    let Some(Value::Object(systems)) = field(entry, "je_system") else { return Vec::new() };
+    let mut found: Vec<(String, Vec<String>)> = systems
+        .iter()
+        .filter_map(|(system, names)| {
+            let Value::Array(names) = names else { return None };
+            let mut names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_string).collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            names.dedup();
+            (!names.is_empty()).then(|| (system.clone(), names))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Title key → the key of the description shown for it: the first the table names (`texte`), else the one of the
+/// catalog (`text_key`).
+fn description_keys(table: &reputation::Table, entries: &HashMap<String, &Map>) -> HashMap<String, String> {
+    let mut found: HashMap<String, String> =
+        entries.iter().filter_map(|(title, entry)| Some((title.clone(), key(&text(entry, "text_key")?)))).collect();
+    for (title, entry) in &table.terms {
+        if let Some(Value::Array(texts)) = entry.as_object().and_then(|e| field(e, "texte"))
+            && let Some(first) = texts.iter().find_map(Value::as_str)
+        {
+            found.insert(key(title), key(first));
+        }
+    }
+    found
+}
+
+/// Description key → the text a `global.ini` gives it, for the keys of `wanted`: the stored original where VerseKit
+/// wrote into the key (`originals`), else the text without VerseKit's additions, with line breaks and without the
+/// emphasis tags. The first line of a key counts.
+pub fn descriptions_of(ini: &str, wanted: &HashSet<String>, originals: &Map) -> HashMap<String, String> {
+    let name_of = |raw: &str| key(raw.split_once(',').map_or(raw, |(name, _)| name).trim());
+    let originals: HashMap<String, &str> =
+        originals.iter().filter_map(|(raw, value)| Some((name_of(raw), value.as_str()?))).collect();
+    let mut found = HashMap::new();
+    for line in ini.lines() {
+        let Some((raw, value)) = line.split_once('=') else { continue };
+        let name = name_of(raw.trim_start_matches('\u{feff}'));
+        if !wanted.contains(&name) || found.contains_key(&name) {
+            continue;
+        }
+        let value = match originals.get(&name) {
+            Some(original) => (*original).to_string(),
+            None => form::strip_form(value, form::Fallback::Full),
+        };
+        let shown = readable(&value);
+        if !shown.is_empty() {
+            found.insert(name, shown);
+        }
+    }
+    found
+}
+
+/// `text` of a `global.ini` with real line breaks and without the emphasis tags.
+fn readable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = rest[at..].find('>').map(|end| &rest[at..=at + end]);
+        match tag {
+            Some(tag) if tag.trim_start_matches(['<', '/', '~']).starts_with("EM") => rest = &rest[at + tag.len()..],
+            _ => {
+                out.push('<');
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("\\n", "\n").trim().to_string()
+}
+
+/// `text` with every `~mission(Name|Other)` replaced by what `word` gives for `Name`.
+pub fn fill_placeholders(text: &str, word: impl Fn(&str) -> String) -> String {
+    const START: &str = "~mission(";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(START) {
+        let after = &rest[at + START.len()..];
+        let Some(end) = after.find(')') else { break };
+        out.push_str(&rest[..at]);
+        out.push_str(&word(after[..end].split('|').next().unwrap_or_default().trim()));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The scales of the table (`leitern`).
+fn ladders_of(scales: &Map) -> HashMap<String, Vec<Rank>> {
+    scales
+        .iter()
+        .filter_map(|(scale, ranks)| {
+            let Value::Array(ranks) = ranks else { return None };
+            let ranks = ranks
+                .iter()
+                .filter_map(|rank| {
+                    let Value::Array(pair) = rank else { return None };
+                    let name = pair.first()?.as_str()?.to_string();
+                    Some(Rank { name, reputation: pair.get(1).and_then(number)? })
+                })
+                .collect();
+            Some((scale.clone(), ranks))
+        })
+        .collect()
+}
+
+/// Title key → the title keys the catalog names as shown in its place
+/// ([`versekit_core::catalog_cache::SHOWN_TITLES`]), all as [`key`] writes them.
+fn shown_titles(catalog: &Value) -> HashMap<String, Vec<String>> {
+    let missions = catalog.as_object().and_then(|c| field(c, "missionen")).and_then(Value::as_object);
+    missions
+        .into_iter()
+        .flatten()
+        .filter_map(|(title, mission)| {
+            let Value::Array(shown) = field(mission.as_object()?, versekit_core::catalog_cache::SHOWN_TITLES)? else {
+                return None;
+            };
+            Some((key(title), shown.iter().filter_map(Value::as_str).map(key).collect()))
+        })
+        .collect()
+}
+
+/// Whether `title` is nothing but placeholders the game fills in: `[CONTRACTOR]`, `[NAME]: [TARGET]`.
+fn only_placeholders(title: &str) -> bool {
+    let words = |text: &str| text.chars().any(char::is_alphanumeric);
+    let mut rest = title;
+    let mut found = false;
+    while let Some((before, after)) = rest.split_once('[') {
+        let Some((_, after)) = after.split_once(']') else { return false };
+        if words(before) {
+            return false;
+        }
+        found = true;
+        rest = after;
+    }
+    found && !words(rest)
+}
+
+/// `contracts` without those whose title is only placeholders (frames the game fills with the title of another
+/// contract). A frame stays, under its key, where the contracts `shown` names in its place do not carry all of its
+/// blueprints, so none drops out of the list.
+pub fn without_frames(mut contracts: Vec<Contract>, shown: &HashMap<String, Vec<String>>) -> Vec<Contract> {
+    let is_frame = |contract: &Contract| contract.title.as_deref().is_some_and(only_placeholders);
+    let carried: HashMap<String, HashSet<String>> = contracts
+        .iter()
+        .filter(|contract| !is_frame(contract))
+        .map(|contract| (contract.key.clone(), contract.blueprints.iter().flatten().cloned().collect()))
+        .collect();
+    contracts.retain_mut(|contract| {
+        if !is_frame(contract) {
+            return true;
+        }
+        let targets: Vec<&HashSet<String>> =
+            shown.get(&contract.key).into_iter().flatten().filter_map(|key| carried.get(key)).collect();
+        let lost = contract.blueprints.iter().flatten().any(|name| !targets.iter().any(|names| names.contains(name)));
+        if lost {
+            contract.title = None;
+        }
+        lost
+    });
+    contracts
 }
 
 /// The names of the ships of the game data by the [`enemies::model_key`] of their model: the id of a ship without its
@@ -225,21 +515,7 @@ pub fn titles_of(ini: &str, wanted: &HashSet<String>) -> HashMap<String, String>
 
 /// `text` with each `~mission(Name)` (or `~mission(Name|Other)`) as `[NAME]`.
 fn placeholders(text: &str) -> String {
-    const START: &str = "~mission(";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(START) {
-        let after = &rest[at + START.len()..];
-        let Some(end) = after.find(')') else { break };
-        out.push_str(&rest[..at]);
-        let token = after[..end].split('|').next().unwrap_or_default().trim();
-        out.push('[');
-        out.push_str(&token.to_uppercase());
-        out.push(']');
-        rest = &after[end + 1..];
-    }
-    out.push_str(rest);
-    out.trim().to_string()
+    fill_placeholders(text, |name| format!("[{}]", name.to_uppercase())).trim().to_string()
 }
 
 fn number(value: &Value) -> Option<i64> {
@@ -271,7 +547,9 @@ fn text(entry: &Map, name: &str) -> Option<String> {
 }
 
 fn rank(entry: &Map, name: &str, reputation: &str) -> Option<Rank> {
-    Some(Rank { name: text(entry, name)?, reputation: field(entry, reputation).and_then(number)? })
+    let name = text(entry, name)?;
+    let name = terms::rank_name(&name).unwrap_or_default().to_string();
+    Some(Rank { name, reputation: field(entry, reputation).and_then(number)? })
 }
 
 fn gains(rows: &Value) -> Vec<Gain> {
@@ -314,7 +592,8 @@ pub fn systems_of(region: &str) -> Vec<String> {
 }
 
 /// The contracts of `table`, `missions` (title key → blueprint names of the catalog; `None` without a catalog) and
-/// `titles` (title key → shown title), one per title key, by key.
+/// `titles` (title key → shown title), one per title key, by key. [`load`] then takes out the frames with
+/// [`without_frames`].
 pub fn contracts(
     table: &reputation::Table,
     missions: Option<&HashMap<String, Vec<String>>>,
@@ -324,7 +603,7 @@ pub fn contracts(
         map.iter().map(|(k, v)| (key(k), v)).collect()
     }
     let (terms, parties, regions) = (by_key(&table.terms), by_key(&table.contracts), by_key(&table.regions));
-    let foes = by_key(&table.enemies);
+    let (foes, accept) = (by_key(&table.enemies), by_key(&table.accept));
     let blueprints: Option<HashMap<String, &Vec<String>>> =
         missions.map(|m| m.iter().map(|(k, names)| (key(k), names)).collect());
     let keys: BTreeSet<String> = title_keys(table, missions).into_iter().collect();
@@ -337,24 +616,30 @@ pub fn contracts(
                 .map(str::trim)
                 .filter(|r| !r.is_empty())
                 .map(str::to_string);
-            let cooldown = entry.and_then(|e| span(field(e, "warte"))).filter(|(_, high)| *high > 0);
             Contract {
                 title: titles.get(&title_key).cloned(),
                 giver: entry.and_then(|e| text(e, GIVER)),
                 gains: parties.get(&title_key).map(|rows| gains(rows)).unwrap_or_default(),
-                cooldown,
-                cooldown_spread: cooldown
-                    .and(entry.and_then(|e| field(e, "warte_streuung")).and_then(number))
-                    .filter(|s| *s > 0),
+                waits: entry.map(Waits::of).unwrap_or_default(),
+                ladder: entry.and_then(|e| text(e, LADDER)),
+                buy_in: entry.and_then(|e| span(field(e, "buyin"))),
                 shareable: entry.and_then(|e| match field(e, "teilbar") {
                     Some(Value::Bool(b)) => Some(*b),
                     _ => None,
                 }),
                 systems: region.as_deref().map(systems_of).unwrap_or_default(),
                 region,
+                accept: accept
+                    .get(&title_key)
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                    .map(str::to_string),
                 rank: entry.and_then(|e| rank(e, "rang", "rep")),
                 rank_max: entry.and_then(|e| rank(e, "rang_max", "rep_max")),
-                rank_gone: entry.and_then(|e| text(e, versekit_core::injection::terms::RANK_GONE)),
+                rank_gone: entry
+                    .and_then(|e| text(e, terms::RANK_GONE))
+                    .map(|gone| terms::rank_name(&gone).unwrap_or_default().to_string()),
                 blueprints: blueprints.as_ref().map(|all| {
                     let mut names = all.get(&title_key).map(|names| (*names).clone()).unwrap_or_default();
                     names.sort_by_key(|name| name.to_lowercase());
@@ -363,6 +648,11 @@ pub fn contracts(
                 }),
                 enemies: foes.get(&title_key).and_then(|entry| enemies::entry_from(entry)),
                 key: title_key,
+                by_system: Vec::new(),
+                reward: None,
+                reward_approx: false,
+                description: None,
+                new_in: None,
             }
         })
         .collect()
@@ -371,28 +661,23 @@ pub fn contracts(
 /// What the list sorts by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Column {
-    Giver,
     #[default]
     Title,
-    Gain,
-    Cooldown,
-    Shareable,
-    Region,
     Rank,
+    Gain,
+    Reward,
+    Cooldown,
     Blueprints,
 }
 
 impl Column {
-    pub const ALL: [Column; 8] = [
-        Column::Giver,
-        Column::Title,
-        Column::Gain,
-        Column::Cooldown,
-        Column::Shareable,
-        Column::Region,
-        Column::Rank,
-        Column::Blueprints,
-    ];
+    pub const ALL: [Column; 6] =
+        [Column::Title, Column::Rank, Column::Gain, Column::Reward, Column::Cooldown, Column::Blueprints];
+
+    /// Whether the first click sorts from the smallest up: the reputation and the payout start with the most.
+    fn starts_ascending(self) -> bool {
+        !matches!(self, Column::Gain | Column::Reward)
+    }
 }
 
 /// How the list is filtered and sorted. An empty filter lets every contract through.
@@ -402,16 +687,22 @@ pub struct View {
     pub text: String,
     /// Only the contracts of this giver.
     pub giver: Option<String>,
-    /// Only the contracts that play in this star system.
+    /// Only the contracts that play in this star system; their blueprints are those of the system.
     pub system: Option<String>,
-    /// Only the contracts a holder of this rank can take: those whose lowest rank starts at no more reputation than
-    /// this rank does and whose highest rank, where one is named, starts at no less. A contract without a known lowest
-    /// rank does not pass.
+    /// Only the contracts a holder of this rank can take: those on its scale whose lowest rank starts at no more
+    /// reputation than this rank does and whose highest rank, where one is named, starts at no less. A contract without
+    /// a known lowest rank does not pass.
     pub rank: Option<Rank>,
+    /// The scale of [`View::rank`].
+    pub ladder: Option<String>,
     /// Only the contracts that award a blueprint.
     pub with_blueprint: bool,
+    /// Only the contracts that award a blueprint the collection lacks.
+    pub missing: bool,
     /// Only the contracts that can be shared.
     pub shareable: bool,
+    /// Only the contracts this game version brought ([`Contract::new_in`]).
+    pub patch: Option<String>,
     pub sort: Column,
     /// Descending when false; a contract without the value sorted stands last either way.
     pub ascending: bool,
@@ -429,7 +720,7 @@ impl View {
             self.ascending = !self.ascending;
         } else {
             self.sort = column;
-            self.ascending = true;
+            self.ascending = column.starts_ascending();
         }
     }
 }
@@ -445,61 +736,75 @@ fn matches_text(contract: &Contract, wanted: &str) -> bool {
         || contract.title.as_deref().is_some_and(has)
         || contract.giver.as_deref().is_some_and(has)
         || contract.region.as_deref().is_some_and(has)
+        // Names a planet where the region names the whole system.
+        || contract.accept.as_deref().is_some_and(has)
         || contract.gains.iter().any(|gain| has(&gain.who))
         || contract.blueprints.iter().flatten().any(|name| has(name))
 }
 
-/// Whether a holder of the rank `held` can take `contract`; `false` where the contract's lowest rank is unknown.
-pub fn takes(contract: &Contract, held: &Rank) -> bool {
-    contract.rank.as_ref().is_some_and(|lowest| lowest.reputation <= held.reputation)
+/// Whether a holder of the rank `held` on the scale `ladder` can take `contract`; `false` where the contract's lowest
+/// rank is unknown, and where its ranks are on another scale.
+pub fn takes(contract: &Contract, held: &Rank, ladder: Option<&str>) -> bool {
+    let other = ladder.zip(contract.ladder.as_deref()).is_some_and(|(held, asked)| held != asked);
+    !other
+        && contract.rank.as_ref().is_some_and(|lowest| lowest.reputation <= held.reputation)
         && contract.rank_max.as_ref().is_none_or(|highest| highest.reputation >= held.reputation)
 }
 
-/// Whether `contract` passes the filters of `view`.
-pub fn passes(contract: &Contract, view: &View) -> bool {
+/// Whether `contract` passes the filters of `view`; `have` holds the name keys of the blueprints of the collection.
+pub fn passes(contract: &Contract, view: &View, have: &HashSet<String>) -> bool {
     let wanted = fold(view.text.trim());
+    let system = view.system.as_deref();
     (wanted.is_empty() || matches_text(contract, &wanted))
         && view.giver.as_ref().is_none_or(|giver| contract.giver.as_ref() == Some(giver))
         && view.system.as_ref().is_none_or(|system| contract.systems.contains(system))
-        && view.rank.as_ref().is_none_or(|held| takes(contract, held))
-        && (!view.with_blueprint || contract.blueprints.as_ref().is_some_and(|names| !names.is_empty()))
+        && view.rank.as_ref().is_none_or(|held| takes(contract, held, view.ladder.as_deref()))
+        && (!view.with_blueprint || !contract.blueprints_in(system).is_empty())
+        && (!view.missing || contract.blueprints_in(system).iter().any(|name| !owns(have, name)))
         && (!view.shareable || contract.shareable == Some(true))
+        && view.patch.as_ref().is_none_or(|patch| contract.new_in.as_ref() == Some(patch))
 }
 
 /// How many contracts pass every filter of `view` but its rank, yet name no lowest rank, so that a rank filter leaves
 /// them out.
-pub fn without_rank(contracts: &[Contract], view: &View) -> usize {
+pub fn without_rank(contracts: &[Contract], view: &View, have: &HashSet<String>) -> usize {
     let other = View { rank: None, ..view.clone() };
-    contracts.iter().filter(|contract| contract.rank.is_none() && passes(contract, &other)).count()
+    contracts.iter().filter(|contract| contract.rank.is_none() && passes(contract, &other, have)).count()
 }
 
 /// What a contract sorts by: a number and a text that breaks a tie; `None` sorts last.
 type SortValue = Option<(i64, String)>;
 
-/// The value of `column` a contract sorts by; `None` sorts last.
-fn sort_value(contract: &Contract, column: Column) -> SortValue {
-    let word = |text: &Option<String>| text.as_deref().map(|t| (0, fold(t)));
+/// The value of `column` a contract sorts by; `None` sorts last. A contract without a personal cooldown counts as 0
+/// minutes.
+fn sort_value(contract: &Contract, column: Column, system: Option<&str>) -> SortValue {
+    let number = |value: i64| Some((value, String::new()));
     match column {
-        Column::Giver => word(&contract.giver),
         Column::Title => Some((0, fold(contract.title.as_deref().unwrap_or(&contract.key)))),
-        Column::Gain => contract.best_gain().map(|gain| (gain, String::new())),
-        Column::Cooldown => contract.cooldown.map(|(low, _)| (low, String::new())),
-        Column::Shareable => contract.shareable.map(|yes| (i64::from(!yes), String::new())),
-        Column::Region => word(&contract.region),
-        Column::Rank => contract.rank.as_ref().map(|rank| (rank.reputation, fold(&rank.name))),
-        Column::Blueprints => contract.blueprints.as_ref().map(|names| (names.len() as i64, String::new())),
+        Column::Gain => contract.gain_value().and_then(number),
+        Column::Reward => contract.reward.and_then(number),
+        Column::Cooldown => match contract.waits.cooldown {
+            Some((low, _)) => number(low),
+            None if contract.waits.none || contract.waits.abandoned.is_some() => number(0),
+            None => None,
+        },
+        Column::Rank => contract.rank.as_ref().and_then(|rank| number(rank.reputation)),
+        Column::Blueprints => {
+            contract.blueprints.as_ref().and_then(|_| number(contract.blueprints_in(system).len() as i64))
+        }
     }
 }
 
 /// The places in `contracts` of those `view` lets through, in its order; contracts equal in the column sorted stand
 /// by title.
-pub fn arrange(contracts: &[Contract], view: &View) -> Vec<usize> {
+pub fn arrange(contracts: &[Contract], view: &View, have: &HashSet<String>) -> Vec<usize> {
     let mut shown: Vec<(usize, SortValue, String)> = contracts
         .iter()
         .enumerate()
-        .filter(|(_, contract)| passes(contract, view))
+        .filter(|(_, contract)| passes(contract, view, have))
         .map(|(at, contract)| {
-            (at, sort_value(contract, view.sort), fold(contract.title.as_deref().unwrap_or(&contract.key)))
+            let value = sort_value(contract, view.sort, view.system.as_deref());
+            (at, value, fold(contract.title.as_deref().unwrap_or(&contract.key)))
         })
         .collect();
     shown.sort_by(|(_, a, a_title), (_, b, b_title)| {
@@ -517,34 +822,68 @@ pub fn arrange(contracts: &[Contract], view: &View) -> Vec<usize> {
     shown.into_iter().map(|(at, ..)| at).collect()
 }
 
-/// The values the filters offer: every giver, star system and lowest rank the contracts name.
+/// The values the filters offer: every giver and star system the contracts name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices {
     /// In alphabetical order.
     pub givers: Vec<String>,
     /// In alphabetical order.
     pub systems: Vec<String>,
-    /// By the reputation they start at, then by name; each name once, at its lowest reputation.
-    pub ranks: Vec<Rank>,
+    /// The versions that brought contracts and how many each, the newest first.
+    pub patches: Vec<(String, usize)>,
 }
 
 impl Choices {
     pub fn of(contracts: &[Contract]) -> Choices {
+        let mut brought: HashMap<&str, usize> = HashMap::new();
+        for version in contracts.iter().filter_map(|c| c.new_in.as_deref()) {
+            *brought.entry(version).or_default() += 1;
+        }
+        let mut patches: Vec<(String, usize)> = brought.into_iter().map(|(v, n)| (v.to_string(), n)).collect();
+        patches.sort_by_key(|(version, _)| std::cmp::Reverse(versekit_core::patch_history::rank(version)));
         let givers: BTreeSet<&str> = contracts.iter().filter_map(|c| c.giver.as_deref()).collect();
         let systems: BTreeSet<&str> = contracts.iter().flat_map(|c| c.systems.iter().map(String::as_str)).collect();
-        let mut ranks: Vec<Rank> = Vec::new();
-        for rank in contracts.iter().filter_map(|c| c.rank.as_ref()) {
-            match ranks.iter_mut().find(|known| known.name == rank.name) {
-                Some(known) => known.reputation = known.reputation.min(rank.reputation),
-                None => ranks.push(rank.clone()),
-            }
-        }
-        ranks.sort_by(|a, b| a.reputation.cmp(&b.reputation).then_with(|| fold(&a.name).cmp(&fold(&b.name))));
         Choices {
             givers: givers.into_iter().map(str::to_string).collect(),
             systems: systems.into_iter().map(str::to_string).collect(),
-            ranks,
+            patches,
         }
+    }
+}
+
+impl Finder {
+    /// The ranks a player can hold with `giver`, each with its scale: every rank of the scales its contracts are on,
+    /// in the order of the game, scale by scale, the scale of the most contracts first. Without the scales (an older
+    /// table) the lowest ranks its contracts name, by reputation.
+    pub fn ranks_of(&self, giver: &str) -> Vec<(Option<String>, Rank)> {
+        let mine = || self.contracts.iter().filter(|c| c.giver.as_deref() == Some(giver));
+        let scales: BTreeSet<&str> =
+            mine().filter_map(|c| c.ladder.as_deref()).filter(|s| self.ladders.contains_key(*s)).collect();
+        if !scales.is_empty() {
+            let used = |scale: &str| mine().filter(|c| c.ladder.as_deref() == Some(scale)).count();
+            let mut scales: Vec<&str> = scales.into_iter().collect();
+            scales.sort_by_key(|scale| std::cmp::Reverse(used(scale)));
+            return scales
+                .into_iter()
+                .flat_map(|scale| {
+                    self.ladders.get(scale).into_iter().flatten().map(move |r| (Some(scale.to_string()), r.clone()))
+                })
+                .collect();
+        }
+        let mut ranks: Vec<Rank> = Vec::new();
+        for rank in mine().filter_map(|c| c.rank.as_ref()) {
+            if !ranks.iter().any(|known| known == rank) {
+                ranks.push(rank.clone());
+            }
+        }
+        ranks.sort_by(|a, b| a.reputation.cmp(&b.reputation).then_with(|| fold(&a.name).cmp(&fold(&b.name))));
+        ranks.into_iter().map(|rank| (None, rank)).collect()
+    }
+
+    /// How many contracts of `giver` are on the scale `ladder`.
+    pub fn on_ladder(&self, giver: &str, ladder: &str) -> usize {
+        let on = |c: &&Contract| c.giver.as_deref() == Some(giver) && c.ladder.as_deref() == Some(ladder);
+        self.contracts.iter().filter(on).count()
     }
 }
 

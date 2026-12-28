@@ -274,8 +274,12 @@ fn part_a(input: &Value, core_input: &jsonio::Value, out: &mut serde_json::Map<S
         let switches = |s: &str| on.contains(s);
         let mut on_sorted: Vec<&String> = on.iter().collect();
         on_sorted.sort();
+        // ⚠ Wanted deviation from 4.12 (since 5.14.0): the program also asks for the rights to read the catalog.
+        // They are left out here, so that the rights of the areas stay compared.
+        let wanted: Vec<String> =
+            scopes::wanted_scopes(&switches).into_iter().filter(|scope| !scope.starts_with(scopes::CATALOG)).collect();
         rights.push(json!({
-            "on": on_sorted, "wanted": scopes::wanted_scopes(&switches), "enabled": scopes::enabled(&switches),
+            "on": on_sorted, "wanted": wanted, "enabled": scopes::enabled(&switches),
             "missing": granted_cases.iter().map(|g| scopes::missing_optional(&switches, g)).collect::<Vec<_>>(),
         }));
     }

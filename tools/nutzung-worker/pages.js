@@ -11,7 +11,7 @@ export const PAGES = {
   uebersicht: ['Start', 'Übersicht'],
   liste: ['Baupläne', 'Bauplan-Katalog'],
   fortschritt: ['Baupläne', 'Bauplan-Fortschritt'],
-  auftragslog: ['Baupläne', 'Aufträge & Protokoll'],
+  auftragslog: ['Baupläne', 'Auftragsprotokoll'],
   // Die Kennung `erkennung` zählt alle Fassungen zusammen.
   erkennung: ['Baupläne', 'Bauplan-Erkennung'],
   auftragsfinder: ['Baupläne', 'Auftragsfinder'],

@@ -48,3 +48,5 @@ windows-sys = { workspace = true, features = [
     "Win32_System_ProcessStatus",
     "Wdk_System_Threading",
 ] }
+# The test of the fix in vendor/winit (`tests/monitor_gone.rs`): the version eframe already brings in.
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

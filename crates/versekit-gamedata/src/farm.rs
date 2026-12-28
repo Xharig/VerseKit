@@ -339,11 +339,21 @@ pub struct GatheringPlace {
     pub ores: Vec<String>,
 }
 
+/// One place of an ore.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub name: String,
+    pub system: String,
+    pub share: f64,
+    /// Whether nothing else lies there.
+    pub alone: bool,
+}
+
 /// Where the missing materials lie (`pages.farm_locations`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Locations {
-    /// Per material up to `per_ore` places as (place, system, share).
-    pub per_ore: BTreeMap<String, Vec<(String, String, f64)>>,
+    /// Per material up to `per_ore` places.
+    pub per_ore: BTreeMap<String, Vec<Spot>>,
     /// Places that hold at least two of the missing materials, the best first.
     pub gathering: Vec<GatheringPlace>,
 }
@@ -367,8 +377,8 @@ pub fn places_by_count(needed: &[String], mining: &MiningData) -> Vec<GatheringP
     gathered(needed, mining).1
 }
 
-/// Per ore the places that hold it: place, system and share.
-type PerOre = BTreeMap<String, Vec<(String, String, f64)>>;
+/// Per ore the places that hold it.
+type PerOre = BTreeMap<String, Vec<Spot>>;
 
 fn gathered(needed: &[String], mining: &MiningData) -> (PerOre, Vec<GatheringPlace>) {
     // An ore by its comparable name; of two with the same key the later one.
@@ -381,7 +391,11 @@ fn gathered(needed: &[String], mining: &MiningData) -> (PerOre, Vec<GatheringPla
         let Some(ore) = by_key.get(&mining.material_key(material)) else { continue };
         per_ore.insert(
             material.clone(),
-            ore.places.iter().take(PER_ORE).map(|p| (p.name.clone(), p.system.clone(), p.share)).collect(),
+            ore.places
+                .iter()
+                .take(PER_ORE)
+                .map(|p| Spot { name: p.name.clone(), system: p.system.clone(), share: p.share, alone: p.alone() })
+                .collect(),
         );
         for place in &ore.places {
             let key = (place.name.clone(), place.system.clone());
@@ -696,6 +710,6 @@ mod tests {
             (found.gathering[0].name.as_str(), found.gathering[0].ores.as_slice()),
             ("Daymar", ["Gold".to_string(), "Iron".to_string()].as_slice())
         );
-        assert_eq!(found.per_ore["Iron"][0].0, "Cellin", "the richer place first");
+        assert_eq!(found.per_ore["Iron"][0].name, "Cellin", "the richer place first");
     }
 }

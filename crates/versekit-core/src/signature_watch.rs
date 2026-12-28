@@ -583,6 +583,8 @@ pub struct Files {
     pub own: OwnFiles,
     /// The mining data (`mining-data.json`).
     pub mining: String,
+    /// The signatures of the game data ([`crate::mining_data::ROCK_SIGNATURES_FILE`]) of the followed channel.
+    pub rocks: String,
 }
 
 /// The last picture with a row of digits, for teaching.
@@ -732,7 +734,7 @@ struct Cache {
 
 fn load(files: &Files) -> (ByVariant<Templates>, Vec<u64>) {
     let known = scan::templates_by_variant(&files.shipped, &files.own);
-    let values = scan::possible_values(&MiningData::load(&files.mining));
+    let values = scan::possible_values(&MiningData::load_with(&files.mining, &files.rocks));
     (known, values)
 }
 

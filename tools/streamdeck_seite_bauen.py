@@ -59,17 +59,18 @@ ABSCHNITTE = {
     "What you need to know": "ueberblick",
     "Which profile for which device?": "geraet",
     "Set up": "einrichten",
+    "Change keys and dials yourself": "selbst-aendern",
     "Push-to-talk keys": "im-spiel",
     "Stream Deck + XL": "plus-xl",
     "Where am I?": "wo-bin-ich",
-    "The new layout (profile edition 8)": "neues-layout",
+    "The new layout (since profile edition 8)":"neues-layout",
     "Frequently asked questions": "faq",
     "Version history": "updates",
     "Feedback": "rueckmeldung",
 }
 PFLICHT = ("geraet", "faq", "updates", "rueckmeldung")
 # In the list of contents below the page heading.
-INHALT = ("geraet", "einrichten", "im-spiel", "faq", "updates")
+INHALT = ("geraet", "einrichten", "selbst-aendern", "im-spiel", "faq", "updates")
 
 # The page's own heading and introduction (the guide's title names the files).
 H1 = ("VerseKit für Stream Deck", "VerseKit for Stream Deck")
@@ -110,6 +111,10 @@ KOPF = ("<!-- Generated from streamdeck-plugin/zip/LIESMICH.md and README.md by"
 
 class Fehler(Exception):
     pass
+
+
+# Subheadings other pages link to: the English heading without its number -> the id.
+ANKER = {"Change the colours": "farben"}
 
 
 # ---------- Reading the guide ----------
@@ -267,6 +272,25 @@ def tabelle(de, en):
             % (kopf, "\n".join(zeilen)))
 
 
+_NUR_LINK = re.compile(r"^\[([^\]]+)\]\(([^)]+)\)$")
+
+
+def link_knopf(de, en):
+    """A paragraph made only of a link ("[Text](address)") becomes a button. An address on
+    this page ("<site>streamdeck/#anchor") becomes the anchor alone; both languages must name the same."""
+    md, me = _NUR_LINK.match(de), _NUR_LINK.match(en)
+    if not (md and me):
+        return None
+
+    def ziel(adresse):
+        eigene = ADRESSE + "streamdeck/"
+        return adresse[len(eigene):] if adresse.startswith(eigene + "#") else adresse
+    if ziel(md.group(2)) != ziel(me.group(2)):
+        raise Fehler("link button: %s / %s go to different places" % (md.group(2), me.group(2)))
+    return ('<p class="knopfreihe"><a class="knopf" href="%s">%s</a></p>'
+            % (html.escape(ziel(md.group(2)), quote=True), element("span", md.group(1), me.group(1))))
+
+
 def bloecke_html(bd, be, ebene=3):
     teile = []
     for x, y in zip(bd, be):
@@ -275,9 +299,10 @@ def bloecke_html(bd, be, ebene=3):
             de, en = (re.fullmatch(r"!\[(.*)\]\((\S+)\)", t) for t in (x[1], y[1]))
             if not de or not en:
                 raise Fehler("not a picture line: %s" % x[1])
-            teile.append(bild(de.group(2).rsplit("/", 1)[1], de.group(1), en.group(1)))
+            # A paragraph of its own: two pictures in a row keep the distance of two blocks.
+            teile.append("<p>%s</p>" % bild(de.group(2).rsplit("/", 1)[1], de.group(1), en.group(1)))
         elif x[0] == "p":
-            teile.append(inhalt("p", x[1], y[1]))
+            teile.append(link_knopf(x[1], y[1]) or inhalt("p", x[1], y[1]))
         elif x[0] in ("ol", "ul"):
             punkte = "\n".join("  " + inhalt("li", a, b) for a, b in zip(x[1], y[1]))
             start = ' start="%d"' % x[2] if x[0] == "ol" and x[2] != 1 else ""
@@ -285,7 +310,11 @@ def bloecke_html(bd, be, ebene=3):
         elif x[0] == "table":
             teile.append(tabelle(x[1], y[1]))
         elif x[0] == "h4":
-            teile.append(element("h%d" % ebene, x[1], y[1]))
+            ueberschrift = element("h%d" % ebene, x[1], y[1])
+            anker = ANKER.get(re.sub(r"^\d+\.\s*", "", y[1]))
+            if anker:
+                ueberschrift = ueberschrift.replace("<h%d" % ebene, '<h%d id="%s"' % (ebene, anker), 1)
+            teile.append(ueberschrift)
     return "\n".join(teile)
 
 
@@ -441,9 +470,9 @@ def telemetrie_abschnitt():
          "**Dials show values:** On the Stream Deck + and + XL the value is on the strip above each dial."),
         ("**Taste Telemetriewert:** Damit legst du einen Wert deiner Wahl auf eine eigene Taste.",
          "**Telemetry value key:** It puts a value of your choice on a key of its own."),
-        ("**Taste und Regler Zahlen:** Zeigt deinen Umsatz (Sitzung, heute, 7 Tage) und deine Baupläne; auf einem "
+        ("**Taste und Regler Zahlen:** Zeigt dein Ergebnis (Sitzung, heute, 7 Tage) und deine Baupläne; auf einem "
          "Regler blätterst du durch deine Liste.",
-         "**Figures key and dial:** It shows your revenue (session, today, 7 days) and your blueprints; on a dial "
+         "**Figures key and dial:** It shows your result (session, today, 7 days) and your blueprints; on a dial "
          "you turn through your own list."),
         ("**Farben und Schrift:** Eigene Tastenfarben (bunt, eine Farbe, je Art oder je Taste) und größere Schrift, "
          "lange Namen laufen in zwei Zeilen.",
@@ -491,12 +520,15 @@ def seite(de, en):
 
     neu_inhalt = [("ansichten", "So sieht es aus", "What it looks like"),
                   ("telemetrie", "Telemetrie", "Telemetry")]
+    def eintrag(sid):
+        return ('      <li><a href="#%s" %s>%s</a></li>'
+                % (sid, _attr(_rein(ab_d[sid][0]), _rein(ab_e[sid][0])), html.escape(_rein(ab_d[sid][0]), quote=False)))
+    # "Change keys and dials yourself" stands first in the list: it is what people look for after an update.
     inhaltsliste = "\n".join(
+        [eintrag(sid) for sid in INHALT if sid == "selbst-aendern" and sid in ab_d] +
         ['      <li><a href="#%s" %s>%s</a></li>' % (sid, _attr(de, en), html.escape(de, quote=False))
          for sid, de, en in neu_inhalt] +
-        ['      <li><a href="#%s" %s>%s</a></li>'
-         % (sid, _attr(_rein(ab_d[sid][0]), _rein(ab_e[sid][0])), html.escape(_rein(ab_d[sid][0]), quote=False))
-         for sid in INHALT if sid in ab_d])
+        [eintrag(sid) for sid in INHALT if sid != "selbst-aendern" and sid in ab_d])
 
     laden = """<section id="laden" class="laden">
   <div class="mitte">
