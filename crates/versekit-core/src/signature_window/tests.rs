@@ -44,7 +44,7 @@ fn the_number_is_written_with_the_thousands_separator_of_the_hud() {
 fn the_material_behind_a_signature_is_named_with_the_chunks_up_to_three() {
     let m = mining();
     // 6340 is two Quantainium and one Taranite.
-    let text = describe(6340, &m);
+    let text = crate::language::with_language(crate::language::Lang::De, || describe(6340, &m));
     assert_eq!(text.number, "6.340");
     assert!(text.material.contains("2× Quantainium") && text.material.contains("1× Taranite"), "{text:?}");
     assert_eq!(text.material.split(" · ").count(), 2);
