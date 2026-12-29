@@ -20,12 +20,17 @@
 //! `versekit_core::injection::ranks`.
 //!
 //! A scope counts whole or not at all: every standing of it that has a name with an English text, ordered by
-//! threshold, and no two with the same threshold. A key that two standings give different thresholds is left out,
-//! since the menu shows one text for both.
+//! threshold, and no two with the same threshold. Standings that are on no scale do not count.
+//!
+//! The menu shows one text for every rank of one name. Where the scales give a name one threshold, it is that one.
+//! Where they give several, only the scales the contracts use count ([`crate::contract_reputation::used_scales`]):
+//! one threshold among them stands alone, one of the contractors' scale and another of their guild's stand both, and
+//! anything else gives no number.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Deserialize;
+use versekit_core::injection::ranks::Threshold;
 
 /// The record path part that selects the reputation scopes, standings and contexts.
 pub(crate) const REPUTATION_RECORDS: &str = "libs/foundry/records/reputation/";
@@ -41,55 +46,145 @@ pub fn refresh(paths: &versekit_core::paths::Paths, game_version: &str) -> usize
             return None;
         }
         let file = paths.archive_file()?;
-        let read = crate::GameData::open_file(&file).and_then(|game| game.rank_thresholds());
+        let read = crate::GameData::open_file(&file).and_then(|game| game.rank_thresholds(&game.contract_catalog()?));
         read.inspect_err(|error| versekit_core::errors::record("rank_thresholds.archive", error)).ok()
     })
 }
 
-/// Text key (without `@`) → threshold, in the order of the scopes and their standings.
+/// The names of the scales of the contractors and of their guild (`scopeName`), which show the same rank names.
+const FACTION_SCALE: &str = "FactionReputation";
+const GUILD_SCALE: &str = "Guild";
+
+/// The threshold one scale gives a rank name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place<'a> {
+    /// The record id of the scale, in lower case.
+    pub scale: &'a str,
+    /// The `scopeName` of the scale.
+    pub name: &'a str,
+    pub value: i64,
+    /// Whether the scale counts whole.
+    pub counted: bool,
+}
+
+/// Why a rank name gets no number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Without {
+    /// Only scales that do not count whole have the name.
+    Uncounted,
+    /// The scales give several thresholds and no contract uses one of those that count.
+    Unused,
+    /// The used scales give several thresholds that are not one of the contractors and one of their guild.
+    Disputed,
+}
+
+/// The one threshold of a name from the scales that have it (`places`); `used` are the ids of the scales the
+/// contracts use.
+///
+/// # Errors
+///
+/// The reason why the name gets no number.
+pub fn decide(places: &[Place<'_>], used: &BTreeSet<String>) -> Result<Threshold, Without> {
+    if !places.iter().any(|place| place.counted) {
+        return Err(Without::Uncounted);
+    }
+    let values = |places: &[&Place<'_>]| places.iter().map(|place| place.value).collect::<BTreeSet<i64>>();
+    let single = |values: BTreeSet<i64>| values.first().copied().filter(|_| values.len() == 1);
+    if let Some(value) = single(values(&places.iter().collect::<Vec<_>>())) {
+        return Ok(Threshold::One(value));
+    }
+    let of_used: Vec<&Place<'_>> = places.iter().filter(|place| used.contains(place.scale)).collect();
+    if !of_used.iter().any(|place| place.counted) {
+        return Err(Without::Unused);
+    }
+    if let Some(value) = single(values(&of_used)) {
+        return Ok(Threshold::One(value));
+    }
+    let on = |name: &str| single(values(&of_used.iter().copied().filter(|p| p.name == name).collect::<Vec<_>>()));
+    match (on(FACTION_SCALE), on(GUILD_SCALE)) {
+        (Some(faction), Some(guild)) if of_used.iter().all(|p| p.name == FACTION_SCALE || p.name == GUILD_SCALE) => {
+            Ok(Threshold::FactionGuild(faction, guild))
+        }
+        _ => Err(Without::Disputed),
+    }
+}
+
+/// One rank of one scale that has a name with an English text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rank {
+    pub key: String,
+    pub english: String,
+    /// The record id of the scale, in lower case.
+    pub scale: String,
+    /// The `scopeName` of the scale.
+    pub scale_name: String,
+    /// The record name of the scale.
+    pub scale_record: String,
+    pub value: i64,
+    pub counted: bool,
+}
+
+/// The ranks of all scales, in the order of the scales and their thresholds.
 ///
 /// # Errors
 ///
 /// When the bytes are no catalog JSON.
-pub fn thresholds(catalog: &[u8]) -> Result<Vec<(String, i64)>, serde_json::Error> {
+pub fn ranks(catalog: &[u8]) -> Result<Vec<Rank>, serde_json::Error> {
     let catalog: RawCatalog = serde_json::from_slice(catalog)?;
-    let standings: HashMap<&str, &RawStanding> =
-        catalog.reputation_standings.iter().map(|standing| (standing.guid.as_str(), standing)).collect();
-    let mut found: Vec<(String, i64)> = Vec::new();
-    // A key that any two standings give different thresholds, counted scope or not.
-    let mut seen: HashMap<String, i64> = HashMap::new();
-    let mut doubtful: Vec<String> = Vec::new();
-    for standing in &catalog.reputation_standings {
-        let (Some(key), Some(value)) = (standing.display_name.as_ref().and_then(key_of), standing.min_reputation)
-        else {
-            continue;
-        };
-        let lower = key.to_ascii_lowercase();
-        if seen.get(&lower).is_some_and(|known| *known != value) {
-            doubtful.push(lower.clone());
-        }
-        seen.entry(lower).or_insert(value);
-    }
+    let standings: HashMap<String, &RawStanding> =
+        catalog.reputation_standings.iter().map(|standing| (standing.guid.to_ascii_lowercase(), standing)).collect();
+    let mut ranks = Vec::new();
     for scope in &catalog.reputation_scopes {
-        let mut named: Vec<(String, i64)> = scope
+        let mut named: Vec<(&RawText, String, i64)> = scope
             .standing_guids
             .iter()
-            .filter_map(|guid| standings.get(guid.as_str()))
-            .filter_map(|standing| Some((key_of(standing.display_name.as_ref()?)?, standing.min_reputation?)))
+            .filter_map(|guid| standings.get(&guid.to_ascii_lowercase()))
+            .filter_map(|standing| {
+                let text = standing.display_name.as_ref()?;
+                Some((text, key_of(text)?, standing.min_reputation?))
+            })
             .collect();
-        named.sort_by_key(|(_, value)| *value);
-        if named.is_empty() || named.windows(2).any(|pair| pair[1].1 == pair[0].1) {
+        named.sort_by_key(|(_, _, value)| *value);
+        let counted = !named.windows(2).any(|pair| pair[1].2 == pair[0].2);
+        ranks.extend(named.into_iter().map(|(text, key, value)| Rank {
+            key,
+            english: text.en.clone().unwrap_or_default(),
+            scale: scope.guid.to_ascii_lowercase(),
+            scale_name: scope.scope_name.clone().unwrap_or_default(),
+            scale_record: scope.class_name.clone().unwrap_or_default(),
+            value,
+            counted,
+        }));
+    }
+    Ok(ranks)
+}
+
+/// The places of the name of `key` in `ranks`.
+pub fn places<'a>(ranks: &'a [Rank], key: &str) -> Vec<Place<'a>> {
+    ranks
+        .iter()
+        .filter(|rank| rank.key.eq_ignore_ascii_case(key))
+        .map(|rank| Place { scale: &rank.scale, name: &rank.scale_name, value: rank.value, counted: rank.counted })
+        .collect()
+}
+
+/// Text key (without `@`) → threshold, in the order of the scopes and their standings; `used` are the ids (lower
+/// case) of the scales the contracts use.
+///
+/// # Errors
+///
+/// When the bytes are no catalog JSON.
+pub fn thresholds(catalog: &[u8], used: &BTreeSet<String>) -> Result<Vec<(String, Threshold)>, serde_json::Error> {
+    let ranks = ranks(catalog)?;
+    let mut found: Vec<(String, Threshold)> = Vec::new();
+    for rank in ranks.iter().filter(|rank| rank.counted) {
+        if found.iter().any(|(known, _)| known.eq_ignore_ascii_case(&rank.key)) {
             continue;
         }
-        for (key, value) in named {
-            match found.iter().find(|(known, _)| known.eq_ignore_ascii_case(&key)) {
-                Some((_, known)) if *known != value => doubtful.push(key.to_ascii_lowercase()),
-                Some(_) => {}
-                None => found.push((key, value)),
-            }
+        if let Ok(threshold) = decide(&places(&ranks, &rank.key), used) {
+            found.push((rank.key.clone(), threshold));
         }
     }
-    found.retain(|(key, _)| !doubtful.contains(&key.to_ascii_lowercase()));
     Ok(found)
 }
 
@@ -113,6 +208,12 @@ struct RawCatalog {
 #[serde(rename_all = "camelCase")]
 struct RawScope {
     #[serde(default)]
+    guid: String,
+    #[serde(default)]
+    scope_name: Option<String>,
+    #[serde(default)]
+    class_name: Option<String>,
+    #[serde(default)]
     standing_guids: Vec<String>,
 }
 
@@ -132,6 +233,10 @@ struct RawText {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use versekit_core::injection::ranks::Threshold;
+
     use super::thresholds;
 
     fn standing(guid: &str, key: &str, en: Option<&str>, min: i64) -> String {
@@ -141,18 +246,27 @@ mod tests {
         )
     }
 
-    fn catalog(scopes: &[&[&str]], standings: &[String]) -> Vec<u8> {
+    /// The scales `(id, scopeName, standings)`.
+    fn catalog(scopes: &[(&str, &str, &[&str])], standings: &[String]) -> Vec<u8> {
         let scopes: Vec<String> = scopes
             .iter()
-            .map(|guids| {
+            .map(|(id, name, guids)| {
                 format!(
-                    r#"{{"standingGuids": [{}]}}"#,
+                    r#"{{"guid": "{id}", "scopeName": "{name}", "standingGuids": [{}]}}"#,
                     guids.iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(",")
                 )
             })
             .collect();
         format!(r#"{{"reputationScopes": [{}], "reputationStandings": [{}]}}"#, scopes.join(","), standings.join(","))
             .into_bytes()
+    }
+
+    fn used(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    fn one(key: &str, value: i64) -> (String, Threshold) {
+        (key.to_string(), Threshold::One(value))
     }
 
     #[test]
@@ -169,20 +283,61 @@ mod tests {
             standing("e0", "Same_Rank1", Some("Same"), 5),
         ];
         // Scope a is stored from the top down, as Wikelo's is.
-        let table = thresholds(&catalog(
-            &[&["a1", "a2", "missing", "a0"], &["b0", "b1"], &["c0", "e0"], &["d0"], &["e0"]],
-            &standings,
-        ))
+        let table = thresholds(
+            &catalog(
+                &[
+                    ("a", "Barter", &["a1", "a2", "missing", "a0"]),
+                    ("b", "Tech", &["b0", "b1"]),
+                    ("c", "Shared", &["c0", "e0"]),
+                    ("d", "Other", &["d0"]),
+                    ("e", "Same", &["e0"]),
+                ],
+                &standings,
+            ),
+            &used(&[]),
+        )
         .unwrap();
-        assert_eq!(
-            table,
-            [("Barter_Rank0".to_string(), 0), ("Barter_Rank1".to_string(), 340), ("Same_Rank1".to_string(), 5)]
-        );
+        assert_eq!(table, [one("Barter_Rank0", 0), one("Barter_Rank1", 340), one("Same_Rank1", 5)]);
     }
 
     #[test]
     fn a_scope_with_two_equal_thresholds_gives_nothing() {
         let standings = [standing("a0", "R0", Some("x"), 10), standing("a1", "R1", Some("y"), 10)];
-        assert!(thresholds(&catalog(&[&["a0", "a1"]], &standings)).unwrap().is_empty());
+        assert!(thresholds(&catalog(&[("a", "A", &["a0", "a1"])], &standings), &used(&["a"])).unwrap().is_empty());
+    }
+
+    /// The contractors' scale and their guild's share their rank names; a standing on no scale has no say.
+    #[test]
+    fn a_shared_name_counts_only_the_used_scales() {
+        let standings = [
+            standing("f1", "Contractor_Rank1", Some("Jr. Contractor"), 350),
+            standing("f2", "Contractor_Rank6", Some("Elite Contractor"), 21_150),
+            standing("g1", "Contractor_Rank1", Some("Jr. Contractor"), 650),
+            standing("off", "Contractor_Rank6", Some("Elite Contractor"), 18_461),
+            standing("h1", "Gun_Rank1", Some("Rank I"), 1),
+            standing("m1", "Gun_Rank1", Some("Rank I"), 5),
+            standing("t1", "Gun_Rank1", Some("Rank I"), 9),
+        ];
+        let data = catalog(
+            &[
+                ("faction", "FactionReputation", &["f1", "f2"]),
+                ("guild", "Guild", &["g1"]),
+                ("hunters", "Headhunters", &["h1"]),
+                ("muscle", "HiredMuscle", &["m1"]),
+                ("theft", "Theft", &["t1"]),
+            ],
+            &standings,
+        );
+        let table = |scales: &[&str]| thresholds(&data, &used(scales)).unwrap();
+        let elite = one("Contractor_Rank6", 21_150);
+        assert_eq!(
+            table(&["faction", "guild", "hunters"]),
+            [("Contractor_Rank1".to_string(), Threshold::FactionGuild(350, 650)), elite.clone(), one("Gun_Rank1", 1)]
+        );
+        assert_eq!(table(&["guild"]), [one("Contractor_Rank1", 650), elite.clone()]);
+        let alone = std::slice::from_ref(&elite);
+        assert_eq!(table(&[]), alone, "without a used scale nothing is told of a shared name");
+        assert_eq!(table(&["hunters", "muscle"]), alone, "two used scales of other kinds give no number");
+        assert_eq!(table(&["faction", "guild", "hunters", "muscle"]).len(), 2);
     }
 }

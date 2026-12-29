@@ -256,6 +256,34 @@ pub struct Catalog {
     pub offered_at: HashMap<String, Offered>,
     /// Every released contract entry, with or without blueprints, in record order.
     pub entries: Vec<ContractEntry>,
+    /// The ranks each entry asks for beside its own, by [`crate::sources::entry_key`]
+    /// ([`crate::contract_reputation::extra_ranks`]); `None` until the reputation is read ([`Catalog::take_ranks`]).
+    pub extra_ranks: Option<HashMap<String, Vec<versekit_core::injection::extra_rank::ExtraRank>>>,
+    /// The starter contracts, each with the entries it opens, by [`crate::sources::entry_key`]
+    /// ([`crate::starters::starters`]).
+    pub starters: HashMap<String, Vec<String>>,
+}
+
+impl Catalog {
+    /// Takes over what the reputation read of the contracts says of their ranks: those asked for beside, and on every
+    /// contract source the lowest rank where it is higher than the one the source names.
+    pub fn take_ranks(&mut self, read: &crate::contract_reputation::Contracts) {
+        self.extra_ranks = Some(read.extra_ranks.clone());
+        for source in self.blueprints.iter_mut().flat_map(|blueprint| &mut blueprint.sources) {
+            if let Some((name, reputation)) = read.raised.get(&source.entry)
+                && source.min_reputation.is_none_or(|named| named < *reputation)
+            {
+                source.min_reputation = Some(*reputation);
+                source.rank = Some(Text { key: None, text: Some(name.clone()) });
+            }
+        }
+    }
+
+    /// [`ContractEntry::standing`] of every entry that has one, by [`ContractEntry::key`], for
+    /// [`crate::contract_reputation::with_listed_ranks`].
+    pub fn listed_ranks(&self) -> HashMap<String, String> {
+        self.entries.iter().filter_map(|entry| Some((entry.key.clone(), entry.standing.clone()?))).collect()
+    }
 }
 
 /// One released contract entry (a contract or a sub contract) as far as the list of the blueprints of a title needs
@@ -356,6 +384,7 @@ pub(crate) fn read(forge: &DataForge<'_>, texts: &Localization, fixes: CatalogFi
     catalog.reward_amounts = sources::reward_amounts(&mut trees, &inputs.generators);
     (catalog.offered, catalog.offered_at) = sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
     catalog.entries = found.entries;
+    catalog.starters = crate::starters::starters(&sources::gates(&mut trees, &inputs.generators));
     catalog.failed = trees.into_failed();
     catalog.corrections = fixes.into_report();
     catalog

@@ -147,7 +147,7 @@ fn cases() -> Vec<(&'static str, String)> {
         ("wert-waffen", value_key_in(&c, "Waffen", "4 / 4", "bereit", W)),
         ("ring-41", ring_key(&c, "Sauerstoff", 41.0, "41 %", None)),
         ("skala-38", scale_key(&c, "Körper", "38,4°", (38.4 - 34.0) / (40.0 - 34.0))),
-        ("puls-72", pulse_key(&c, 72.0)),
+        ("puls-72", pulse_key(&c, 72.0, &Beats::steady(72.0))),
         ("halt-0", hold_key("Ausstieg!", Some(icon_body("x")), 0.0)),
         ("halt-halb", hold_key("Ausstieg!", Some(icon_body("x")), 0.5)),
         ("halt-voll", hold_key("Ausstieg!", Some(icon_body("x")), 1.0)),
@@ -156,7 +156,8 @@ fn cases() -> Vec<(&'static str, String)> {
         ("seite-andere", side_key(&c, "Schiff", "Schiff", false, 1, 0)),
         ("quant-aus", quantum_key(&c, QuantumPhase::Off, 0.0, "aus", "Quantum")),
         ("quant-bereit", quantum_key(&c, QuantumPhase::Ready, 0.0, "", "Quantum")),
-        ("quant-unterwegs", quantum_key(&c30, QuantumPhase::Travelling, (30.0f64 / 160.0).min(1.0), "2:08", "Quantum")),
+        // The picture shows 30/160 of the ring: that much of the time is left.
+        ("quant-unterwegs", quantum_key(&c30, QuantumPhase::Travelling, 1.0 - 30.0 / 160.0, "2:08", "Quantum")),
         ("quant-kuehlt", quantum_key(&c20, QuantumPhase::Cooling, 20.0 / 70.0, "kühlt ab", "Quantum")),
     ]
 }

@@ -6,7 +6,7 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
-## v5.14.0 - 2026-12-28
+## v5.14.0 - 2026-12-29
 
 > Update 5.14.0 zeigt gleiche Angaben überall gleich: Baupläne, Belohnungen, Finanzen,
 > Lager und Statistik stimmen auf Seite, Overlay und Stream Deck überein. Dazu kommen
@@ -26,6 +26,10 @@ Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 - **Einrichtung fragt zuerst nach dem Datenordner:** Auf einem neuen Rechner fragt VerseKit, wo deine Daten liegen sollen, und speichert vorher nichts. Lässt sich der Ordner nicht beschreiben, sagt es dir, warum. Danke an tpihl.
 - **Auftragsfinder, neue Aufträge:** Aufträge aus dem neuesten Patch tragen die Marke „Neu“, und ein Auswahlfeld zeigt nur die Neuen einer Spielversion.
 - **Menü:** Unter Allgemein kannst du abschalten, dass beim Springen auf eine Seite ihre Menügruppe zuklappt.
+- **Zweiter nötiger Ruf:** Verlangt ein Auftrag zusätzlich einen Rang bei einer Gilde oder einen zweiten Rang, steht er jetzt dabei: im Auftragsfinder, unter „Woher?“ und in den Texten im Spiel.
+- **Startaufträge:** Der Auftragsfinder markiert Aufträge, die weitere freischalten, mit „Start“, sagt wie viele, und lässt sich auf sie eingrenzen.
+- **Ruf-Stufen an allen Rängen:** Im Reputationsmenü steht jetzt auch an den Rängen, an denen die Zahl bisher fehlte, ab wie viel Ruf sie beginnen. Tragen Auftraggeber und Gilde denselben Rangnamen, stehen beide Werte da, zum Beispiel „[ab 1.650, Gilde 2.600]“.
+- **Stream Deck, Puls-Kurve:** Die Kurve zeigt jetzt deinen echten Puls. Je schneller dein Herz schlägt, desto enger und höher stehen die Zacken.
 
 ### Geändert
 
@@ -35,7 +39,7 @@ Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 - **Seite „Geänderte Spielwerte“ neu:** Eine Seite ohne Reiter und ohne Knopf „Vergleichen“. Oben wählst du „Was ist neu in … verglichen mit …“, darunter stehen Suche, Abschnitte und Karten mit „alt → neu“; Blau heißt besser, Gelb schlechter. Gleiche Änderungen an vielen Teilen stehen in einem Sammelkasten, und was es vorher schon gab, heißt nicht mehr „neu“, sondern „Jetzt mit“ diesen Werten.
 - **Auftragsfinder:** Er ist jetzt eine Liste mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen. Klappst du einen Auftrag auf, stehen oben, wo du ihn annimmst und welchen Rang und Ruf du brauchst, darunter, was zu tun ist. Leere [CONTRACTOR]-Einträge sind weg. „Aufträge & Protokoll“ heißt jetzt „Auftragsprotokoll“ und steht direkt darunter. Hat ein Auftraggeber mehrere Rang-Leitern, etwa Covalex, stehen sie in der Rang-Auswahl getrennt.
 - **Weniger Arbeitsspeicher:** VerseKit braucht deutlich weniger Arbeitsspeicher. Auch der Wechsel zwischen LIVE und PTU braucht viel weniger und liest die Spieldaten nicht jedes Mal neu.
-- **Stream Deck, mehr auf einen Blick:** Die CrimeStat-Taste und der Pilot-Regler zeigen die Stufe („CS 1“ bis „CS 5“) statt nur „GESUCHT“. Das Schiff-Feld zeigt Hersteller und Waffen, das Auftragsfeld die Belohnung.
+- **Stream Deck, mehr auf einen Blick:** Die CrimeStat-Taste und der Pilot-Regler zeigen die Stufe („CS 1“ bis „CS 5“) statt nur „GESUCHT“. Das Schiff-Feld zeigt Hersteller und Waffen, das Auftragsfeld die Belohnung. Der Ring der Quantum-Taste läuft auf der Reise mit der Restzeit leer.
 - **Basetool:** VerseKit ist für die neuen Katalogrechte des Basetools vorbereitet. Bitte verbinde dich einmal neu, sobald VerseKit darauf hinweist.
 - **Fehlerbericht:** Er nennt, warum keine Telemetrie-Passphrase gefunden wurde, ohne sie zu zeigen.
 - **Stream Deck:** Der Schalter „Regler kompakt“ ist weg, weil die neuen Regler ihn nicht mehr nutzen. Einfache Regler zeigen immer Name und Wert.
@@ -64,6 +68,7 @@ Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 - **Statistik:** Kacheln und Seiten zeigen dieselben Zahlen. „Letzte 7 Tage“ meint überall dieselben sieben Tage, abgeschlossene Aufträge und Quantensprünge zählen nur deine eigenen, das Auftragsprotokoll zeigt deine Ortszeit.
 - **Stream Deck und Touch Portal:** Raffinerie-Taste und laufende Aufträge zählen wie Seite und Overlay. Startseite und Auftragsprotokoll zeigen genau die Aufträge als offen, die auch das Overlay zeigt.
 - **Bergbau:** Seite, Overlay und Lager nennen zu einer Scannerzahl und einem Erz überall dasselbe. Beste Raffinerie und Teilepreise stimmen in allen Ansichten überein.
+- **Raffinerie-Methoden, Tempo:** VerseKit zeigt jetzt alle neun Tempostufen des Spiels. Bei Gaskin und XCR steht nicht mehr „lohnt nie“, und als schnellste Methode wird XCR empfohlen.
 - **Executive-Hangar und Raffinerie:** Seite, Overlay, Stream Deck und Touch Portal zeigen dieselbe Phase und dieselbe Restzeit, auch während des Neustarts.
 - **Overlay, laufende Aufträge:** Mehrere laufende Aufträge mit demselben Titel werden sofort alle gezählt.
 - **Update-Suche:** Antwortet GitHub einmal nicht rechtzeitig, meldet VerseKit das nicht mehr als Fehler. Danke an Rhinopias.

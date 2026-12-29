@@ -50,6 +50,10 @@ fn a_real_archive_read_twice_gives_no_difference() {
             forms.entries.len()
         );
     }
+    let marked = first.areas.get("auftragsruf.angaben").map_or(0, |area| {
+        area.entries.values().filter(|entry| entry.contains_key(versekit_core::injection::terms::STARTER)).count()
+    });
+    assert!(marked > 0, "the stand marks no starter contract");
     let cmp = stand_diff::compare(&first, &second);
     assert!(cmp.is_empty(), "the same archive read twice differs: {} rows, {:?}", cmp.rows.len(), cmp.warnings);
     assert!(stands::built_in(&first.channel));

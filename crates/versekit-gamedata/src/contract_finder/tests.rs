@@ -44,6 +44,18 @@ fn table() -> reputation::Table {
     }
 }
 
+/// The mark of a starter contract in the table reaches the contract of its title.
+#[test]
+fn a_starter_contract_of_the_table_opens_its_number_of_titles() {
+    let table = reputation::Table {
+        terms: object(r#"{"@Starter_Title": {"start": 7}, "plain_title": {"rang": "Junior", "rep": 500}}"#),
+        ..reputation::Table::default()
+    };
+    let found = contracts(&table, None, &HashMap::new());
+    let starts = |key: &str| by_key(&found, key).starts;
+    assert_eq!((starts("starter_title"), starts("plain_title")), (Some(7), None));
+}
+
 fn missions() -> HashMap<String, Vec<String>> {
     [
         (

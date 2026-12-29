@@ -312,6 +312,8 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
     let mut add = |area: &str, root: &Value| stands::add_areas(cache(area), root, &mut stand.areas);
 
     let fixes = corrections::built_in();
+    // The catalog of the contract generators, also read for the ranks.
+    let mut contract_json = None;
     match game.localization(Language::English) {
         Err(error) => lost(&mut failed, "texts", &error),
         Ok(texts) => {
@@ -331,24 +333,46 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
                     });
                     match game.blueprints_and_stats(&texts, &fixes, &contracts, &locations) {
                         Err(error) => lost(&mut failed, "catalog", &error),
-                        Ok((catalog, stats, names)) => {
+                        Ok((mut catalog, stats, names)) => {
+                            let ranked =
+                                crate::contract_reputation::with_listed_ranks(&contracts, &catalog.listed_ranks())
+                                    .map_err(|source| crate::Error::Reputation { source: Box::new(source) });
+                            match ranked.and_then(|ranked| {
+                                game.contract_reputation(
+                                    &ranked,
+                                    &catalog.shown_keys,
+                                    &catalog.offered,
+                                    &catalog.offered_at,
+                                    &fixes,
+                                    &catalog.reward_amounts,
+                                )
+                            }) {
+                                Err(error) => lost(&mut failed, "reputation", &error),
+                                Ok(mut read) => {
+                                    // The list carries the ranks as the reputation reads them, as the built one does.
+                                    catalog.take_ranks(&read);
+                                    if let Err(error) = crate::contract_reputation::mark_starters(
+                                        &mut read.terms,
+                                        &contracts,
+                                        &catalog.shown_keys,
+                                        &catalog.starters,
+                                    ) {
+                                        lost(
+                                            &mut failed,
+                                            "reputation",
+                                            &crate::Error::Reputation { source: Box::new(error) },
+                                        );
+                                    }
+                                    add("auftragsruf", &reputation_root(read));
+                                }
+                            }
                             let cached = list::from_game(&catalog, &build, None);
                             let root =
                                 list::cache_value(&Value::Null, &cached, &list::item_texts(&catalog), &stats, &names);
                             add("katalog", &root);
-                            match game.contract_reputation(
-                                &contracts,
-                                &catalog.shown_keys,
-                                &catalog.offered,
-                                &catalog.offered_at,
-                                &fixes,
-                                &catalog.reward_amounts,
-                            ) {
-                                Err(error) => lost(&mut failed, "reputation", &error),
-                                Ok(read) => add("auftragsruf", &reputation_root(read)),
-                            }
                         }
                     }
+                    contract_json = Some(contracts);
                 }
             }
         }
@@ -363,10 +387,10 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
             fitted = catalogs.fitted();
         }
     }
-    match game.rank_thresholds() {
+    match contract_json.map_or_else(|| game.contract_catalog(), Ok).and_then(|c| game.rank_thresholds(&c)) {
         Err(error) => lost(&mut failed, "ranks", &error),
         Ok(table) => {
-            let steps: Map = table.into_iter().map(|(key, threshold)| (key, Value::int(threshold))).collect();
+            let steps: Map = table.into_iter().map(|(key, threshold)| (key, threshold.value())).collect();
             add("rufstufen", &Value::Object(vec![("stufen".into(), Value::Object(steps))]));
         }
     }

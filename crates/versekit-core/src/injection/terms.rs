@@ -23,6 +23,7 @@
 //! `[min, max]` when they differ; a contract without it adds no 0. A yes or no only when they all agree. A cooldown of
 //! 0 is no cooldown.
 
+use super::extra_rank::{self, ExtraRank};
 use super::reputation::key;
 use super::texts::{Words, group_digits};
 use crate::jsonio::{Map, Value};
@@ -62,7 +63,12 @@ pub struct Terms {
     pub personal: Option<bool>,
     /// The reputation scale of its ranks, by the id of the scale in lower case.
     pub ladder: Option<String>,
+    /// Ranks asked for on top of the lowest one, with a guild or on another scale.
+    pub also: Vec<ExtraRank>,
 }
+
+/// The field of an entry with the number of titles the starter contracts of the title open.
+pub const STARTER: &str = "start";
 
 /// The field of an entry that is `true` where the game data switch the personal cooldown of every contract of the
 /// title off: it has none, which is not the same as none being known.
@@ -231,6 +237,20 @@ fn entry_of(list: &[&Terms]) -> Map {
             entry.push((rep_name.to_string(), Value::int(*rep)));
         }
     }
+    // A rank asked beside goes with the lowest rank of its variant: known ones are those of all variants that can be
+    // had at the lowest rank shown; an unknown condition of any variant stands.
+    let needs = |t: &&Terms| t.lowest.as_ref().map_or(0, |(_, rep)| *rep);
+    let least = lowest.map_or(0, |(_, rep)| *rep);
+    let easiest: Vec<&[ExtraRank]> = list.iter().filter(|t| needs(t) <= least).map(|t| t.also.as_slice()).collect();
+    let mut also = extra_rank::common(&easiest);
+    for unknown in list.iter().flat_map(|t| &t.also).filter(|extra| extra.unknown) {
+        if !also.contains(unknown) {
+            also.push(unknown.clone());
+        }
+    }
+    if !also.is_empty() {
+        entry.push((extra_rank::FIELD.to_string(), extra_rank::write(&also)));
+    }
     let numbers = [
         ("warte", list.iter().map(|t| t.cooldown).collect::<Vec<_>>()),
         ("warte_abbruch", list.iter().map(|t| t.abandoned).collect()),
@@ -386,6 +406,8 @@ pub fn lines(entry: &Map, words: &Words, skip_known: bool) -> Vec<String> {
         out.extend(rank("rang", "rep", words.rep_min, true));
         out.extend(rank("rang_max", "rep_max", words.rep_max, false));
     }
+    // Also in a blueprint block, whose lines name the contract's own rank only.
+    out.extend(extra_rank::read(get(entry, extra_rank::FIELD)).iter().map(|extra| extra.line(words)));
     // Also in a blueprint block, which names ranks but not that one of them is gone.
     if let Some(gone) = get(entry, RANK_GONE).and_then(Value::as_str).filter(|r| !r.is_empty()) {
         out.push(match rank_name(gone) {
@@ -467,7 +489,61 @@ mod tests {
             rank_gone: None,
             personal: None,
             ladder: None,
+            also: Vec::new(),
         }
+    }
+
+    /// The block of a contract names a rank asked for beside its own after that one, also in a blueprint block, in the
+    /// language of the game.
+    #[test]
+    fn an_extra_rank_is_a_line_of_the_block() {
+        let extra = ExtraRank {
+            who: "Interstellar Transport Guild".into(),
+            rank: "Sr. Contractor".into(),
+            reputation: 2_600,
+            ..ExtraRank::default()
+        };
+        let needs = Terms { lowest: Some(("Junior".into(), 500)), also: vec![extra], ..Terms::default() };
+        let table = summarize(&[("t".into(), needs)]);
+        let entry = entry_for(&table, "t").unwrap();
+        let german = words_for("german_(germany)", true);
+        let english = words_for("english", true);
+        let second = "<EM4># Zusätzlich nötig: Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)</EM4>";
+        assert_eq!(lines(entry, &german, false), ["<EM4># Min. Reputation: Junior (500 XP)</EM4>", second]);
+        assert_eq!(lines(entry, &german, true), [second]);
+        assert_eq!(
+            lines(entry, &english, true),
+            ["<EM4># Also needed: Interstellar Transport Guild: Sr. Contractor (2,600 reputation)</EM4>"]
+        );
+    }
+
+    /// Of the variants of a title a rank asked beside goes with the lowest rank shown; an unknown condition of any
+    /// variant stands.
+    #[test]
+    fn the_rank_beside_goes_with_the_lowest_rank_shown() {
+        let extra = |rank: &str, unknown: bool| ExtraRank {
+            who: "Guild".into(),
+            rank: rank.into(),
+            reputation: 100,
+            unknown,
+            ..ExtraRank::default()
+        };
+        let variant =
+            |rank: i64, also: Vec<ExtraRank>| Terms { lowest: Some(("R".into(), rank)), also, ..Terms::default() };
+        let also = |table: &Map| {
+            let entry = entry_for(table, "t").cloned().unwrap_or_default();
+            extra_rank::read(get(&entry, extra_rank::FIELD))
+        };
+        let easiest_asks = summarize(&[
+            ("t".into(), variant(500, vec![extra("Junior", false)])),
+            ("t".into(), variant(900, Vec::new())),
+        ]);
+        assert_eq!(also(&easiest_asks), [extra("Junior", false)], "the variant shown asks for it");
+        let easiest_free = summarize(&[
+            ("t".into(), variant(500, Vec::new())),
+            ("t".into(), variant(900, vec![extra("Junior", false), extra("Odd", true)])),
+        ]);
+        assert_eq!(also(&easiest_free), [extra("Odd", true)]);
     }
 
     /// The giver stands only where every contract of the title names the same one.

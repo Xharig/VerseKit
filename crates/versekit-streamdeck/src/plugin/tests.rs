@@ -18,6 +18,8 @@
 use super::*;
 use crate::render;
 
+mod pulse;
+
 /// VerseKit as a test wants it: a state, bindings, and a list of the commands it got.
 pub(super) struct FakeVerse {
     state: serde_json::Map<String, Value>,

@@ -57,7 +57,6 @@ const CASES = [
   ['wert-waffen', 144, 144, `t=7;wert('Waffen','4 / 4','bereit')`],
   ['ring-41', 144, 144, `t=7;ring('Sauerstoff',41,'41 %')`],
   ['skala-38', 144, 144, `t=7;skala('Körper',38.4,34,40)`],
-  ['puls-72', 144, 144, `t=7;puls(72)`],
   ['halt-0', 144, 144, `t=7;hn='';halt('Ausstieg!','x').replace(/<g-k[^>]*>|<\\/g-k>/g,'')`],
   ['halt-halb', 144, 144, `t=7;hn='Ausstieg!';ht=t-7.5;halt('Ausstieg!','x').replace(/<g-k[^>]*>|<\\/g-k>/g,'')`],
   ['halt-voll', 144, 144, `t=20;hn='Ausstieg!';ht=0;halt('Ausstieg!','x').replace(/<g-k[^>]*>|<\\/g-k>/g,'')`],

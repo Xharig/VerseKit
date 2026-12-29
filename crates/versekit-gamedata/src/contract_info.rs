@@ -40,12 +40,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value as Json;
+use versekit_core::injection::extra_rank::ExtraRank;
 use versekit_core::injection::reputation::{Table, key as reputation_key};
 use versekit_core::injection::terms::Terms;
 use versekit_core::jsonio::{self, Map, Value};
 
 use crate::corrections::Correction;
 use crate::scmdb_catalog::{Fixes, Pool, contracts, ease, easier, items, non_empty, read_pools, reward_pools};
+use crate::starters::Gate;
 
 /// The systems in the order the notes name them; others follow by name.
 pub const SYSTEM_ORDER: [&str; 3] = ["Stanton", "Pyro", "Nyx"];
@@ -169,7 +171,7 @@ impl<'a> Variant<'a> {
     }
 
     fn stand(&self) -> Option<&'a Json> {
-        object_of(self.contract, "minStanding")
+        lowest_standing(self.contract)
     }
 
     /// The reputation the rank starts at.
@@ -318,7 +320,7 @@ pub(crate) fn missions_of(merged: &Json, pools: &BTreeMap<String, Pool>) -> Map 
                 chance = Some((size, value));
             }
         }
-        let rank = object_of(contract, "minStanding");
+        let rank = lowest_standing(contract);
         let highest = object_of(contract, "maxStanding");
         let part = |from: Option<&Json>, name: &str| from.and_then(|object| field(object, name)).map(py);
         let cooldown = truthy(contract.get("hasPersonalCooldown"))
@@ -388,7 +390,7 @@ pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint
         contracts: parties(merged, &Fixes::new(issues, build)),
         regions: regions(merged),
         fingerprint: fingerprint.to_string(),
-        terms: versekit_core::injection::terms::summarize(&terms(merged)),
+        terms: terms_table(merged),
         terms_source: versekit_core::injection::reputation::TERMS_FROM_SCMDB.to_string(),
         // scmdb's file gives the amounts of a title only as the joined span; the tiers come from the game data.
         tiers: Map::new(),
@@ -399,19 +401,100 @@ pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint
     }
 }
 
+/// The lowest rank a contract of scmdb's file can be taken with: its `minStanding`, raised by every higher rank of its
+/// faction and scale in `additionalStandings`, as [`crate::contract_reputation`] reads it from the game data.
+pub(crate) fn lowest_standing(contract: &Json) -> Option<&Json> {
+    let main = object_of(contract, "minStanding")?;
+    let points = |rank: &Json| rank.get("minReputation").and_then(Json::as_i64);
+    let factions = items(main.get("factions"));
+    let scale = non_empty(main.get("scopeGuid"));
+    let higher = items(contract.get("additionalStandings"))
+        .iter()
+        .filter(|entry| entry.get("exclude").and_then(Json::as_bool) != Some(true))
+        .filter(|entry| {
+            let who = entry.get("factionName");
+            scale.is_some()
+                && non_empty(entry.get("scopeGuid")) == scale
+                && factions.iter().any(|faction| faction.get("name") == who)
+        })
+        .filter_map(|entry| object_of(entry, "minStanding"))
+        .filter(|rank| points(rank) > points(main))
+        .max_by_key(|rank| points(rank));
+    Some(higher.unwrap_or(main))
+}
+
+/// The ranks a contract of scmdb's file asks for beside its lowest one ([`lowest_standing`]), from
+/// `additionalStandings`: those that start above 0 reputation and are not already held with that rank. One with a
+/// faction of the `minStanding` on another scale names that scale. One without a rank or a faction name stands as an
+/// unknown condition. Of one faction and scale the highest stands.
+pub(crate) fn extra_ranks(contract: &Json) -> Vec<ExtraRank> {
+    let main = object_of(contract, "minStanding");
+    let held_points = lowest_standing(contract);
+    let part = |from: Option<&Json>, name: &str| from.and_then(|object| non_empty(object.get(name)));
+    let reputation = |rank: Option<&Json>| rank.and_then(|rank| rank.get("minReputation")).and_then(Json::as_i64);
+    let held: Vec<String> = items(main.and_then(|rank| rank.get("factions")))
+        .iter()
+        .filter_map(|faction| non_empty(faction.get("name")))
+        .collect();
+    items(contract.get("additionalStandings"))
+        .iter()
+        .filter(|entry| entry.get("exclude").and_then(Json::as_bool) != Some(true))
+        .filter_map(|entry| {
+            let rank = object_of(entry, "minStanding");
+            let points = reputation(rank);
+            let who = non_empty(entry.get("factionName"));
+            if points.is_some_and(|points| points <= 0) {
+                return None;
+            }
+            let (Some(points), Some(who)) = (points, who.clone()) else {
+                return Some(ExtraRank {
+                    who: who.unwrap_or_default(),
+                    rank: part(rank, "name").unwrap_or_default(),
+                    reputation: points.unwrap_or(0),
+                    unknown: true,
+                    ..ExtraRank::default()
+                });
+            };
+            let same_faction = held.contains(&who);
+            let same_scale = part(main, "scopeGuid") == non_empty(entry.get("scopeGuid"));
+            if same_faction && same_scale && reputation(held_points).is_some_and(|held| held >= points) {
+                return None;
+            }
+            let ladder = (same_faction && !same_scale)
+                .then(|| non_empty(entry.get("scopeDisplayName")).or_else(|| non_empty(entry.get("scopeName"))))
+                .flatten()
+                .unwrap_or_default();
+            let rank = part(rank, "name").unwrap_or_default();
+            Some(ExtraRank { who, ladder, rank, reputation: points, unknown: false })
+        })
+        .fold(Vec::new(), |mut found: Vec<ExtraRank>, extra| {
+            let same = |known: &&mut ExtraRank| {
+                !extra.unknown && !known.unknown && known.who == extra.who && known.ladder == extra.ladder
+            };
+            if let Some(known) = found.iter_mut().find(same) {
+                if known.reputation < extra.reputation {
+                    *known = extra;
+                }
+            } else if !found.contains(&extra) {
+                found.push(extra);
+            }
+            found
+        })
+}
+
 /// The terms of every contract of `merged` with the key of its title, as
 /// [`crate::contract_reputation::terms`] reads them from the game data.
 pub fn terms(merged: &Json) -> Vec<(String, Terms)> {
     let whole = |value: Option<&Json>| value.and_then(Json::as_f64).filter(|x| x.is_finite()).map(|x| x.round() as i64);
     let flag = |contract: &Json, name: &str| contract.get(name).and_then(Json::as_bool);
-    let rank = |contract: &Json, name: &str| {
-        let standing = object_of(contract, name)?;
+    let rank = |standing: Option<&Json>| {
+        let standing = standing?;
         Some((non_empty(standing.get("name"))?, standing.get("minReputation")?.as_i64()?))
     };
     items(merged.get("contracts"))
         .iter()
         .filter_map(|contract| {
-            let title = non_empty(contract.get("titleLocKey")).or_else(|| non_empty(contract.get("titleKey")))?;
+            let title = title_of(contract)?;
             let personal = flag(contract, "hasPersonalCooldown") == Some(true);
             let terms = Terms {
                 cooldown: personal.then(|| whole(contract.get("personalCooldownTime"))).flatten(),
@@ -424,8 +507,8 @@ pub fn terms(merged: &Json) -> Vec<(String, Terms)> {
                 again_abandoned: flag(contract, "canReacceptAfterAbandoning"),
                 again_failed: flag(contract, "canReacceptAfterFailing"),
                 description: non_empty(contract.get("descriptionLocKey")),
-                lowest: rank(contract, "minStanding"),
-                highest: rank(contract, "maxStanding"),
+                lowest: rank(lowest_standing(contract)),
+                highest: rank(object_of(contract, "maxStanding")),
                 // scmdb's file does not tell a fixed payout from a computed one: its `rewardUEC` is only a base value.
                 reward: None,
                 reward_base: whole(contract.get("rewardUEC")).filter(|amount| *amount > 0),
@@ -434,10 +517,61 @@ pub fn terms(merged: &Json) -> Vec<(String, Terms)> {
                 // scmdb's file states neither.
                 personal: None,
                 ladder: None,
+                also: extra_ranks(contract),
             };
             Some((title, terms))
         })
         .collect()
+}
+
+/// The table of [`terms`] of `merged` by title, with the starter contracts marked.
+fn terms_table(merged: &Json) -> Map {
+    let terms = terms(merged);
+    let unread = terms.iter().filter(|(_, terms)| terms.also.iter().any(|extra| extra.unknown)).count();
+    if unread > 0 {
+        versekit_core::trail::step(&format!("Rufbedingungen (scmdb): {unread} Verträge mit unbekannter Bedingung"));
+    }
+    let mut table = versekit_core::injection::terms::summarize(&terms);
+    mark_starters(&mut table, merged);
+    table
+}
+
+fn title_of(contract: &Json) -> Option<String> {
+    non_empty(contract.get("titleLocKey")).or_else(|| non_empty(contract.get("titleKey")))
+}
+
+/// Writes into `terms` what the starter contracts of each title open ([`crate::starters`]), from the fields of
+/// scmdb's file, over its contracts and legacy contracts alike.
+fn mark_starters(terms: &mut Map, merged: &Json) {
+    let words = |list: Option<&Json>, field: Option<&str>| -> Vec<String> {
+        let mut found = Vec::new();
+        for item in items(list) {
+            let value = match field {
+                Some(field) => item.get(field),
+                None => Some(item),
+            };
+            found.extend(value.and_then(Json::as_str).map(str::to_string));
+        }
+        found
+    };
+    let mut gates = Vec::new();
+    let mut titles_of = HashMap::new();
+    for part in ["contracts", "legacyContracts"] {
+        for contract in items(merged.get(part)) {
+            let Some(id) = non_empty(contract.get("id")) else { continue };
+            let asked = contract.get("prerequisites").and_then(|p| p.get("completedContractTags"));
+            let count = asked.and_then(|a| a.get("requiredCountValue")).and_then(Json::as_i64).unwrap_or(1);
+            gates.push(Gate {
+                key: id.clone(),
+                needs: words(asked.and_then(|a| a.get("tags")), None).into_iter().map(|tag| (tag, count)).collect(),
+                bars: words(asked.and_then(|a| a.get("excludedTags")), None),
+                grants: words(contract.get("completionTags"), Some("tag")),
+                once: contract.get("onceOnly").and_then(Json::as_bool) == Some(true),
+            });
+            titles_of.insert(id, title_of(contract).into_iter().collect());
+        }
+    }
+    crate::starters::mark(terms, &titles_of, &crate::starters::starters(&gates));
 }
 
 /// `reputation.prepare`: `{key: [{wer, was, wieviel}, ...]}`, the key being
@@ -634,6 +768,45 @@ mod tests {
             "personalCooldownTime": 45,
             "blueprintRewards": rewards,
         })
+    }
+
+    #[test]
+    fn scmdbs_ranks_beside_the_own_one_are_read_as_those_of_the_game() {
+        let needs = |who: &str, scope: &str, reputation: i64| {
+            json!({"factionName": who, "scopeGuid": scope,
+                "minStanding": {"name": format!("Rank {reputation}"), "minReputation": reputation}})
+        };
+        let one = json!({
+            "titleLocKey": "t",
+            "minStanding": {"name": "Junior", "minReputation": 500, "scopeGuid": "s1", "factions": [{"name": "Alpha"}]},
+            "additionalStandings": [
+                needs("Alpha", "s1", 4800), needs("Alpha", "s1", 900),
+                needs("Beta", "s1", 100), needs("Beta", "s1", 700),
+                {"factionName": "Gamma"},
+            ],
+        });
+        assert_eq!(lowest_standing(&one).and_then(|rank| rank.get("minReputation")).cloned(), Some(json!(4800)));
+        let found: Vec<(String, i64, bool)> =
+            extra_ranks(&one).into_iter().map(|r| (r.who, r.reputation, r.unknown)).collect();
+        assert_eq!(found, [("Beta".to_string(), 700, false), ("Gamma".to_string(), 0, true)]);
+        let read = terms(&json!({"contracts": [one]}));
+        assert_eq!(read.first().and_then(|(_, t)| t.lowest.clone()), Some(("Rank 4800".to_string(), 4800)));
+    }
+
+    #[test]
+    fn scmdbs_starter_contracts_are_marked_in_the_table() {
+        let all = json!({"contracts": [
+            {"id": "a", "titleLocKey": "@intro_title", "onceOnly": true, "completionTags": [{"tag": "t"}]},
+            {"id": "b", "titleLocKey": "@next_title",
+                "prerequisites": {"completedContractTags": {"tags": ["t"], "requiredCountValue": 1}}},
+        ]});
+        let table = reputation(&all, "t-1", &[], "").terms;
+        let start = |title: &str| {
+            versekit_core::injection::terms::entry_for(&table, title)
+                .and_then(|entry| entry.iter().find(|(name, _)| name == versekit_core::injection::terms::STARTER))
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!((start("intro_title"), start("next_title")), (Some(Value::int(1)), None));
     }
 
     #[test]

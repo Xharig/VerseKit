@@ -46,9 +46,9 @@ pub struct Process {
 }
 
 /// The levels of a line of the terminal: yield and costs high, moderate or low (low costs are the largest
-/// advantage), the speed onto four levels. The game holds two wordings: the slowest or very low 0, slow, very slow
-/// or low 1, slightly slow or moderate 2, slightly fast, faster or high 3. The parts are found by their last word, in any order; `None` for a
-/// line that does not have exactly these three.
+/// advantage), the speed on the nine levels of the game from 0 (slowest) to 8 (fastest). The wording that names the
+/// speed by its size falls on the same scale: very low 0, low 2, moderate 4, high 6. The parts are found by their
+/// last word, in any order; `None` for a line that does not have exactly these three.
 pub fn levels_of(details: &str) -> Option<[u8; 3]> {
     let parts: Vec<String> = details.split("//").map(|part| part.trim().to_ascii_lowercase()).collect();
     if parts.len() != 3 {
@@ -72,9 +72,14 @@ pub fn levels_of(details: &str) -> Option<[u8; 3]> {
     let mut rest = parts.iter().filter(|part| !part.ends_with("yield") && !part.ends_with("cost"));
     let speed = match rest.next()?.trim_end_matches(" speed") {
         "slowest" | "very low" => 0,
-        "very slow" | "slow" | "low" => 1,
-        "slightly slow" | "moderate" => 2,
-        "slightly fast" | "fast" | "very fast" | "fastest" | "high" => 3,
+        "very slow" => 1,
+        "slow" | "low" => 2,
+        "slightly slow" => 3,
+        "moderate" => 4,
+        "slightly fast" => 5,
+        "fast" | "high" => 6,
+        "very fast" => 7,
+        "fastest" => 8,
         _ => return None,
     };
     rest.next().is_none().then_some([gain, speed, cost])

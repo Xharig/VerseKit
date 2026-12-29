@@ -320,59 +320,6 @@ pub fn colour_key(ctx: &Ctx, name: &str, colours: &[&str], chosen: usize, word: 
     key(&(head(name) + &dots + &text(72.0, 130.0, fit(word, 112.0, 18.0), W, word, "middle")), &ctx.g, GROUND)
 }
 
-fn ekg(x: f64) -> f64 {
-    let x = ((x % 36.0) + 36.0) % 36.0;
-    if x < 12.0 {
-        0.0
-    } else if x < 14.0 {
-        -5.0
-    } else if x < 16.0 {
-        3.0
-    } else if x < 18.0 {
-        -30.0
-    } else if x < 20.0 {
-        16.0
-    } else if x < 22.0 {
-        0.0
-    } else if x < 27.0 {
-        -7.0
-    } else {
-        0.0
-    }
-}
-
-/// `puls`: the pulse with its running curve.
-pub fn pulse_key(ctx: &Ctx, v: f64) -> String {
-    let s = v / 60.0;
-    let mut p = String::new();
-    let mut x = 14.0;
-    while x <= 130.0 {
-        let _ = write!(
-            p,
-            "{}{} {}",
-            if p.is_empty() { "M" } else { "L" },
-            num(x),
-            num(112.0 + ekg(x * 0.9 + ctx.t * s * 3.2) * 0.72)
-        );
-        x += 2.0;
-    }
-    let f = if v > 120.0 {
-        R
-    } else if v > 95.0 {
-        O
-    } else {
-        &ctx.g
-    };
-    let ink = if f == ctx.g { W } else { f };
-    key(
-        &(head("Puls")
-            + &text(72.0, 76.0, 42.0, ink, &num(v), "middle")
-            + &format!(r#"<path d="{p}" fill="none" stroke="{f}" stroke-width="4" stroke-linejoin="round"/>"#)),
-        f,
-        GROUND,
-    )
-}
-
 /// `skala`: a number (`36,5°`) with a colour scale and a mark at `share` (0 to 1) of it.
 pub fn scale_key(ctx: &Ctx, name: &str, shown: &str, share: f64) -> String {
     let x = 20.0 + 104.0 * share.clamp(0.0, 1.0);
@@ -638,6 +585,7 @@ pub enum QuantumPhase {
 }
 
 /// `quant`: the quantum key; `v` is the progress of the phase (0 to 1), `label` the word or the time inside the ring.
+/// The ring fills while the drive charges and aligns, and runs empty with the time left on the way and while it cools.
 pub fn quantum_key(ctx: &Ctx, phase: QuantumPhase, v: f64, label: &str, name: &str) -> String {
     use QuantumPhase::*;
     let g = &ctx.g;
@@ -661,7 +609,7 @@ pub fn quantum_key(ctx: &Ctx, phase: QuantumPhase, v: f64, label: &str, name: &s
         );
     }
     let part = match phase {
-        Cooling => 1.0 - v,
+        Travelling | Arriving | Cooling => 1.0 - v,
         Off => 0.0,
         _ => v,
     };
@@ -725,6 +673,8 @@ pub fn png(svg: &str, main: &str, width: u32, height: u32) -> Vec<u8> {
 }
 
 pub mod dials;
+mod pulse;
+pub use pulse::{Beats, pulse_key};
 
 #[cfg(test)]
 pub(crate) mod tests;

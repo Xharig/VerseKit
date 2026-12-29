@@ -100,6 +100,9 @@ s_sc_ort_sc_n
 s_af_sp_auec
 s_af_sp_region
 
+# The mark of a starter contract: "Start" in both languages.
+s_af_start
+
 # Categories of the crafting terminal and a button that the game writes the same in both languages.
 s_fb_kat_utility
 s_fb_un_undersuits

@@ -44,6 +44,7 @@ use crate::fields::{
     text,
 };
 use crate::location_targets::{Bodies, Place};
+use crate::starters::Gate;
 use crate::{Localization, Source, SourceKind, Text};
 
 /// The records sources are read from.
@@ -351,6 +352,77 @@ pub(crate) fn shown_keys(
         }
     }
     found
+}
+
+/// What the rule of the starter contracts ([`crate::starters`]) needs of every released contract entry of every
+/// generator: the completed contract tags its prerequisites ask for and shut it out with, the tags its completion
+/// grants, and whether it is done only once.
+pub(crate) fn gates(trees: &mut Trees<'_, '_>, generators: &[Guid]) -> Vec<Gate> {
+    let mut found = Vec::new();
+    for &guid in generators {
+        let Some(tree) = trees.get(guid) else { continue };
+        for handler in structs(Some(tree.root()), "generators").filter(|handler| is_released(handler)) {
+            for list in CONTRACT_LISTS {
+                for contract in structs(Some(handler), list).filter(|contract| is_released(contract)) {
+                    let Some(id) = identity(contract) else { continue };
+                    let broker = trees.follow(Some(contract), "missionBrokerEntry");
+                    if broker.as_deref().is_some_and(|entry| !is_released(entry.root())) {
+                        continue;
+                    }
+                    for sub in std::iter::once(None).chain(structs(Some(contract), "subContracts").map(Some)) {
+                        let sub_id = match sub {
+                            Some(sub) => match identity(sub) {
+                                Some(sub_id) => Some(sub_id),
+                                None => continue,
+                            },
+                            None => None,
+                        };
+                        let sub_text = sub_id.map(|sub| sub.to_string());
+                        let key = entry_key(&id.to_string(), sub_text.as_deref());
+                        found.push(gate(key, handler, contract, sub));
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn gate(key: String, handler: &StructValue<'_>, contract: &StructValue<'_>, sub: Option<&StructValue<'_>>) -> Gate {
+    let mut gate = Gate { key, ..Gate::default() };
+    let tags = |list: Option<&StructValue<'_>>| -> Vec<String> {
+        elements(list, "tags").iter().filter_map(link).map(|tag| tag.to_string()).collect()
+    };
+    for asked in prerequisites(handler, contract, sub)
+        .into_iter()
+        .filter(|p| p.type_name() == "ContractPrerequisite_CompletedContractTags")
+    {
+        let count = integer(Some(asked), "requiredCountValue").unwrap_or(1);
+        let needed = tags(structure(Some(asked), "requiredCompletedContractTags"));
+        gate.needs.extend(needed.into_iter().map(|tag| (tag, count)));
+        gate.bars.extend(tags(structure(Some(asked), "excludedCompletedContractTags")));
+    }
+    // The results of the sub contract when it states any, else those of the contract ([`amounts_of`]).
+    let block = sub
+        .and_then(|sub| structure(Some(sub), "contractResults"))
+        .filter(|block| !elements(Some(block), "contractResults").is_empty())
+        .or_else(|| structure(Some(contract), "contractResults"));
+    // A result of completion tags with no flag set at all states no outcome of its own and counts, like one for
+    // success; the game data mark the tags of the intro to hauling in Pyro that way.
+    let stated = |result: &StructValue<'_>| {
+        elements(Some(result), "missionResults").iter().any(|flag| matches!(flag, Value::Bool(true)))
+    };
+    for result in structs(block, "contractResults")
+        .filter(|result| result.type_name() == "ContractResult_CompletionTags")
+        .filter(|result| succeeds(result) || !stated(result))
+    {
+        let granted = structs(Some(result), "completionTags").filter_map(|tag| reference(Some(tag), "tag"));
+        gate.grants.extend(granted.map(|tag| tag.to_string()));
+    }
+    gate.once = layered_bool(&layers(handler, contract, sub), "OnceOnly")
+        .or_else(|| boolean(structure(Some(handler), "defaultAvailability"), "onceOnly"))
+        .unwrap_or(false);
+    gate
 }
 
 /// The amount of every reputation gain of every contract entry (by [`entry_key`]), read from the reward record each

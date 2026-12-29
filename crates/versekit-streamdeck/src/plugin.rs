@@ -295,6 +295,8 @@ pub struct Plugin {
     epoch: Instant,
     /// The last readings of the values a trace key shows, by the key of the telemetry.
     series: HashMap<String, std::collections::VecDeque<f32>>,
+    /// The counted heartbeats of the values a heart curve shows, by the key of the telemetry.
+    beats: HashMap<String, crate::draft::Beats>,
     /// The longest time left seen of the quantum jump under way, in seconds; `None` outside a jump.
     quantum_total: Option<f64>,
     /// The time left of the quantum jump as it was last seen; `None` while none is under way.
@@ -686,6 +688,7 @@ impl Plugin {
             unlinked: Vec::new(),
             epoch: Instant::now(),
             series: HashMap::new(),
+            beats: HashMap::new(),
             quantum_total: None,
             quantum_left: None,
             quantum_arrived: None,

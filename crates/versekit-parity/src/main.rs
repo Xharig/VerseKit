@@ -648,7 +648,7 @@ fn main() -> ExitCode {
         [cmd, channel, out] if cmd == "auszug" => extract::run(channel, out),
         [cmd, folder, out] if cmd == "rahmen" => rahmen::run(folder, out),
         [cmd, channel, filter, out] if cmd == "katalogteil" => extract::part(channel, filter, out),
-        [cmd, catalog, stored] if cmd == "rufstufen" => ruf::ranks(catalog, stored),
+        [cmd, catalog, contracts, stored] if cmd == "rufstufen" => ruf::ranks(catalog, contracts, stored),
         [cmd, folder, merged, stored] if cmd == "auftragsruf" => ruf::contracts(folder, merged, stored),
         [cmd, folder, merged, rest @ ..] if cmd == "regionen" && rest.iter().all(|a| a == "--alle") => {
             regionen::run(folder, merged, !rest.is_empty())
@@ -717,7 +717,7 @@ fn main() -> ExitCode {
                   versekit-parity auszug <kanalordner|p4k-kopie> <ausgabeordner>\n       \
                   versekit-parity rahmen <auszug> <ausgabe.json>\n       \
                   versekit-parity katalogteil <kanalordner|p4k-kopie> <filter> <datei>\n       \
-                  versekit-parity rufstufen <reputation.json> <rufstufen.json>\n       \
+                  versekit-parity rufstufen <reputation.json> <contracts.json> <rufstufen.json>\n       \
                   versekit-parity auftragsruf <auszug> <merged.json> <auftragsruf.json>\n       \
          versekit-parity regionen <auszug> <merged.json> [--alle]\n       \
                   versekit-parity auftraege_vollstaendig <auszug> <merged.json> [--weglassen <titel>]\n       \

@@ -21,17 +21,22 @@
 //!
 //! The levels of the methods come from the game data where the reading of the values kept them ([`Methods`],
 //! [`GAME_FILE`], read from the line the terminal shows below each method); otherwise from the table written down
-//! by hand ([`METHODS`]), which holds the levels of the game data of 4.10.3 (the same as those of 4.10.2) and is
-//! only the fallback: a file of the game data that fits always takes its place. A bigger level is better for the player on every axis, also for the costs (3 is "low
-//! costs").
+//! by hand ([`METHODS`]), which is only the fallback: a file of the game data that fits always takes its place.
+//! A bigger level is better for the player on every axis, also for the costs (3 is "low costs"). Yield and costs
+//! have the levels 1 to 3; the speed has the nine of the game, from 0 (slowest) to [`FASTEST`].
 
 use crate::jsonio::Value;
 use crate::mining_data::MiningData;
 use crate::stock_data::lower;
 
 /// The game version the levels of the table were read in, and when; the page names them while it shows the table.
-pub const PATCH: &str = "4.10";
-pub const READ_ON: &str = "2026-11-22";
+pub const PATCH: &str = "5.0";
+pub const READ_ON: &str = "2026-12-29";
+
+/// The highest speed level: fastest.
+pub const FASTEST: u8 = 8;
+/// The highest speed level that still counts as slow (slowest, very slow, slow).
+pub const LAST_SLOW_SPEED: u8 = 2;
 
 /// The three axes, in the order of the choice on the page.
 pub const AXES: [&str; 3] = ["ertrag", "kosten", "tempo"];
@@ -39,15 +44,15 @@ pub const AXES: [&str; 3] = ["ertrag", "kosten", "tempo"];
 /// Per method: the key, the name in the game (English in both languages: the terminal shows it so), and the
 /// levels of yield, speed and cost advantage.
 pub const METHODS: [(&str, &str, [u8; 3]); 9] = [
-    ("pyrometric", "Pyrometric Chromalysis", [3, 3, 1]),
-    ("gaskin", "Gaskin Process", [2, 3, 1]),
+    ("pyrometric", "Pyrometric Chromalysis", [3, 5, 1]),
+    ("gaskin", "Gaskin Process", [2, 6, 1]),
     ("dinyx", "Dinyx Solventation", [3, 0, 3]),
     ("ferron", "Ferron Exchange", [3, 1, 2]),
-    ("kazen", "Kazen Winnowing", [1, 2, 3]),
-    ("thermonatic", "Thermonatic Deposition", [2, 1, 3]),
-    ("electro", "Electrostarolysis", [2, 2, 2]),
-    ("cormack", "Cormack Method", [1, 3, 2]),
-    ("xcr", "XCR Reaction", [1, 3, 1]),
+    ("kazen", "Kazen Winnowing", [1, 3, 3]),
+    ("thermonatic", "Thermonatic Deposition", [2, 2, 3]),
+    ("electro", "Electrostarolysis", [2, 4, 2]),
+    ("cormack", "Cormack Method", [1, 7, 2]),
+    ("xcr", "XCR Reaction", [1, 8, 1]),
 ];
 
 /// Where an axis stands in the levels.
@@ -67,8 +72,23 @@ pub fn name(key: &str) -> &'static str {
 
 /// The file the levels read from the game data are kept in, beside the cache of the values.
 pub const GAME_FILE: &str = "raffinerie-verfahren-spieldaten.json";
-/// The version of the layout of [`GAME_FILE`].
-pub const GAME_FORMAT: i64 = 1;
+/// The version of the layout of [`GAME_FILE`] and of the scale of its levels.
+pub const GAME_FORMAT: i64 = 2;
+
+/// Whether `text` is a [`GAME_FILE`] of an earlier [`GAME_FORMAT`].
+fn is_older_format(text: &str) -> bool {
+    let format = crate::jsonio::loads(text).ok().and_then(|read| match read.get("format") {
+        Some(Value::Int(digits)) => digits.parse::<i64>().ok(),
+        _ => None,
+    });
+    format.is_some_and(|format| format < GAME_FORMAT)
+}
+
+/// Whether `file` holds a [`GAME_FILE`] of an earlier [`GAME_FORMAT`]: the reading of the game data is due to write
+/// it again.
+pub fn game_file_outdated(file: &str) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| is_older_format(&text))
+}
 
 /// Where the levels of the methods come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +114,7 @@ impl Methods {
     }
 
     /// The levels of [`GAME_FILE`] as written by the reading of the game data. Every one of the nine methods of the
-    /// table has to be there once, by its name in the game, with yield and costs 1 to 3 and speed 0 to 3.
+    /// table has to be there once, by its name in the game, with yield and costs 1 to 3 and speed 0 to [`FASTEST`].
     ///
     /// # Errors
     ///
@@ -113,11 +133,12 @@ impl Methods {
             let Some(at) = METHODS.iter().position(|(_, known, _)| known.eq_ignore_ascii_case(name.trim())) else {
                 return Err(format!("unknown method {name:?}"));
             };
-            let number = |axis: &str, lowest: u8| match entry.get(axis) {
-                Some(Value::Int(digits)) => digits.parse::<u8>().ok().filter(|n| (lowest..=3).contains(n)),
+            let number = |axis: &str, lowest: u8, highest: u8| match entry.get(axis) {
+                Some(Value::Int(digits)) => digits.parse::<u8>().ok().filter(|n| (lowest..=highest).contains(n)),
                 _ => None,
             };
-            let (Some(gain), Some(speed), Some(cost)) = (number("ertrag", 1), number("tempo", 0), number("kosten", 1))
+            let (Some(gain), Some(speed), Some(cost)) =
+                (number("ertrag", 1, 3), number("tempo", 0, FASTEST), number("kosten", 1, 3))
             else {
                 return Err(format!("levels of {name:?} out of range"));
             };
@@ -132,10 +153,13 @@ impl Methods {
         Ok(Methods { levels: complete, origin: Origin::Game { build, channel } })
     }
 
-    /// The levels of the game data kept in `file`; `None` when there is no such file, or it does not fit (then the
-    /// error log says why).
+    /// The levels of the game data kept in `file`; `None` when there is no such file, it is of an earlier
+    /// [`GAME_FORMAT`], or it does not fit (only then the error log says why).
     pub fn from_game_file(file: &str) -> Option<Methods> {
         let text = std::fs::read_to_string(file).ok()?;
+        if is_older_format(&text) {
+            return None;
+        }
         match Methods::from_game_text(&text) {
             Ok(methods) => Some(methods),
             Err(error) => {
@@ -460,8 +484,10 @@ mod tests {
             all,
             ["dinyx", "ferron", "pyrometric", "thermonatic", "electro", "gaskin", "kazen", "cormack", "xcr"]
         );
-        assert_eq!(recommend(Some("tempo"), None).0, "pyrometric");
-        assert_eq!(recommend(Some("tempo"), Some("kosten")).0, "cormack");
+        assert_eq!(recommend(Some("tempo"), None).0, "xcr");
+        assert_eq!(recommend(Some("tempo"), Some("kosten")).0, "xcr");
+        assert_eq!(recommend(Some("ertrag"), Some("kosten")).0, "dinyx");
+        assert_eq!(recommend(Some("ertrag"), Some("tempo")).0, "pyrometric");
         assert_eq!(recommend(Some("kosten"), Some("tempo")).0, "kazen");
         // A second axis equal to the first adds nothing; "then" alone leads.
         assert_eq!(recommend(Some("tempo"), Some("tempo")), recommend(Some("tempo"), None));
@@ -482,7 +508,16 @@ mod tests {
 
     #[test]
     fn a_method_beaten_on_every_axis_is_named_with_the_one_that_beats_it() {
-        assert_eq!(dominated(), [("gaskin", "pyrometric"), ("xcr", "pyrometric")]);
+        // Every method of the game is the best at something: none is beaten.
+        assert_eq!(dominated(), []);
+        // With the speed of Gaskin and XCR lowered to that of Pyrometric both are beaten by it.
+        let mut equal = Methods::table();
+        for (key, levels) in &mut equal.levels {
+            if matches!(*key, "gaskin" | "xcr") {
+                levels[1] = level("pyrometric", "tempo");
+            }
+        }
+        assert_eq!(equal.dominated(), [("gaskin", "pyrometric"), ("xcr", "pyrometric")]);
         // Yield and costs make nine different cells: every pair names one method.
         let mut cells: Vec<(u8, u8)> =
             METHODS.iter().map(|(k, _, _)| (level(k, "ertrag"), level(k, "kosten"))).collect();
@@ -568,27 +603,30 @@ mod tests {
                 format!(r#"{{"name": "{name}", "ertrag": {gain}, "tempo": {speed}, "kosten": {cost}}}"#)
             })
             .collect();
-        format!(r#"{{"format": 1, "build": "4.10.2-LIVE.1", "kanal": "PTU", "verfahren": [{}]}}"#, entries.join(", "))
+        format!(
+            r#"{{"format": {GAME_FORMAT}, "build": "4.10.2-LIVE.1", "kanal": "PTU", "verfahren": [{}]}}"#,
+            entries.join(", ")
+        )
     }
 
     fn table_levels() -> Vec<(&'static str, [u8; 3])> {
         METHODS.iter().map(|(_, name, levels)| (*name, *levels)).collect()
     }
 
-    /// The table is the fallback and must say what the game data say: the levels of the game data of 4.10.3 (LIVE,
-    /// build 13220821), read from the terminal text of every method, the same as those of 4.10.2.
+    /// The table is the fallback and must say what the game data say: the levels of the terminal text of every
+    /// method in the game data of LIVE.
     #[test]
-    fn the_table_holds_the_levels_of_the_game_data_of_4_10_3() {
+    fn the_table_holds_the_levels_of_the_game_data() {
         let game: [(&str, [u8; 3]); 9] = [
-            ("Pyrometric Chromalysis", [3, 3, 1]),
-            ("Gaskin Process", [2, 3, 1]),
+            ("Pyrometric Chromalysis", [3, 5, 1]),
+            ("Gaskin Process", [2, 6, 1]),
             ("Dinyx Solventation", [3, 0, 3]),
             ("Ferron Exchange", [3, 1, 2]),
-            ("Kazen Winnowing", [1, 2, 3]),
-            ("Thermonatic Deposition", [2, 1, 3]),
-            ("Electrostarolysis", [2, 2, 2]),
-            ("Cormack Method", [1, 3, 2]),
-            ("XCR Reaction", [1, 3, 1]),
+            ("Kazen Winnowing", [1, 3, 3]),
+            ("Thermonatic Deposition", [2, 2, 3]),
+            ("Electrostarolysis", [2, 4, 2]),
+            ("Cormack Method", [1, 7, 2]),
+            ("XCR Reaction", [1, 8, 1]),
         ];
         assert_eq!(table_levels(), game);
         let read = Methods::from_game_text(&game_text(&game)).expect("all nine");
@@ -630,7 +668,7 @@ mod tests {
         let mut unknown = all.clone();
         unknown[0].0 = "Quantum Folding";
         assert!(Methods::from_game_text(&game_text(&unknown)).unwrap_err().contains("unknown"));
-        for wrong in [[0, 3, 1], [3, 4, 1], [3, 3, 0], [3, 3, 4]] {
+        for wrong in [[0, 3, 1], [3, 9, 1], [3, 3, 0], [3, 3, 4], [4, 3, 1]] {
             let mut levels = all.clone();
             levels[0].1 = wrong;
             assert!(Methods::from_game_text(&game_text(&levels)).is_err(), "{wrong:?}");
@@ -638,8 +676,14 @@ mod tests {
         let mut speed_zero = all.clone();
         speed_zero[0].1 = [3, 0, 1];
         assert!(Methods::from_game_text(&game_text(&speed_zero)).is_ok(), "the slowest speed is 0");
-        let other_layout = game_text(&all).replace(r#""format": 1"#, r#""format": 2"#);
-        assert!(Methods::from_game_text(&other_layout).is_err());
+        let mut fastest = all.clone();
+        fastest[0].1 = [3, FASTEST, 1];
+        assert!(Methods::from_game_text(&game_text(&fastest)).is_ok(), "the fastest speed is {FASTEST}");
+        for other in [GAME_FORMAT - 1, GAME_FORMAT + 1] {
+            let text =
+                game_text(&all).replace(&format!(r#""format": {GAME_FORMAT}"#), &format!(r#""format": {other}"#));
+            assert_eq!(Methods::from_game_text(&text), Err("another layout".to_string()), "{other}");
+        }
         assert!(Methods::from_game_text("{kaputt").is_err());
         let dir = crate::testdir::Dir::new("raffinerie-spieldaten");
         let file = dir.path().join(GAME_FILE).to_string_lossy().into_owned();
@@ -648,5 +692,29 @@ mod tests {
         assert_eq!(Methods::from_game_file(&file), None, "a broken file");
         std::fs::write(&file, game_text(&all)).unwrap();
         assert!(Methods::from_game_file(&file).is_some_and(|m| m.differing_from_table().is_empty()));
+        assert!(!game_file_outdated(&file), "a file of this format");
+    }
+
+    /// A file of the format with four speeds is left aside without an entry in the error log and is due to be
+    /// written again; a broken or a newer one is not called outdated.
+    #[test]
+    fn a_file_of_the_earlier_format_is_dropped_without_a_report() {
+        let dir = crate::testdir::Dir::new("raffinerie-altdatei");
+        let file = dir.path().join(GAME_FILE).to_string_lossy().into_owned();
+        assert!(!game_file_outdated(&file), "no file");
+        let old = game_text(&table_levels()).replace(&format!(r#""format": {GAME_FORMAT}"#), r#""format": 1"#);
+        std::fs::write(&file, &old).unwrap();
+        let (read, said) = crate::errors::captured(|| Methods::from_game_file(&file));
+        assert_eq!(read, None, "the table takes its place");
+        assert!(said.is_empty(), "{said:?}");
+        assert!(game_file_outdated(&file));
+        let newer = old.replace(r#""format": 1"#, &format!(r#""format": {}"#, GAME_FORMAT + 1));
+        for other in ["{kaputt".to_string(), newer] {
+            std::fs::write(&file, &other).unwrap();
+            let (read, said) = crate::errors::captured(|| Methods::from_game_file(&file));
+            assert_eq!(read, None);
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(!game_file_outdated(&file), "{other}");
+        }
     }
 }

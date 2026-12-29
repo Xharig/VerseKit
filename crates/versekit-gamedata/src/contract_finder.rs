@@ -28,6 +28,7 @@ use std::time::SystemTime;
 
 use versekit_core::contract_enemies as enemies;
 use versekit_core::contract_rewards::Rewards;
+use versekit_core::injection::extra_rank::{self, ExtraRank};
 use versekit_core::injection::reputation::{self, key};
 use versekit_core::injection::terms::{self, GIVER, LADDER, Waits};
 use versekit_core::injection::{self, form};
@@ -84,6 +85,10 @@ pub struct Contract {
     pub rank_max: Option<Rank>,
     /// A rank it asks for that nobody can reach any more.
     pub rank_gone: Option<String>,
+    /// Ranks it asks for on top of [`Contract::rank`], with a guild or on another scale.
+    pub also: Vec<ExtraRank>,
+    /// For a starter contract the number of titles it opens ([`terms::STARTER`]).
+    pub starts: Option<u32>,
     /// The reputation scale its ranks are on, by the id of the scale.
     pub ladder: Option<String>,
     /// The blueprints it can award, by name; `None` without a catalog.
@@ -640,6 +645,11 @@ pub fn contracts(
                 rank_gone: entry
                     .and_then(|e| text(e, terms::RANK_GONE))
                     .map(|gone| terms::rank_name(&gone).unwrap_or_default().to_string()),
+                also: entry.map(|e| extra_rank::read(field(e, extra_rank::FIELD))).unwrap_or_default(),
+                starts: entry.and_then(|e| match field(e, terms::STARTER) {
+                    Some(Value::Int(number)) => number.parse().ok(),
+                    _ => None,
+                }),
                 blueprints: blueprints.as_ref().map(|all| {
                     let mut names = all.get(&title_key).map(|names| (*names).clone()).unwrap_or_default();
                     names.sort_by_key(|name| name.to_lowercase());
@@ -701,6 +711,8 @@ pub struct View {
     pub missing: bool,
     /// Only the contracts that can be shared.
     pub shareable: bool,
+    /// Only the starter contracts ([`Contract::starts`]).
+    pub starters: bool,
     /// Only the contracts this game version brought ([`Contract::new_in`]).
     pub patch: Option<String>,
     pub sort: Column,
@@ -762,6 +774,7 @@ pub fn passes(contract: &Contract, view: &View, have: &HashSet<String>) -> bool 
         && (!view.with_blueprint || !contract.blueprints_in(system).is_empty())
         && (!view.missing || contract.blueprints_in(system).iter().any(|name| !owns(have, name)))
         && (!view.shareable || contract.shareable == Some(true))
+        && (!view.starters || contract.starts.is_some())
         && view.patch.as_ref().is_none_or(|patch| contract.new_in.as_ref() == Some(patch))
 }
 

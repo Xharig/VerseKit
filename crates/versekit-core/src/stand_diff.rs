@@ -353,8 +353,20 @@ fn merge_forms(diffs: Vec<FieldDiff>) -> Vec<FieldDiff> {
 
 /// The shapes of the paths each side has, when two readers are compared.
 struct Common<'a> {
+    area: &'a str,
     old: &'a HashSet<String>,
     new: &'a HashSet<String>,
+}
+
+/// Fields a later reader reads from data that were there before, by the beginning of the area and the field: an older
+/// stand lacks them, and that is no news.
+const ADDED_BY_READER: [(&str, &str); 3] =
+    [("auftragsruf.", "start"), ("auftragsruf.", "zweitruf"), ("katalog.", "zweitruf")];
+
+fn added_by_reader(area: &str, path: &str) -> bool {
+    ADDED_BY_READER
+        .iter()
+        .any(|(begins, field)| area.starts_with(begins) && path.split(['.', '[']).any(|part| part == *field))
 }
 
 /// Two texts that differ only in their writing, as a raw name and a readable one of the same thing do
@@ -385,6 +397,9 @@ fn diff_entry(old: &Entry, new: &Entry, common: Option<&Common>, notes: &mut Vec
             let shape = shape_of(&d.path);
             let only_old = d.new.is_none() && !common.new.contains(&shape);
             let only_new = d.old.is_none() && !common.old.contains(&shape);
+            if only_new && added_by_reader(common.area, &d.path) {
+                return false;
+            }
             if only_old || only_new {
                 notes.push(shape);
             }
@@ -510,7 +525,7 @@ fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Optio
         }
     }
     let shapes = reader_changed.then(|| (shapes_of(old), shapes_of(new)));
-    let common = shapes.as_ref().map(|(old, new)| Common { old, new });
+    let common = shapes.as_ref().map(|(old, new)| Common { area: name, old, new });
     let mut changed: Vec<(String, Vec<FieldDiff>)> = Vec::new();
     let mut notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut touched = 0usize;

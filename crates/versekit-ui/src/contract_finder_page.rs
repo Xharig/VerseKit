@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use egui::{RichText, Ui};
 use versekit_core::blueprints::{Wait, wait_of};
 use versekit_core::contract_rewards::marked;
+use versekit_core::injection::extra_rank;
 use versekit_core::injection::terms::{self, Waits};
 use versekit_core::injection::texts::words_for;
 use versekit_core::language::{self, Arg, t, tf};
@@ -166,9 +167,11 @@ impl ContractFinderState {
                 .split_inclusive(char::is_whitespace)
                 .map(|w| widgets::one_line_width(ui, prominent(ui, w), egui::TextStyle::Body))
                 .fold(0.0, f32::max);
+            // The ranks asked for beside it wrap: the longest word of them counts.
+            let also = extra_rank::shown(&contract.also).iter().map(|text| word(text)).fold(0.0, f32::max);
             let cells = [
                 contract.title.as_deref().map_or(0.0, word),
-                rank.max(rank_reputation(contract).map_or(0.0, |text| line(&text, false))),
+                rank.max(rank_reputation(contract).map_or(0.0, |text| line(&text, false))).max(also),
                 line(&gain_cell(contract), false),
                 line(&reward_cell(contract), false),
                 line(&wait.0, false).max(wait.1.as_deref().map_or(0.0, |second| line(second, false))),
@@ -293,6 +296,7 @@ impl ContractFinderState {
             || view.with_blueprint
             || view.missing
             || view.shareable
+            || view.starters
             || view.patch.is_some()
     }
 
@@ -395,6 +399,8 @@ fn sample_finder() -> Finder {
             rank: rank("Contractor", 2200),
             rank_max: rank("Elite Contractor", 95250),
             rank_gone: None,
+            also: Vec::new(),
+            starts: Some(48),
             blueprints: Some(vec!["Halcyon Rifle".into(), "Halcyon Rifle Magazine".into()]),
             enemies: Some(sample_enemies()),
             new_in: Some("5.0.0".into()),
@@ -807,6 +813,9 @@ fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut ContractFinderState, stock:
         if row.checkbox(&mut state.view.shareable, t("s_af_nur_teilbar")).changed() {
             state.rearrange();
         }
+        if row.checkbox(&mut state.view.starters, t("s_af_nur_start")).changed() {
+            state.rearrange();
+        }
     });
     if state.view.rank.is_some() {
         let none = HashSet::new();
@@ -913,23 +922,28 @@ fn row(ui: &mut Ui, look: &Look, contract: &Contract, open: bool, least: &[f32])
                     parts.push(t("s_af_teilbar"));
                 }
                 let under = egui::Label::new(sub(scheme, parts.join(" · "))).wrap();
-                match contract.new_in.as_deref().filter(|version| look.latest == Some(*version)) {
-                    // The mark of the contracts of the newest patch: a colour and the word.
-                    Some(version) => {
-                        cell.horizontal_wrapped(|line| {
+                let new = contract.new_in.as_deref().filter(|version| look.latest == Some(*version));
+                if new.is_none() && contract.starts.is_none() {
+                    cell.add(under);
+                } else {
+                    cell.horizontal_wrapped(|line| {
+                        // The marks of the newest patch and of a starter contract: a colour and a word each.
+                        if let Some(version) = new {
                             let hover = tf("s_af_neu_hover", &[("version", Arg::from(version))]);
                             widgets::badge(line, scheme, scheme.blue, &t("s_af_neu")).on_hover_text(hover);
-                            line.add(under);
-                        });
-                    }
-                    None => {
-                        cell.add(under);
-                    }
+                        }
+                        if let Some(n) = contract.starts {
+                            let hover = format!("{}: {}", t("s_af_start_wort"), opens(n));
+                            widgets::badge(line, scheme, scheme.accent, &t("s_af_start")).on_hover_text(hover);
+                        }
+                        line.add(under);
+                    });
                 }
             }
             1 => {
                 let reputation = rank_reputation(contract);
-                if reputation.is_none() {
+                let also = extra_rank::shown(&contract.also);
+                if reputation.is_none() && also.is_empty() {
                     middle(cell, body);
                 }
                 let tip = contract.rank.as_ref().map(|rank| rank_range(rank, contract.rank_max.as_ref()));
@@ -942,6 +956,11 @@ fn row(ui: &mut Ui, look: &Look, contract: &Contract, open: bool, least: &[f32])
                     if let Some(tip) = &tip {
                         shown.on_hover_text(tip);
                     }
+                }
+                // A rank asked for beside it stands with it, so no row looks open to a rank alone.
+                for extra in also {
+                    let text = RichText::new(format!("+ {extra}")).color(color(scheme.gold));
+                    cell.add(egui::Label::new(text).wrap()).on_hover_text(t("s_af_zweitruf"));
                 }
             }
             2 => {
@@ -1056,10 +1075,18 @@ fn split_fact(line: &str) -> (String, String) {
     (label.to_string(), value.to_string())
 }
 
+/// What a starter contract opens, in words.
+fn opens(n: u32) -> String {
+    if n == 1 { t("s_af_start_frei_eins") } else { tf("s_af_start_frei", &[("n", Arg::Text(count(i64::from(n))))]) }
+}
+
 /// The facts of a contract, in the order they stand.
 fn facts(look: &Look, contract: &Contract) -> Vec<(String, Fact)> {
     let mut facts: Vec<(String, Fact)> = Vec::new();
     let words_of = |text: String| Fact::Words(text, None);
+    if let Some(n) = contract.starts {
+        facts.push((t("s_af_start_wort"), words_of(opens(n))));
+    }
     if let Some(accept) = &contract.accept {
         facts.push((t("s_af_annehmen_in"), Fact::Places(accept.clone())));
     }
@@ -1084,6 +1111,9 @@ fn facts(look: &Look, contract: &Contract) -> Vec<(String, Fact)> {
         (None, None) => words_of(unstated()),
     };
     facts.push((t("s_af_rang"), rank));
+    if !contract.also.is_empty() {
+        facts.push((t("s_af_zweitruf"), Fact::Rank(extra_rank::shown(&contract.also).join("\n"))));
+    }
     let gains = contract.gains.iter().map(gain_text).collect::<Vec<_>>().join(", ");
     facts.push((t("s_af_ruf_gewinn"), words_of(if gains.is_empty() { unstated() } else { gains })));
     let reward = match contract.reward {

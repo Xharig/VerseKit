@@ -433,10 +433,11 @@ impl Plugin {
             },
             Some("tm_c_q_reise") => {
                 let remaining = streamdeck::telemetry_number(state, "quantum_ankunft");
-                // How far the jump is: the time left against the longest time left seen since it began.
+                // How far the jump is: the time left against the longest time left seen since it began. Without a time
+                // the ring stays empty.
                 let progress = match (remaining, self.quantum_total) {
                     (Some(left), Some(total)) if total > 0.0 => (1.0 - left / total).clamp(0.0, 1.0) as f32,
-                    _ => 0.0,
+                    _ => 1.0,
                 };
                 QuantumLook {
                     phase: if remaining.is_some_and(|left| left <= 15.0) {
@@ -634,6 +635,9 @@ impl Plugin {
         if face == Face::Trace {
             look.series = self.trace_of(id);
         }
+        if face == Face::Pulse {
+            look.beats = self.beats.get(id).cloned();
+        }
         if face == Face::Boost {
             look.boost = boost_phase(state);
             look.level = if look.boost == BoostPhase::Critical { Level::Critical } else { Level::Plain };
@@ -683,7 +687,31 @@ impl Plugin {
                 series.pop_front();
             }
         }
+        self.count_beats();
         self.note_dials();
+    }
+
+    /// Notes the pulse of every value a heart curve may show, so that its beats run on through a change.
+    fn count_beats(&mut self) {
+        let Some(state) = (if self.missing.is_none() { &self.state } else { &self.own_state }).as_ref() else { return };
+        let mut ids: std::collections::BTreeSet<String> = self
+            .keys
+            .values()
+            .filter(|k| k.action == Action::Telemetry && k.settings[SETTING_FACE].as_str() == Some("herz"))
+            .filter_map(|k| k.settings[streamdeck::SETTING_VALUE].as_str().map(str::to_string))
+            .collect();
+        ids.insert("puls".to_string());
+        let read: Vec<(String, f64)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let (text, _) = streamdeck::telemetry_of(state, &id)?;
+                Some((id, crate::paint::value_key::number_of(&text)?))
+            })
+            .collect();
+        let now = self.moment() / 10.0;
+        for (id, pulse) in read {
+            self.beats.entry(id).or_insert_with(|| crate::draft::Beats::steady(pulse)).set(now, pulse);
+        }
     }
 
     /// Whether a key "Telemetriewert" shows one of the warning lamps of the ship.
@@ -1078,6 +1106,45 @@ mod switch_tests {
         assert_eq!(look("fortbewegung", Reading::Choice("tm_c_zu_fuss")), ("Zu Fuß".to_string(), String::new()));
         let (value, unit) = look("tempo", Reading::Number(312.0));
         assert!(value == "312" && !unit.is_empty(), "{value} {unit}");
+    }
+
+    /// The ring of the quantum key runs empty with the time left inside it, down to nothing at the destination.
+    #[test]
+    fn the_ring_of_the_quantum_jump_shrinks_with_the_time_left() {
+        let mut plugin = Plugin::new("DECK", Vec::new());
+        plugin.missing = None;
+        let key = Key {
+            action: Action::Telemetry,
+            settings: json!({}),
+            device: "D".into(),
+            controller: Controller::Keypad,
+            page: Default::default(),
+        };
+        let mut lit = |left: f64| {
+            plugin.state = Some(state_of(&[
+                ("quantum_status", Reading::Choice("tm_c_q_reise")),
+                ("quantum_ankunft", Reading::Number(left)),
+            ]));
+            plugin.record_series();
+            let look = plugin.quantum_look(&key, plugin.state.as_ref());
+            let png = crate::paint::value_key::quantum_png(&look, &Default::default());
+            let picture = image::load_from_memory(&png).expect("picture").to_rgba8();
+            let scale = f64::from(picture.width()) / 144.0;
+            (0..40)
+                .filter(|i| {
+                    let angle = (f64::from(*i) + 0.5) / 40.0 * std::f64::consts::TAU;
+                    let (x, y) = (72.0 + 37.0 * angle.sin(), 90.0 - 37.0 * angle.cos());
+                    let p = picture.get_pixel((x * scale) as u32, (y * scale) as u32);
+                    p[0].max(p[1]).max(p[2]) > 150
+                })
+                .count()
+        };
+        assert_eq!(lit(100.0), 40, "full at the start");
+        let half = lit(50.0);
+        assert!((18..=23).contains(&half), "half of the time left: {half} of 40");
+        let near = lit(10.0);
+        assert!((2..=7).contains(&near), "a tenth of the time left: {near} of 40");
+        assert_eq!(lit(0.0), 0, "empty at the destination");
     }
 
     /// The output of the boost counts: it fires while it puts something out, also before it says it is engaged.

@@ -98,7 +98,10 @@ pub const CACHE_FILE: &str = "katalog-spieldaten.json";
 ///     show (`texte`).
 /// 17: a way whose contracts have only a base value keeps it in `uec_ca`, and the reputation gain is the share of the
 ///     giver.
-pub const CACHE_FORMAT: i64 = 17;
+/// 18: a way names the ranks asked for beside its own (`zweitruf`), as the reputation table does.
+/// 19: the reputation table marks the starter contracts (`start`), and the rank of a way is the highest its own faction
+///     asks for on that scale.
+pub const CACHE_FORMAT: i64 = 19;
 
 /// The lock file beside the cache file that keeps two builds of the same catalog apart, in one process and between
 /// the main window and the overlay.
@@ -1386,19 +1389,40 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
             if cancelled() {
                 return Err(crate::Error::Cancelled);
             }
-            let (catalog, stats, names) = game.blueprints_and_stats(&texts, &fixes, &contracts, &locations)?;
+            let (mut catalog, stats, names) = game.blueprints_and_stats(&texts, &fixes, &contracts, &locations)?;
             progress::step(Step::Reputation);
             if cancelled() {
                 return Err(crate::Error::Cancelled);
             }
-            own_reputation = Some(game.contract_reputation(
-                &contracts,
-                &catalog.shown_keys,
-                &catalog.offered,
-                &catalog.offered_at,
-                &fixes,
-                &catalog.reward_amounts,
-            ));
+            let ranked = crate::contract_reputation::with_listed_ranks(&contracts, &catalog.listed_ranks())
+                .map_err(|source| crate::Error::Reputation { source: Box::new(source) });
+            let reputation = ranked.and_then(|ranked| {
+                game.contract_reputation(
+                    &ranked,
+                    &catalog.shown_keys,
+                    &catalog.offered,
+                    &catalog.offered_at,
+                    &fixes,
+                    &catalog.reward_amounts,
+                )
+            });
+            let reputation = reputation.and_then(|mut read| {
+                crate::contract_reputation::mark_starters(
+                    &mut read.terms,
+                    &contracts,
+                    &catalog.shown_keys,
+                    &catalog.starters,
+                )
+                .map_err(|source| crate::Error::Reputation { source: Box::new(source) })?;
+                Ok(read)
+            });
+            if let Ok(read) = &reputation {
+                catalog.take_ranks(read);
+                if let Some(line) = unread_line(&read.extra_ranks, &read.terms) {
+                    versekit_core::trail::step(&line);
+                }
+            }
+            own_reputation = Some(reputation);
             own_stats = stats;
             own_names = names;
             own_wikelo = game
@@ -2312,6 +2336,11 @@ fn way(source: &Source, old: Option<&ListBlueprint>, game: &Catalog) -> Way {
         reputation_gain: source.reputation_gain.or_else(|| same.and_then(|w| w.reputation_gain)),
         rank: source.rank.as_ref().map(|r| r.shown().to_string()).filter(|r| !r.is_empty()),
         rank_reputation: source.min_reputation,
+        // From scmdb where the reputation of the game data could not be read.
+        also: match &game.extra_ranks {
+            Some(extra) => extra.get(&source.entry).cloned().unwrap_or_default(),
+            None => same.map(|w| w.also.clone()).unwrap_or_default(),
+        },
         // The systems and planets the game data offer the contract at; where they offer it in no known system,
         // scmdb's places, else where its location queries lead, else the places as the data list them.
         place: game
@@ -2371,8 +2400,32 @@ fn places(source: &Source) -> Option<Place> {
     Some(Place { system: systems.join(", "), places: names, more: i64::try_from(more).unwrap_or(i64::MAX) })
 }
 
+/// The line of the diagnostic log for the contracts with a condition that could not be read: their number and the
+/// keys of up to three titles; `None` where every condition is read.
+fn unread_line(
+    extra: &HashMap<String, Vec<versekit_core::injection::extra_rank::ExtraRank>>,
+    terms: &Map,
+) -> Option<String> {
+    let contracts = extra.values().filter(|list| list.iter().any(|extra| extra.unknown)).count();
+    if contracts == 0 {
+        return None;
+    }
+    let titles: Vec<&str> = terms
+        .iter()
+        .filter(|(_, entry)| {
+            let ranks = entry.as_object().and_then(|entry| {
+                entry.iter().find(|(k, _)| k == versekit_core::injection::extra_rank::FIELD).map(|(_, v)| v)
+            });
+            versekit_core::injection::extra_rank::read(ranks).iter().any(|extra| extra.unknown)
+        })
+        .map(|(title, _)| title.as_str())
+        .take(3)
+        .collect();
+    Some(format!("Rufbedingungen: {contracts} Verträge mit unbekannter Bedingung, z. B. {}", titles.join(", ")))
+}
+
 /// The easiest ways first, as 4.12 orders them: lowest reputation needed
-/// (none last), then the higher reward, then by contract title ignoring
+/// (none last), then the lower rank asked beside it (none first), then the higher reward, then by contract title ignoring
 /// case; one per contract and faction, at most [`WAYS_PER_BLUEPRINT`].
 ///
 /// Of several variants of one contract and faction that are equally easy,
@@ -2392,6 +2445,8 @@ fn easiest(mut ways: Vec<Way>, old: Option<&ListBlueprint>) -> Vec<Way> {
     ways.sort_by_cached_key(|w| {
         (
             w.rank_reputation.unwrap_or(1_000_000_000),
+            w.also.iter().any(|extra| extra.unknown),
+            w.also.iter().map(|extra| extra.reputation).max().unwrap_or(0),
             std::cmp::Reverse(w.reward.unwrap_or(0)),
             w.contract.to_lowercase(),
             !known(w),
@@ -2608,6 +2663,43 @@ mod tests {
             [("nothing", None), ("rifle", None), ("scope", Some("Head Contractor"))],
             "kept through the file"
         );
+    }
+
+    /// The ways carry the ranks as the reputation read them; where it could not be read, those of scmdb's catalog.
+    /// The diagnostic log names the titles with a condition that could not be read.
+    #[test]
+    fn the_ranks_of_the_reputation_read_reach_the_ways() {
+        let extra = versekit_core::injection::extra_rank::ExtraRank {
+            who: "Guild".into(),
+            rank: "Senior".into(),
+            reputation: 2600,
+            unknown: true,
+            ..Default::default()
+        };
+        let mut game = Catalog {
+            blueprints: vec![blueprint("Scope", vec![contract("x", "Guild", Some(500), None)], &["P"])],
+            ..Catalog::default()
+        };
+        let mut read: crate::contract_reputation::Contracts = Default::default();
+        read.raised.insert("x".into(), ("Veteran".into(), 4800));
+        read.extra_ranks.insert("x".into(), vec![extra.clone()]);
+        game.take_ranks(&read);
+        let list = from_game(&game, "1-live.1", None);
+        let way = list.blueprints[0].ways[0].clone();
+        assert_eq!((way.rank.as_deref(), way.rank_reputation), (Some("Veteran"), Some(4800)));
+        assert_eq!(way.also, std::slice::from_ref(&extra));
+
+        game.extra_ranks = None;
+        let filled = from_game(&game, "1-live.1", Some(&list));
+        assert_eq!(filled.blueprints[0].ways[0].also, std::slice::from_ref(&extra));
+
+        assert_eq!(unread_line(&Default::default(), &Map::new()), None);
+        let asked = versekit_core::injection::terms::summarize(&[(
+            "a_title".into(),
+            versekit_core::injection::terms::Terms { also: vec![extra], ..Default::default() },
+        )]);
+        let line = unread_line(&read.extra_ranks, &asked).unwrap_or_default();
+        assert!(line.contains('1') && line.contains("a_title"), "{line}");
     }
 
     fn blueprint(name: &str, sources: Vec<Source>, pools: &[&str]) -> crate::Blueprint {
@@ -4263,6 +4355,8 @@ mod tests {
         for build in ["1-live.2", "1-live.3"] {
             let own = crate::contract_reputation::Contracts {
                 unreachable: Default::default(),
+                extra_ranks: Default::default(),
+                raised: Default::default(),
                 parties: Map::new(),
                 terms: table(r#"{"computed_title": {}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#),
                 regions: Map::new(),

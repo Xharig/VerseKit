@@ -364,4 +364,6 @@ fn texts_lose_their_marks() {
     set_thread_language(Choice::De);
     assert_eq!(clean("<EM4>[BP]</EM4> Clear ~mission(Location|Address) [ab 500] <b>now</b>:"), "Clear ‹Ort› now");
     assert_eq!(clean("Bounty: [TARGET_A]"), "Bounty: ‹Name›");
+    assert_eq!(clean("Sr. Contractor [ab 1.650, Gilde 2.600]"), "Sr. Contractor");
+    assert_eq!(clean("Sr. Contractor [1,650+, guild 2,600+]"), "Sr. Contractor");
 }

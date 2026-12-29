@@ -28,6 +28,7 @@ use versekit_core::collection::{self, Collection, NoCatalog, Shrinkage};
 use versekit_core::contract_rewards::marked;
 use versekit_core::export::{self, FileExports};
 use versekit_core::formats;
+use versekit_core::injection::extra_rank;
 use versekit_core::language::{self, Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::theme::{IconTint, Scheme};
@@ -342,6 +343,10 @@ pub(crate) fn best_contracts(ui: &mut Ui, scheme: &Scheme, best: &[bp::Worthwhil
                     text.add(
                         egui::Label::new(RichText::new(parts.join(" · ")).small().color(color(scheme.sub))).truncate(),
                     );
+                    for extra in extra_rank::shown(&contract.also) {
+                        let shown = RichText::new(format!("+ {extra}")).small().color(color(scheme.gold));
+                        text.add(egui::Label::new(shown).wrap());
+                    }
                     if let Some(place) = &contract.place {
                         let place = bp::place_text(place);
                         text.add(egui::Label::new(RichText::new(place).small().color(color(scheme.sub))).truncate());

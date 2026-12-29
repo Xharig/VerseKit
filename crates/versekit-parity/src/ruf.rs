@@ -17,9 +17,9 @@
 
 //! The reputation read from the game data against what VerseKit kept so far:
 //!
-//! - `versekit-parity rufstufen <reputation.json> <rufstufen.json>`: the rank thresholds from the p4kx catalog of
-//!   the reputation records against the stored `rufstufen.json`, and the additions to the rank names they give in
-//!   German and English;
+//! - `versekit-parity rufstufen <reputation.json> <contracts.json> <rufstufen.json>`: the rank thresholds from the
+//!   p4kx catalog of the reputation records, with the scales the contracts use, against the stored `rufstufen.json`,
+//!   and the additions to the rank names they give in German and English;
 //! - `versekit-parity auftragsruf <auszug> <merged.json> <auftragsruf.json>`: whom the contracts credit reputation
 //!   and their terms, from the extract `<auszug>` (`versekit-parity auszug`: DataForge, English texts and the p4kx
 //!   catalogs `contracts.json`, `factions.json`, `reputation.json`), against the table built from scmdb's file of the
@@ -42,26 +42,22 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The suffixes a table of thresholds gives in `lang`, as `build_table` forms them.
-fn suffixes(table: &[(String, i64)], lang: &str) -> Vec<(String, String)> {
-    table
-        .iter()
-        .filter(|(_, value)| *value >= ranks::MIN_SHOWN)
-        .map(|(key, value)| (key.clone(), ranks::suffix(*value, lang)))
-        .collect()
+fn suffixes(table: &[(String, ranks::Threshold)], lang: &str) -> Vec<(String, String)> {
+    table.iter().filter_map(|(key, value)| Some((key.clone(), value.suffix(lang)?))).collect()
 }
 
-pub fn ranks(catalog: &str, stored: &str) -> Result<(), String> {
-    let own = reputation_ranks::thresholds(&read(Path::new(catalog))?).map_err(|e| e.to_string())?;
+pub fn ranks(catalog: &str, contracts: &str, stored: &str) -> Result<(), String> {
+    let catalog = read(Path::new(catalog))?;
+    let json = |bytes: &[u8]| serde_json::from_slice(bytes).map_err(|e| e.to_string());
+    let used = contract_reputation::used_scales(&json(&read(Path::new(contracts))?)?, &json(&catalog)?);
+    let own = reputation_ranks::thresholds(&catalog, &used).map_err(|e| e.to_string())?;
     let data = jsonio::read_json(stored).map_err(|e| format!("{stored}: {e}"))?;
-    let old: Vec<(String, i64)> = data
+    let old: Vec<(String, ranks::Threshold)> = data
         .get("stufen")
         .and_then(Value::as_object)
         .ok_or("rufstufen.json hat keine Stufen")?
         .iter()
-        .filter_map(|(key, value)| match value {
-            Value::Int(number) => Some((key.clone(), number.parse().ok()?)),
-            _ => None,
-        })
+        .filter_map(|(key, value)| Some((key.clone(), ranks::Threshold::read(value)?)))
         .collect();
     println!("Gespeichert: {} Stufen (Stand {}), Spieldaten: {}", old.len(), text(data.get("version")), own.len());
     let mut differences = 0;
@@ -92,7 +88,7 @@ pub fn ranks(catalog: &str, stored: &str) -> Result<(), String> {
     }
     let zero: Vec<&str> = old
         .iter()
-        .filter(|(key, value)| *value < ranks::MIN_SHOWN && !own.iter().any(|(k, v)| k == key && v == value))
+        .filter(|(key, value)| value.suffix("en").is_none() && !own.iter().any(|(k, v)| k == key && v == value))
         .map(|(key, _)| key.as_str())
         .collect();
     if !zero.is_empty() {

@@ -37,6 +37,7 @@ use crate::jsonio::{Map, Value};
 use crate::paths::{Paths, name_key};
 use crate::text::{PY_SPACE, py_strip};
 
+use super::extra_rank::ExtraRank;
 use super::texts::{Words, py_int, py_str, truthy};
 
 /// The setting „Bauplan-Angaben in den Beschreibungen“.
@@ -275,6 +276,8 @@ pub struct ItemContext<'a> {
     /// The contract title in the language of the file, without our mark.
     pub title_of: &'a dyn Fn(&str) -> String,
     pub digits: &'a dyn Fn(&Value) -> String,
+    /// The ranks the contract of a title key asks for beside its own.
+    pub extra_of: &'a dyn Fn(&str) -> Vec<ExtraRank>,
 }
 
 /// `item_info._blueprint_line`; with `name` the item is named before its
@@ -308,6 +311,9 @@ fn route_part(routes: Option<&Vec<Route>>, ctx: &ItemContext<'_>) -> String {
     let mut part = format!(" — {} \"{title}\"", w.it_from);
     if !first.3.is_empty() {
         part.push_str(&format!(", {} {}", w.it_from_rank, first.3));
+    }
+    for extra in (ctx.extra_of)(&first.2) {
+        part.push_str(&format!("; {}", extra.labelled(w)));
     }
     let others = named.iter().map(|(_, t)| t.as_str()).collect::<HashSet<_>>().len() - 1;
     if others > 0 {
@@ -903,12 +909,30 @@ mod tests {
         let title =
             |key: &str| if key == "k_title" { "Wartungsauftrag ~mission(Location)".to_string() } else { String::new() };
         let digits = |v: &Value| super::super::texts::group_digits(py_int(Some(v)).unwrap_or(0), ".");
-        let ctx = ItemContext { words: &words, title_of: &title, digits: &digits };
-        let blocks = build(&lines, &missions, &[item], &shops, &[], false, &ItemTexts::new(), &ctx);
+        let ctx = ItemContext { words: &words, title_of: &title, digits: &digits, extra_of: &|_| Vec::new() };
+        let blocks = build(&lines, &missions, std::slice::from_ref(&item), &shops, &[], false, &ItemTexts::new(), &ctx);
         let block = &blocks["item_DescCOOL_JSPN_S01_FrostStar"];
         assert!(block.ends_with(
             "VERSEKIT: BAUPLAN & HERSTELLUNG\\nBauplan: [  ] fehlt — aus \"Wartungsauftrag\", ab Rang Junior\\nHerstellen: 3 Zutaten · 4 min\\nIm Laden: New Babbage · 12.400 aUEC"
         ), "{block}");
+
+        let guild = |key: &str| {
+            let extra = ExtraRank {
+                who: "Interstellar Transport Guild".into(),
+                rank: "Sr. Contractor".into(),
+                reputation: 2600,
+                ..ExtraRank::default()
+            };
+            if key == "k_title" { vec![extra] } else { Vec::new() }
+        };
+        let ctx = ItemContext { words: &words, title_of: &title, digits: &digits, extra_of: &guild };
+        let blocks = build(&lines, &missions, &[item], &shops, &[], false, &ItemTexts::new(), &ctx);
+        let block = &blocks["item_DescCOOL_JSPN_S01_FrostStar"];
+        assert!(
+            block
+                .contains("ab Rang Junior; Zusätzlich nötig: Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)"),
+            "{block}"
+        );
     }
 
     fn armor(name: &str, tag: &str, entity: &str, have: bool) -> Item {
@@ -938,7 +962,7 @@ mod tests {
         let words = super::super::texts::words_for("english", true);
         let title = |key: &str| if key == "cfp_title" { "Destroy Stolen Data".to_string() } else { String::new() };
         let digits = |v: &Value| super::super::texts::group_digits(py_int(Some(v)).unwrap_or(0), ",");
-        let ctx = ItemContext { words: &words, title_of: &title, digits: &digits };
+        let ctx = ItemContext { words: &words, title_of: &title, digits: &digits, extra_of: &|_| Vec::new() };
         build(lines, &missions, items, &Shops::default(), &[], true, texts, &ctx)
     }
 

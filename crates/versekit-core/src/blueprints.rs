@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::catalog_cache::{Blueprint, CatalogCache, Place};
+use crate::injection::extra_rank::{self, ExtraRank};
 use crate::injection::terms;
 use crate::language::{self, Arg};
 
@@ -496,7 +497,18 @@ pub struct Worthwhile {
     pub approx: bool,
     /// The rank as a player reads it.
     pub rank: Option<String>,
+    /// Ranks every counted way asks for on top of its own.
+    pub also: Vec<ExtraRank>,
     pub place: Option<Place>,
+}
+
+/// Adds the unknown conditions of `from`: they hold whatever rank is shown.
+fn add_unknown(to: &mut Vec<ExtraRank>, from: &[ExtraRank]) {
+    for unknown in from.iter().filter(|extra| extra.unknown) {
+        if !to.contains(unknown) {
+            to.push(unknown.clone());
+        }
+    }
 }
 
 /// Which contracts give the most blueprints one does not have yet, most
@@ -504,17 +516,34 @@ pub struct Worthwhile {
 /// the blueprints, which carry the readable title.
 pub fn worthwhile_contracts(catalog: &CatalogCache, have: &HashSet<String>) -> Vec<Worthwhile> {
     let mut contracts: HashMap<(String, String), Worthwhile> = HashMap::new();
+    // The lowest rank counted so far per contract: the rank shown, and the ways whose ranks asked beside hold.
+    let mut lowest: HashMap<(String, String), i64> = HashMap::new();
     for blueprint in catalog.blueprints.iter().filter(|b| !have.contains(&b.key)) {
         for way in blueprint.ways.iter().filter(|w| !w.contract.is_empty()) {
-            let entry = contracts.entry((way.contract.clone(), way.faction.clone())).or_insert_with(|| Worthwhile {
+            let label = || way.rank.as_deref().and_then(|rank| terms::rank_label(rank, way.rank_reputation));
+            let needs = way.rank_reputation.unwrap_or(0);
+            let id = (way.contract.clone(), way.faction.clone());
+            let least = lowest.entry(id.clone()).or_insert(needs);
+            let entry = contracts.entry(id).or_insert_with(|| Worthwhile {
                 title: way.contract.clone(),
                 faction: way.faction.clone(),
                 missing: 0,
                 reward: 0,
                 approx: false,
-                rank: way.rank.as_deref().and_then(|rank| terms::rank_label(rank, way.rank_reputation)),
+                rank: label(),
+                also: way.also.clone(),
                 place: way.place.clone(),
             });
+            match needs.cmp(least) {
+                std::cmp::Ordering::Equal => entry.also = extra_rank::common(&[&entry.also, &way.also]),
+                std::cmp::Ordering::Less => {
+                    *least = needs;
+                    entry.rank = label();
+                    let before = std::mem::replace(&mut entry.also, way.also.clone());
+                    add_unknown(&mut entry.also, &before);
+                }
+                std::cmp::Ordering::Greater => add_unknown(&mut entry.also, &way.also),
+            }
             entry.missing += 1;
             if let Some((reward, base)) = way.payout()
                 && (reward > entry.reward || (reward == entry.reward && base))
@@ -831,6 +860,30 @@ mod tests {
         assert_eq!(list[0].title, "Escort");
         assert_eq!((list[0].missing, list[0].reward), (2, 3000));
         assert_eq!((list[1].title.as_str(), list[1].missing, list[1].reward), ("Protect", 1, 500));
+    }
+
+    /// The rank of a worthwhile contract is the lowest of its ways, the ranks asked beside those of that rank.
+    #[test]
+    fn worthwhile_shows_the_lowest_rank_with_its_conditions() {
+        let extra = |who: &str, unknown: bool| ExtraRank { who: who.into(), unknown, ..ExtraRank::default() };
+        let way = |rank: i64, also: Vec<ExtraRank>| Way {
+            contract: "Escort".into(),
+            faction: "Foxwell".into(),
+            rank: Some(format!("R{rank}")),
+            rank_reputation: Some(rank),
+            also,
+            ..Way::default()
+        };
+        let mut a = blueprint("A", "Cooler", 1, 1);
+        a.ways = vec![way(900, vec![extra("High", false), extra("Odd", true)])];
+        let mut b = blueprint("B", "Cooler", 1, 1);
+        b.ways = vec![way(500, vec![extra("Low", false)])];
+        let mut c = blueprint("C", "Cooler", 1, 1);
+        c.ways = vec![way(700, Vec::new())];
+        let catalog = CatalogCache { blueprints: vec![a, b, c], ..CatalogCache::default() };
+        let list = worthwhile_contracts(&catalog, &HashSet::new());
+        assert_eq!(list[0].rank, terms::rank_label("R500", Some(500)));
+        assert_eq!(list[0].also, [extra("Low", false), extra("Odd", true)]);
     }
 
     #[test]

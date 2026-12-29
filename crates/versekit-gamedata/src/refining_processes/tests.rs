@@ -21,13 +21,13 @@ use super::*;
 
 #[test]
 fn a_line_of_the_terminal_reads_as_yield_speed_and_cost_advantage() {
-    assert_eq!(levels_of("High Yield // High Cost // Slightly Fast"), Some([3, 3, 1]));
+    assert_eq!(levels_of("High Yield // High Cost // Slightly Fast"), Some([3, 5, 1]));
     assert_eq!(levels_of("High Yield // Low Cost // Slowest"), Some([3, 0, 3]));
-    assert_eq!(levels_of("Moderate Yield // Moderate Cost // Moderate Speed\n"), Some([2, 2, 2]), "a line feed");
-    assert_eq!(levels_of("Low Yield // Low Cost // Slightly Slow "), Some([1, 2, 3]));
-    assert_eq!(levels_of("Low Yield // Moderate Cost // Very Fast"), Some([1, 3, 2]));
-    assert_eq!(levels_of("Fastest // Low Yield // High Cost"), Some([1, 3, 1]), "in any order");
-    for (word, speed) in [("Very Slow", 1), ("Slow", 1), ("Fast", 3)] {
+    assert_eq!(levels_of("Moderate Yield // Moderate Cost // Moderate Speed\n"), Some([2, 4, 2]), "a line feed");
+    assert_eq!(levels_of("Low Yield // Low Cost // Slightly Slow "), Some([1, 3, 3]));
+    assert_eq!(levels_of("Low Yield // Moderate Cost // Very Fast"), Some([1, 7, 2]));
+    assert_eq!(levels_of("Fastest // Low Yield // High Cost"), Some([1, 8, 1]), "in any order");
+    for (word, speed) in [("Very Slow", 1), ("Slow", 2), ("Fast", 6)] {
         assert_eq!(levels_of(&format!("High Yield // High Cost // {word}")), Some([3, speed, 1]), "{word}");
     }
     assert_eq!(levels_of("High Yield // High Cost"), None, "two parts");
@@ -37,20 +37,41 @@ fn a_line_of_the_terminal_reads_as_yield_speed_and_cost_advantage() {
     assert_eq!(levels_of("High Yield // Low Yield // Fast"), None, "no costs");
 }
 
-/// The second wording of the lines, with the speed named by its size, as a game of a player held them (error
-/// report of 5.9.0). Each method has the speed level the older wording gave it, except Pyrometric Chromalysis,
-/// whose line says low speed there.
+/// The nine lines of the game data of LIVE: each method reads as its levels of the table, so none of them is
+/// beaten in every respect and the fastest is XCR Reaction.
+#[test]
+fn the_nine_lines_of_the_game_give_the_table_and_no_method_is_beaten() {
+    let lines = [
+        ("Dinyx Solventation", "High Yield // Low Cost // Slowest"),
+        ("Ferron Exchange", "High Yield // Moderate Cost // Very Slow"),
+        ("Pyrometric Chromalysis", "High Yield // High Cost // Slightly Fast"),
+        ("Thermonatic Deposition", "Moderate Yield // Low Cost // Slow"),
+        ("Electrostarolysis", "Moderate Yield // Moderate Cost // Moderate Speed"),
+        ("Gaskin Process", "Moderate Yield // High Cost // Fast"),
+        ("Kazen Winnowing", "Low Yield // Low Cost // Slightly Slow"),
+        ("Cormack Method", "Low Yield // Moderate Cost // Very Fast"),
+        ("XCR Reaction", "Low Yield // High Cost // Fastest"),
+    ];
+    let read = gather_lines(lines.iter().map(|(name, line)| (name.to_string(), Some(line.to_string()))).collect());
+    let methods = Methods::from_game_text(&text(&read.processes, None, "LIVE")).expect("all nine");
+    assert!(methods.differing_from_table().is_empty(), "{:?}", methods.differing_from_table());
+    assert_eq!(methods.dominated(), []);
+    assert_eq!(methods.recommend(Some("tempo"), None).0, "xcr");
+}
+
+/// The second wording of the lines, with the speed named by its size: very low, low, moderate and high fall on the
+/// levels of slowest, slow, moderate and fast.
 #[test]
 fn a_line_that_names_the_speed_by_its_size_reads_too() {
     for (line, levels) in [
-        ("High Speed // Moderate Cost // Low Yield", [1, 3, 2]),
+        ("High Speed // Moderate Cost // Low Yield", [1, 6, 2]),
         ("Very Low Speed // Low Cost // High Yield", [3, 0, 3]),
-        ("Low Speed // Low Cost // Moderate Yield", [2, 1, 3]),
-        ("High Speed // High Cost // Low Yield", [1, 3, 1]),
-        ("High Speed // High Cost // Moderate Yield\n", [2, 3, 1]),
-        ("Low Speed // High Cost // High Yield", [3, 1, 1]),
-        ("Low Speed // Moderate Cost // High Yield", [3, 1, 2]),
-        ("Moderate Speed // Moderate Cost // Moderate Yield", [2, 2, 2]),
+        ("Low Speed // Low Cost // Moderate Yield", [2, 2, 3]),
+        ("High Speed // High Cost // Low Yield", [1, 6, 1]),
+        ("High Speed // High Cost // Moderate Yield\n", [2, 6, 1]),
+        ("Low Speed // High Cost // High Yield", [3, 2, 1]),
+        ("Low Speed // Moderate Cost // High Yield", [3, 2, 2]),
+        ("Moderate Speed // Moderate Cost // Moderate Yield", [2, 4, 2]),
     ] {
         assert_eq!(levels_of(line), Some(levels), "{line}");
     }
@@ -99,7 +120,7 @@ fn a_method_left_out_for_its_line_names_the_line() {
         ("Cormack Method".into(), Some("Low Yield // Moderate Cost // Warp".into())),
         ("XCR Reaction".into(), None),
     ]);
-    assert_eq!(read.processes, [Process { name: "Kazen Winnowing".into(), levels: [1, 2, 3] }]);
+    assert_eq!(read.processes, [Process { name: "Kazen Winnowing".into(), levels: [1, 3, 3] }]);
     assert_eq!(
         read.left_out,
         [

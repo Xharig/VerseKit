@@ -23,6 +23,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value as Json;
+use versekit_core::injection::extra_rank::ExtraRank;
 use versekit_core::injection::reputation::{key as reputation_key, merge_parties, tiers_of};
 use versekit_core::injection::terms::Terms;
 use versekit_core::jsonio::{self, Map, Value};
@@ -46,6 +47,11 @@ pub struct Contracts {
     /// The debug names of the contracts nobody can get (every entry of the name asks for a rank that is on no scale
     /// any more), each with that rank.
     pub unreachable: HashMap<String, String>,
+    /// The ranks each contract entry asks for beside its own ([`extra_ranks`]), by [`entry_key`].
+    pub extra_ranks: HashMap<String, Vec<ExtraRank>>,
+    /// The rank (name, reputation) each contract entry asks for at least where it is higher than the one the entry
+    /// names, by [`entry_key`]; for [`crate::catalog::Catalog::take_ranks`].
+    pub raised: HashMap<String, (String, i64)>,
     pub parties: Map,
     pub terms: Map,
     /// Where the contracts of each title play ([`regions`]); empty until the places of the entries are known.
@@ -84,18 +90,22 @@ pub fn from_catalogs(
     let scopes = names(&reputation, "reputationScopes");
     let contracts: Json = serde_json::from_slice(contracts)?;
     let rows = party_rows(&contracts, keys, &factions, &scopes, &Fixes::new(corrections, build), amounts);
+    let extra = extra_ranks(&contracts, &standings(&reputation), &scales(&reputation), &factions, &scopes);
     let terms = versekit_core::injection::terms::summarize(&terms(
         &contracts,
         keys,
         &standings(&reputation),
         &scales(&reputation),
         &factions,
+        &extra,
     ));
     let ladders = ladders(&reputation, &terms);
     Ok(Contracts {
         ladder_names: ladder_names(&ladders, &scopes),
         ladders,
         unreachable: unreachable(&contracts, &standings(&reputation), &scales(&reputation)),
+        extra_ranks: extra,
+        raised: raised_ranks(&contracts, &standings(&reputation), &scales(&reputation)),
         parties: merge_parties(&rows),
         tiers: tiers_of(&rows),
         terms,
@@ -293,10 +303,10 @@ pub fn scales(catalog: &Json) -> Scales {
 }
 
 /// The reputation scale the ranks of `contract` are on: the one its reputation requirement names, else the one that
-/// holds its lowest or highest rank (the first by id where several do).
-fn ladder(contract: &Json, scales: &Scales) -> Option<String> {
+/// holds its lowest ([`lowest_rank`]) or highest rank (the first by id where several do).
+fn ladder(contract: &Json, lowest: Option<&String>, scales: &Scales) -> Option<String> {
     let lower = |value: Option<&Json>| value.and_then(Json::as_str).map(str::to_ascii_lowercase);
-    let asked = [lower(contract.get("minStandingGuid")), lower(contract.get("maxStandingGuid"))];
+    let asked = [lowest.cloned(), lower(contract.get("maxStandingGuid"))];
     let holds = |scope: &str| scales.get(scope).is_some_and(|all| asked.iter().flatten().any(|g| all.contains(g)));
     let required = contract.get("standingRequirements").and_then(Json::as_array).into_iter().flatten();
     let named = required
@@ -304,6 +314,31 @@ fn ladder(contract: &Json, scales: &Scales) -> Option<String> {
         .filter_map(|r| lower(r.get("scopeGuid")))
         .find(|scope| scales.contains_key(scope) && (holds(scope) || asked.iter().all(Option::is_none)));
     named.or_else(|| scales.keys().filter(|scope| holds(scope)).min().cloned())
+}
+
+/// The ids (lower case) of the reputation scales the released contracts of `contracts` use: the one the ranks of each
+/// contract are on ([`ladder`], from which the `leitern` come), every scale a requirement asks a rank on, and every
+/// scale a contract credits reputation on.
+pub fn used_scales(contracts: &Json, reputation: &Json) -> BTreeSet<String> {
+    let (standings, scales) = (standings(reputation), scales(reputation));
+    let mut used = BTreeSet::new();
+    for contract in entries(contracts) {
+        used.extend(ladder(contract, lowest_rank(contract, &standings, &scales).as_ref(), &scales));
+        let required = requirements(contract)
+            .filter(|r| r.get("exclude").and_then(Json::as_bool) != Some(true))
+            .filter_map(|r| lower(r.get("scopeGuid")));
+        used.extend(required);
+        let credited = contract
+            .get("reputationGains")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|gain| gain.get("amount").and_then(Json::as_i64) != Some(0))
+            .filter_map(|gain| lower(gain.get("scopeGuid")));
+        used.extend(credited);
+    }
+    used.retain(|scale| scales.contains_key(scale));
+    used
 }
 
 /// The scales `terms` names (`leiter`): scale id → its ranks as `[name, reputation]` in the order of the game; the
@@ -366,6 +401,234 @@ fn rank_gone(contract: &Json, standings: &HashMap<String, (String, i64)>, scales
     }
     let rank = lower(contract.get("minStandingGuid"))?;
     (!scales.is_empty() && !scales.values().any(|scale| scale.contains(&rank))).then(|| name(&rank)).flatten()
+}
+
+/// The contract catalog with the lowest rank of each entry that lists neither one nor a requirement, from `listed`:
+/// the standings the blueprint catalog reads of each entry ([`crate::catalog::ContractEntry::standing`], by
+/// [`entry_key`]), which stand in a prerequisite or the mission broker.
+///
+/// # Errors
+///
+/// When `contracts` is no JSON.
+pub fn with_listed_ranks(contracts: &[u8], listed: &HashMap<String, String>) -> Result<Vec<u8>, serde_json::Error> {
+    let mut catalog: Json = serde_json::from_slice(contracts)?;
+    for contract in catalog.get_mut("contracts").and_then(Json::as_array_mut).into_iter().flatten() {
+        let unnamed =
+            contract.get("minStandingGuid").is_none_or(Json::is_null) && requirements(contract).next().is_none();
+        let id = contract.get("guid").and_then(Json::as_str).unwrap_or_default();
+        let sub = contract.get("subContractGuid").and_then(Json::as_str);
+        let Some(standing) = listed.get(&entry_key(id, sub)).filter(|_| unnamed) else { continue };
+        let standing = standing.clone();
+        if let Some(fields) = contract.as_object_mut() {
+            fields.insert("minStandingGuid".to_string(), Json::String(standing));
+        }
+    }
+    serde_json::to_vec(&catalog)
+}
+
+/// Writes into `terms` what the starter contracts of each title open ([`crate::starters`]); `starters` are those of
+/// the blueprint catalog ([`crate::catalog::Catalog::starters`]), by [`entry_key`].
+///
+/// # Errors
+///
+/// When `contracts` is no JSON.
+pub fn mark_starters(
+    terms: &mut Map,
+    contracts: &[u8],
+    keys: &HashMap<String, ShownKeys>,
+    starters: &HashMap<String, Vec<String>>,
+) -> Result<(), serde_json::Error> {
+    let catalog: Json = serde_json::from_slice(contracts)?;
+    let titles_of = entries(&catalog)
+        .filter_map(|contract| {
+            let id = contract.get("guid").and_then(Json::as_str)?;
+            let key = entry_key(id, contract.get("subContractGuid").and_then(Json::as_str));
+            let titles = shown(contract, keys).0.into_iter().map(|title| title.to_string()).collect();
+            Some((key, titles))
+        })
+        .collect();
+    crate::starters::mark(terms, &titles_of, starters);
+    Ok(())
+}
+
+/// The fields a `standingRequirements` entry of the catalog has; one with another field is not fully read.
+const REQUIREMENT_FIELDS: [&str; 6] =
+    ["level", "exclude", "factionReputationGuid", "scopeGuid", "minStandingGuid", "maxStandingGuid"];
+
+fn lower(value: Option<&Json>) -> Option<String> {
+    value.and_then(Json::as_str).map(str::to_ascii_lowercase)
+}
+
+/// The faction of a contract, by its record id.
+fn own_faction(contract: &Json) -> Option<String> {
+    lower(contract.get("faction").and_then(|faction| faction.get("guid")))
+        .or_else(|| lower(contract.get("giverFaction")?.get("faction")?.get("guid")))
+}
+
+fn requirements(contract: &Json) -> impl Iterator<Item = &Json> {
+    contract.get("standingRequirements").and_then(Json::as_array).into_iter().flatten()
+}
+
+/// The record id of the lowest rank a contract can be taken with: `minStandingGuid`, raised by every higher rank its
+/// own faction asks for on the same scale in `standingRequirements`; where the entry names none, the highest rank its
+/// own faction asks for there.
+fn lowest_rank(contract: &Json, standings: &HashMap<String, (String, i64)>, scales: &Scales) -> Option<String> {
+    let named = lower(contract.get("minStandingGuid"));
+    let points = |guid: &String| standings.get(guid).map(|(_, reputation)| *reputation);
+    let own = own_faction(contract);
+    let asked = requirements(contract)
+        .filter(|r| r.get("exclude").and_then(Json::as_bool) != Some(true))
+        .filter(|r| own.is_some() && lower(r.get("factionReputationGuid")) == own)
+        .filter_map(|r| {
+            let guid = lower(r.get("minStandingGuid"))?;
+            let scale = lower(r.get("scopeGuid")).and_then(|scope| scales.get(&scope));
+            if scale.is_some_and(|scale| !scale.contains(&guid)) {
+                return None;
+            }
+            // A rank named already is raised by a higher one of its own scale only.
+            if let Some(named) = &named
+                && !scale.is_some_and(|scale| scale.contains(named) && points(&guid) > points(named))
+            {
+                return None;
+            }
+            Some((points(&guid)?, guid))
+        })
+        .max();
+    asked.map(|(_, guid)| guid).or(named)
+}
+
+/// [`Contracts::raised`]: the lowest rank ([`lowest_rank`]) of the entries where it is higher than the one they name.
+fn raised_ranks(
+    contracts: &Json,
+    standings: &HashMap<String, (String, i64)>,
+    scales: &Scales,
+) -> HashMap<String, (String, i64)> {
+    entries(contracts)
+        .filter_map(|contract| {
+            let named = lower(contract.get("minStandingGuid"))?;
+            let lowest = lowest_rank(contract, standings, scales).filter(|lowest| *lowest != named)?;
+            let id = contract.get("guid").and_then(Json::as_str)?;
+            let sub = contract.get("subContractGuid").and_then(Json::as_str);
+            Some((entry_key(id, sub), standings.get(&lowest)?.clone()))
+        })
+        .collect()
+}
+
+/// Whether a requirement sets an upper limit below the top of its scale that is not the one of the contract.
+fn limits(contract: &Json, requirement: &Json, standings: &HashMap<String, (String, i64)>, scales: &Scales) -> bool {
+    let Some(highest) = lower(requirement.get("maxStandingGuid")) else { return false };
+    if lower(contract.get("maxStandingGuid")).as_ref() == Some(&highest) {
+        return false;
+    }
+    let top = lower(requirement.get("scopeGuid"))
+        .and_then(|scope| scales.get(&scope))
+        .and_then(|scale| scale.iter().filter_map(|guid| standings.get(guid)).map(|(_, points)| *points).max());
+    match (standings.get(&highest), top) {
+        (Some((_, limit)), Some(top)) => *limit < top,
+        _ => true,
+    }
+}
+
+/// [`Contracts::extra_ranks`] of a contract catalog: of the `standingRequirements` of each entry those that ask for a
+/// rank beside the lowest one of the contract ([`lowest_rank`]). Left out, as they are no further condition:
+/// `exclude`, a rank starting at 0, a rank of the faction and scale of the lowest one that is not above it, and a lower
+/// one of a faction and scale that already asks for a higher; a rank off its scale is told by
+/// [`Contracts::unreachable`]. Whatever else cannot be read stands as an unknown condition: an unknown field, no or an
+/// unknown rank, a faction without a name, an upper limit below the top of the scale. `factions` and `scopes` are the
+/// names from [`names`]; a faction on another scale of its own names that scale.
+pub fn extra_ranks(
+    contracts: &Json,
+    standings: &HashMap<String, (String, i64)>,
+    scales: &Scales,
+    factions: &HashMap<String, String>,
+    scopes: &HashMap<String, String>,
+) -> HashMap<String, Vec<ExtraRank>> {
+    entries(contracts)
+        .filter_map(|contract| {
+            let own = own_faction(contract);
+            let main = lowest_rank(contract, standings, scales);
+            let held = main.as_ref().and_then(|guid| standings.get(guid)).map(|(_, reputation)| *reputation);
+            let mut found: Vec<ExtraRank> = Vec::new();
+            // The scale of each rank of `found`, by its place there.
+            let mut on: Vec<Option<String>> = Vec::new();
+            for requirement in requirements(contract) {
+                let new_field = requirement
+                    .as_object()
+                    .is_none_or(|fields| fields.keys().any(|key| !REQUIREMENT_FIELDS.contains(&key.as_str())));
+                let excluded = requirement.get("exclude").and_then(Json::as_bool) == Some(true);
+                let guid = lower(requirement.get("minStandingGuid"));
+                let standing = guid.as_ref().and_then(|guid| standings.get(guid));
+                let faction = lower(requirement.get("factionReputationGuid"));
+                let who = faction.as_ref().and_then(|faction| factions.get(faction));
+                let scope = lower(requirement.get("scopeGuid"));
+                let scale = scope.as_ref().and_then(|scope| scales.get(scope));
+                let off = standing.is_some()
+                    && guid.as_ref().is_some_and(|guid| scale.is_some_and(|scale| !scale.contains(guid)));
+                // A rank off its scale is shown as one that cannot be reached.
+                let asks = !excluded && !off && standing.is_none_or(|(_, reputation)| *reputation > 0);
+                let unread = new_field
+                    || (asks && (standing.is_none() || who.is_none()))
+                    || (!excluded && !off && limits(contract, requirement, standings, scales));
+                if unread {
+                    let unknown = ExtraRank {
+                        who: who.cloned().unwrap_or_default(),
+                        rank: standing.map(|(rank, _)| rank.clone()).unwrap_or_default(),
+                        reputation: standing.map_or(0, |(_, reputation)| *reputation),
+                        unknown: true,
+                        ..ExtraRank::default()
+                    };
+                    if !found.contains(&unknown) {
+                        found.push(unknown);
+                        on.push(None);
+                    }
+                    continue;
+                }
+                let (true, Some((rank, reputation)), Some(who)) = (asks, standing, who) else { continue };
+                let same_faction = faction == own;
+                let same_scale = main.as_ref().is_some_and(|main| scale.is_some_and(|scale| scale.contains(main)));
+                if same_faction && same_scale && held.is_some_and(|held| held >= *reputation) {
+                    continue;
+                }
+                let ladder = scope.as_ref().filter(|_| same_faction && !same_scale).and_then(|scope| scopes.get(scope));
+                let extra = ExtraRank {
+                    who: who.clone(),
+                    ladder: ladder.cloned().unwrap_or_default(),
+                    rank: rank.clone(),
+                    reputation: *reputation,
+                    unknown: false,
+                };
+                // Ranks of one scale are one condition; the same name on two scales are two.
+                let same = found
+                    .iter()
+                    .zip(&on)
+                    .position(|(known, scale)| !known.unknown && known.who == extra.who && *scale == scope);
+                match same.and_then(|at| found.get_mut(at)) {
+                    Some(known) if known.reputation < extra.reputation => *known = extra,
+                    Some(_) => {}
+                    None => {
+                        found.push(extra);
+                        on.push(scope);
+                    }
+                }
+            }
+            // A faction asked on two scales names each.
+            let twice: Vec<usize> = (0..found.len())
+                .filter(|&at| {
+                    let who = found.get(at).filter(|extra| !extra.unknown).map(|extra| &extra.who);
+                    found.iter().filter(|other| !other.unknown && Some(&other.who) == who).count() > 1
+                })
+                .collect();
+            for at in twice {
+                let name = on.get(at).and_then(Option::as_ref).and_then(|scope| scopes.get(scope));
+                if let (Some(extra), Some(name)) = (found.get_mut(at), name) {
+                    extra.ladder.clone_from(name);
+                }
+            }
+            let id = contract.get("guid").and_then(Json::as_str).unwrap_or_default();
+            let sub = contract.get("subContractGuid").and_then(Json::as_str);
+            (!found.is_empty()).then(|| (entry_key(id, sub), found))
+        })
+        .collect()
 }
 
 /// [`Contracts::unreachable`] of a contract catalog. A name with one entry that can still be got is left out: the
@@ -514,13 +777,14 @@ fn party_rows(
 /// `hasPersonalCooldown` is set.
 /// `standings` are the ranks of the reputation catalog ([`standings`]) the contracts name as `minStandingGuid` and
 /// `maxStandingGuid`; `factions` the English names of the faction reputation records ([`names`]), for the faction
-/// that gives the contract ([`giver_name`]).
+/// that gives the contract ([`giver_name`]); `extra` the ranks asked for beside ([`extra_ranks`]).
 pub fn terms(
     contracts: &Json,
     keys: &HashMap<String, ShownKeys>,
     standings: &HashMap<String, (String, i64)>,
     scales: &Scales,
     factions: &HashMap<String, String>,
+    extra: &HashMap<String, Vec<ExtraRank>>,
 ) -> Vec<(String, Terms)> {
     let rank = |contract: &Json, field: &str| {
         contract.get(field).and_then(Json::as_str).and_then(|guid| standings.get(&guid.to_ascii_lowercase())).cloned()
@@ -532,6 +796,7 @@ pub fn terms(
         .flat_map(|contract| {
             let (titles, descriptions) = shown(contract, keys);
             let personal = contract.get("hasPersonalCooldown").and_then(Json::as_bool) == Some(true);
+            let lowest = lowest_rank(contract, standings, scales);
             let terms = Terms {
                 cooldown: personal.then(|| whole(contract.get("personalCooldownTime"))).flatten(),
                 cooldown_spread: personal.then(|| whole(contract.get("personalCooldownTimeVariation"))).flatten(),
@@ -542,14 +807,20 @@ pub fn terms(
                 again_abandoned: fact(contract, "canReacceptAfterAbandoning"),
                 again_failed: fact(contract, "canReacceptAfterFailing"),
                 description: None,
-                lowest: rank(contract, "minStandingGuid"),
+                lowest: lowest.as_ref().and_then(|guid| standings.get(guid)).cloned(),
                 highest: rank(contract, "maxStandingGuid"),
                 reward: fixed_reward(contract),
                 reward_base: None,
                 giver: giver_name(contract, factions),
                 rank_gone: rank_gone(contract, standings, scales),
                 personal: contract.get("hasPersonalCooldown").and_then(Json::as_bool),
-                ladder: ladder(contract, scales),
+                ladder: ladder(contract, lowest.as_ref(), scales),
+                also: contract
+                    .get("guid")
+                    .and_then(Json::as_str)
+                    .and_then(|id| extra.get(&entry_key(id, contract.get("subContractGuid").and_then(Json::as_str))))
+                    .cloned()
+                    .unwrap_or_default(),
             };
             // Every title the game may show, with every description it may show.
             let descriptions: Vec<Option<String>> = if descriptions.is_empty() {
@@ -740,6 +1011,7 @@ mod tests {
             &HashMap::new(),
             &Scales::new(),
             &HashMap::new(),
+            &HashMap::new(),
         );
         let rewards: Vec<(&str, Option<i64>)> = found.iter().map(|(title, t)| (title.as_str(), t.reward)).collect();
         assert_eq!(rewards, [("@fixed", Some(134_500)), ("@merits", None), ("@computed", None)]);
@@ -774,7 +1046,7 @@ mod tests {
             given("D", "@none", Json::Null),
             entry("E", "@missing", json!([])),
         ]));
-        let found = terms(&all, &HashMap::new(), &HashMap::new(), &Scales::new(), &factions);
+        let found = terms(&all, &HashMap::new(), &HashMap::new(), &Scales::new(), &factions, &HashMap::new());
         let givers: Vec<(&str, Option<&str>)> =
             found.iter().map(|(title, t)| (title.as_str(), t.giver.as_deref())).collect();
         assert_eq!(
@@ -911,6 +1183,218 @@ mod tests {
     }
 
     #[test]
+    fn the_ranks_asked_beside_the_own_one_are_read() {
+        let reputation = json!({
+            "reputationStandings": [
+                {"guid": "junior", "displayName": {"en": "Junior"}, "minReputation": 500},
+                {"guid": "senior", "displayName": {"en": "Sr. Contractor"}, "minReputation": 2600},
+                {"guid": "veteran", "displayName": {"en": "Veteran Contractor"}, "minReputation": 4800},
+                {"guid": "rookie", "displayName": {"en": "Rookie"}, "minReputation": 0},
+                {"guid": "friend", "displayName": {"en": "Friend"}, "minReputation": 100}],
+            "reputationScopes": [
+                {"guid": "work", "displayName": {"en": "Standing"},
+                    "standingGuids": ["rookie", "junior", "senior", "veteran"]},
+                {"guid": "like", "displayName": {"en": "Affinity"}, "standingGuids": ["friend"]}],
+        });
+        let factions: HashMap<String, String> =
+            [("covalex", "Covalex"), ("guild", "Interstellar Transport Guild"), ("union", "United Resource Workers")]
+                .into_iter()
+                .map(|(guid, name)| (guid.to_string(), name.to_string()))
+                .collect();
+        let needs = |faction: &str, scope: &str, standing: &str, exclude: bool| {
+            json!({"level": "contract", "exclude": exclude, "factionReputationGuid": faction, "scopeGuid": scope,
+                "minStandingGuid": standing})
+        };
+        let contract = |id: &str, requirements: Vec<Json>| {
+            json!({"guid": id, "title": {"key": id}, "faction": {"guid": "Covalex"}, "minStandingGuid": "junior",
+                "standingRequirements": requirements})
+        };
+        let all = catalog(json!([
+            contract("both", vec![needs("covalex", "work", "junior", false), needs("guild", "work", "senior", false)]),
+            contract("excluded", vec![needs("guild", "work", "senior", true)]),
+            contract("from_zero", vec![needs("guild", "work", "rookie", false)]),
+            contract("off_its_scale", vec![needs("guild", "like", "senior", false)]),
+            contract(
+                "two",
+                vec![
+                    needs("guild", "work", "senior", false),
+                    needs("union", "work", "junior", false),
+                    needs("union", "work", "senior", false),
+                ]
+            ),
+            contract("other_ladder", vec![needs("covalex", "like", "friend", false)]),
+            contract("higher_rank", vec![needs("covalex", "work", "veteran", false)]),
+            contract(
+                "two_scales",
+                vec![needs("guild", "work", "senior", false), needs("guild", "like", "friend", false)]
+            ),
+        ]));
+        let found = extra_ranks(
+            &all,
+            &standings(&reputation),
+            &scales(&reputation),
+            &factions,
+            &names(&reputation, "reputationScopes"),
+        );
+        let of = |id: &str| -> Vec<(String, String, String, i64)> {
+            found
+                .get(&entry_key(id, None))
+                .into_iter()
+                .flatten()
+                .map(|r| (r.who.clone(), r.ladder.clone(), r.rank.clone(), r.reputation))
+                .collect()
+        };
+        let row = |who: &str, ladder: &str, rank: &str, reputation: i64| {
+            (who.to_string(), ladder.to_string(), rank.to_string(), reputation)
+        };
+        let guild = row("Interstellar Transport Guild", "", "Sr. Contractor", 2600);
+        assert_eq!(of("both"), std::slice::from_ref(&guild));
+        assert_eq!(of("excluded"), []);
+        assert_eq!(of("from_zero"), []);
+        assert_eq!(of("off_its_scale"), []);
+        assert_eq!(of("two"), [guild, row("United Resource Workers", "", "Sr. Contractor", 2600)]);
+        assert_eq!(of("other_ladder"), [row("Covalex", "Affinity", "Friend", 100)]);
+        assert_eq!(of("higher_rank"), [], "a higher rank of the own scale is the lowest one, not one beside it");
+        assert_eq!(
+            of("two_scales"),
+            [
+                row("Interstellar Transport Guild", "Standing", "Sr. Contractor", 2600),
+                row("Interstellar Transport Guild", "Affinity", "Friend", 100),
+            ],
+            "one faction on two scales is two conditions, each naming its scale"
+        );
+        assert!(found.values().flatten().all(|r| !r.unknown), "all of these are read");
+        let terms = terms(&all, &HashMap::new(), &standings(&reputation), &scales(&reputation), &factions, &found);
+        let read = |id: &str| terms.iter().find(|(title, _)| title == id).map(|(_, t)| t);
+        assert_eq!(read("both").map(|t| t.also.len()), Some(1));
+        let veteran = ("Veteran Contractor".to_string(), 4800);
+        assert_eq!(read("higher_rank").and_then(|t| t.lowest.clone()), Some(veteran.clone()));
+        let raised = raised_ranks(&all, &standings(&reputation), &scales(&reputation));
+        assert_eq!(raised, HashMap::from([(entry_key("higher_rank", None), veteran)]));
+
+        // What the contract finder takes it for.
+        let rank = |(name, reputation): (String, i64)| crate::contract_finder::Rank { name, reputation };
+        let found = crate::contract_finder::Contract {
+            rank: read("higher_rank").and_then(|t| t.lowest.clone()).map(rank),
+            ladder: read("higher_rank").and_then(|t| t.ladder.clone()),
+            ..Default::default()
+        };
+        let held = |name: &str, reputation: i64| {
+            crate::contract_finder::takes(&found, &rank((name.to_string(), reputation)), Some("work"))
+        };
+        assert!(!held("Junior", 500), "the rank the contract names does not get it");
+        assert!(held("Veteran Contractor", 4800));
+    }
+
+    #[test]
+    fn the_scale_of_a_contract_is_that_of_its_lowest_rank() {
+        let scales: Scales = [("a", vec!["low"]), ("b", vec!["high"])]
+            .into_iter()
+            .map(|(scope, ranks)| (scope.to_string(), ranks.into_iter().map(str::to_string).collect()))
+            .collect();
+        let standings: HashMap<String, (String, i64)> = [("low", 1), ("high", 5)]
+            .into_iter()
+            .map(|(guid, reputation)| (guid.to_string(), (guid.to_string(), reputation)))
+            .collect();
+        // The guild's rank stands first; the contract's own names the scale.
+        let contract = json!({"faction": {"guid": "f"}, "standingRequirements": [
+            {"factionReputationGuid": "guild", "scopeGuid": "a", "minStandingGuid": "low"},
+            {"factionReputationGuid": "f", "scopeGuid": "b", "minStandingGuid": "high"}]});
+        let lowest = lowest_rank(&contract, &standings, &scales);
+        assert_eq!(lowest.as_deref(), Some("high"));
+        assert_eq!(ladder(&contract, lowest.as_ref(), &scales).as_deref(), Some("b"));
+    }
+
+    /// Every condition that cannot be read in full stands as unknown; one left out for a known reason does not.
+    #[test]
+    fn a_condition_that_cannot_be_read_is_not_dropped() {
+        let reputation = json!({
+            "reputationStandings": [
+                {"guid": "none", "displayName": {"en": "Applicant"}, "minReputation": 0},
+                {"guid": "low", "displayName": {"en": "Junior"}, "minReputation": 500},
+                {"guid": "top", "displayName": {"en": "Master"}, "minReputation": 9000},
+                {"guid": "apart", "displayName": {"en": "Retired"}, "minReputation": 700}],
+            "reputationScopes": [
+                {"guid": "work", "displayName": {"en": "Standing"}, "standingGuids": ["none", "low", "top"]}],
+        });
+        let factions: HashMap<String, String> = [("guild".to_string(), "Guild".to_string())].into_iter().collect();
+        let needs = |id: &str, change: &dyn Fn(&mut Json)| {
+            let mut requirement = json!({"level": "contract", "exclude": false, "factionReputationGuid": "guild",
+                "scopeGuid": "work", "minStandingGuid": "low", "maxStandingGuid": "top"});
+            change(&mut requirement);
+            json!({"guid": id, "title": {"key": id}, "standingRequirements": [requirement]})
+        };
+        let all = catalog(json!([
+            needs("read", &|_| {}),
+            needs("new_field", &|r| r["minAffinity"] = json!(3)),
+            needs("new_field_excluding", &|r| {
+                r["exclude"] = json!(true);
+                r["minAffinity"] = json!(3);
+            }),
+            needs("no_rank", &|r| r["minStandingGuid"] = Json::Null),
+            needs("rank_not_listed", &|r| r["minStandingGuid"] = json!("gone")),
+            needs("no_name", &|r| r["factionReputationGuid"] = json!("nobody")),
+            needs("upper_limit", &|r| r["maxStandingGuid"] = json!("low")),
+            needs("from_zero_with_limit", &|r| {
+                r["minStandingGuid"] = json!("none");
+                r["maxStandingGuid"] = json!("low");
+            }),
+            needs("excluded", &|r| r["exclude"] = json!(true)),
+            needs("from_zero", &|r| r["minStandingGuid"] = json!("none")),
+            needs("off_scale", &|r| r["minStandingGuid"] = json!("apart")),
+        ]));
+        let (standings, scales) = (standings(&reputation), scales(&reputation));
+        let found = extra_ranks(&all, &standings, &scales, &factions, &HashMap::new());
+        let unknown = |id: &str| found.get(&entry_key(id, None)).into_iter().flatten().filter(|r| r.unknown).count();
+        for id in ["new_field", "new_field_excluding", "no_rank", "rank_not_listed", "no_name"] {
+            assert_eq!(unknown(id), 1, "{id}");
+        }
+        assert_eq!((unknown("upper_limit"), unknown("from_zero_with_limit")), (1, 1));
+        for id in ["read", "excluded", "from_zero", "off_scale"] {
+            assert_eq!(unknown(id), 0, "{id}");
+        }
+        let off = entries(&all).find(|c| c["guid"] == "off_scale").unwrap();
+        assert_eq!(rank_gone(off, &standings, &scales).as_deref(), Some("Retired"), "told as unreachable");
+    }
+
+    /// A contract without `minStandingGuid` takes its lowest rank from the requirement of its own faction.
+    #[test]
+    fn the_lowest_rank_can_stand_only_in_the_requirements() {
+        let reputation = json!({
+            "reputationStandings": [
+                {"guid": "low", "displayName": {"en": "Contractor"}, "minReputation": 750}],
+            "reputationScopes": [{"guid": "work", "standingGuids": ["low"]}],
+        });
+        let factions: HashMap<String, String> = [("hh".to_string(), "Headhunters".to_string())].into_iter().collect();
+        let all = catalog(json!([{"guid": "a", "title": {"key": "@a"}, "faction": {"guid": "HH"},
+            "standingRequirements": [{"exclude": false, "factionReputationGuid": "hh", "scopeGuid": "work",
+                "minStandingGuid": "low"}]}]));
+        let (standings, scales) = (standings(&reputation), scales(&reputation));
+        let extra = extra_ranks(&all, &standings, &scales, &factions, &HashMap::new());
+        assert!(extra.is_empty(), "the lowest rank is not said a second time: {extra:?}");
+        let found = terms(&all, &HashMap::new(), &standings, &scales, &factions, &extra);
+        assert_eq!(found[0].1.lowest, Some(("Contractor".to_string(), 750)));
+    }
+
+    /// An entry that lists no rank at all takes the one the blueprint catalog reads of it; one with a rank or a
+    /// requirement keeps what it lists.
+    #[test]
+    fn an_entry_without_any_rank_takes_the_listed_one() {
+        let all = serde_json::to_vec(&catalog(json!([
+            {"guid": "A"},
+            {"guid": "B", "minStandingGuid": "own"},
+            {"guid": "C", "standingRequirements": [{"exclude": true}]},
+        ])))
+        .unwrap();
+        let listed: HashMap<String, String> =
+            ["a", "b", "c"].into_iter().map(|id| (entry_key(id, None), "listed".to_string())).collect();
+        let filled: Json = serde_json::from_slice(&with_listed_ranks(&all, &listed).unwrap()).unwrap();
+        let ranks: Vec<Option<&str>> =
+            filled["contracts"].as_array().unwrap().iter().map(|c| c["minStandingGuid"].as_str()).collect();
+        assert_eq!(ranks, [Some("listed"), Some("own"), None]);
+    }
+
+    #[test]
     fn a_region_names_what_it_holds_beyond_another() {
         for (region, known, beyond) in [
             ("Nyx, Stanton", "Stanton", "Nyx"),
@@ -1000,7 +1484,8 @@ mod tests {
                 "reputationGains": [{"scopeGuid": scope, "amount": 100}]})
         };
         let all = catalog(json!([contract("hauler", "hauling", "h1", "h6"), contract("guard", "faction", "f1", "f1")]));
-        let found = terms(&all, &HashMap::new(), &standings(&reputation), &Scales::new(), &HashMap::new());
+        let found =
+            terms(&all, &HashMap::new(), &standings(&reputation), &Scales::new(), &HashMap::new(), &HashMap::new());
         fn name(rank: &Option<(String, i64)>) -> Option<&str> {
             rank.as_ref().map(|(name, _)| name.as_str())
         }
@@ -1051,6 +1536,29 @@ mod tests {
         assert_eq!(gone(json!({"minStandingGuid": "head"})).as_deref(), Some("Head Contractor"));
         assert_eq!(gone(json!({"minStandingGuid": "vet", "maxStandingGuid": "head"})), None);
         assert_eq!(rank_gone(&json!({"minStandingGuid": "head"}), &standings, &Scales::new()), None);
+    }
+
+    #[test]
+    fn a_scale_is_used_where_a_contract_asks_a_rank_on_it_or_credits_it() {
+        let scale = |id: &str| json!({"guid": id, "standingGuids": [format!("{id}-rank")]});
+        let reputation = json!({
+            "reputationScopes": [scale("ladder"), scale("asked"), scale("credited"), scale("excluded"), scale("none")],
+            "reputationStandings": [
+                {"guid": "ladder-rank", "displayName": {"en": "Rank"}, "minReputation": 5}],
+        });
+        let contracts = catalog(json!([
+            {"minStandingGuid": "ladder-rank"},
+            {"standingRequirements": [
+                {"scopeGuid": "ASKED", "exclude": false},
+                {"scopeGuid": "excluded", "exclude": true}]},
+            {"reputationGains": [
+                {"scopeGuid": "Credited", "amount": null},
+                {"scopeGuid": "none", "amount": 0},
+                {"scopeGuid": "unknown", "amount": 5}]},
+            {"notForRelease": true, "reputationGains": [{"scopeGuid": "none", "amount": 5}]},
+        ]));
+        let used: Vec<String> = used_scales(&contracts, &reputation).into_iter().collect();
+        assert_eq!(used, ["asked", "credited", "ladder"]);
     }
 
     /// Reads (only reads) the `Data.p4k` of the game installed on this computer and prints which titles several

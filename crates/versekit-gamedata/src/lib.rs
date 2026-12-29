@@ -64,6 +64,7 @@ pub mod ship_slots;
 pub mod ship_values;
 mod sources;
 pub mod stand_read;
+mod starters;
 pub mod storage_places;
 mod tech_values;
 pub mod texts_watch;
@@ -390,18 +391,27 @@ impl GameData {
     }
 
     /// From which reputation each rank begins: text key of the rank's name → threshold (see
-    /// [`reputation_ranks::thresholds`]).
+    /// [`reputation_ranks::thresholds`]); `contracts` is the catalog of the contract generators
+    /// ([`GameData::contract_catalog`]), which says which scales are used.
     ///
     /// # Errors
     ///
     /// [`Error::Encrypted`] when the DataForge is encrypted, [`Error::Reputation`] when p4kx cannot build the
-    /// catalog or its JSON cannot be read.
-    pub fn rank_thresholds(&self) -> Result<Vec<(String, i64)>, Error> {
+    /// catalog or a JSON cannot be read.
+    pub fn rank_thresholds(
+        &self,
+        contracts: &[u8],
+    ) -> Result<Vec<(String, versekit_core::injection::ranks::Threshold)>, Error> {
         let catalog = self.catalog_of(reputation_ranks::REPUTATION_RECORDS).map_err(|error| match error {
             Error::Contracts { source } => Error::Reputation { source },
             other => other,
         })?;
-        reputation_ranks::thresholds(&catalog).map_err(|source| Error::Reputation { source: Box::new(source) })
+        let failed = |source: serde_json::Error| Error::Reputation { source: Box::new(source) };
+        let used = contract_reputation::used_scales(
+            &serde_json::from_slice(contracts).map_err(failed)?,
+            &serde_json::from_slice(&catalog).map_err(failed)?,
+        );
+        reputation_ranks::thresholds(&catalog, &used).map_err(failed)
     }
 
     /// Whom each contract credits reputation and the terms of each, in the form of `auftraege` and `angaben` in

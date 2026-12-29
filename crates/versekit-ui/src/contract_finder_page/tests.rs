@@ -19,8 +19,9 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use versekit_core::injection::extra_rank::ExtraRank;
 use versekit_core::jsonio;
-use versekit_core::language::{Choice, set_thread_language};
+use versekit_core::language::{Choice, Lang, set_thread_language, with_language};
 use versekit_core::paths::name_key;
 use versekit_core::theme;
 
@@ -125,6 +126,106 @@ fn the_cells_of_a_contract_read_what_the_data_state() {
     assert_eq!(rank_cell(&unnamed), "from 1,000 reputation");
     assert_eq!(reward_cell(&all[0]), "101,000");
     set_thread_language(Choice::Auto);
+}
+
+/// A contract that asks for ranks beside its own names every one in its row, also under the filter by a rank, and
+/// large among the facts when it is open; so does it for a condition that could not be read.
+#[test]
+fn every_extra_rank_shows_in_the_row_and_in_the_open_contract() {
+    theme::set_thread_current("krt");
+    let rank = |who: &str, rank: &str, reputation| ExtraRank {
+        who: who.into(),
+        rank: rank.into(),
+        reputation,
+        ..ExtraRank::default()
+    };
+    let asked = vec![
+        rank("Interstellar Transport Guild", "Sr. Contractor", 2_600),
+        rank("Mercenary Guild", "Head Contractor", 5_050),
+        rank("United Resource Workers", "Junior", 500),
+        ExtraRank { unknown: true, ..ExtraRank::default() },
+    ];
+    for (lang, label, texts) in [
+        (
+            Lang::De,
+            "Außerdem nötig",
+            [
+                "Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)",
+                "Mercenary Guild: Head Contractor (5.050 Ruf)",
+                "United Resource Workers: Junior (500 Ruf)",
+                "Weitere Bedingung nötig, VerseKit kennt sie noch nicht",
+            ],
+        ),
+        (
+            Lang::En,
+            "Also needed",
+            [
+                "Interstellar Transport Guild: Sr. Contractor (2,600 reputation)",
+                "Mercenary Guild: Head Contractor (5,050 reputation)",
+                "United Resource Workers: Junior (500 reputation)",
+                "Another requirement applies that VerseKit does not know yet",
+            ],
+        ),
+    ] {
+        with_language(lang, || {
+            let mut with = finder();
+            with.contracts[0].also = asked.clone();
+            let mut state = ContractFinderState::of(with);
+            state.view.rank = Some(Rank { name: "Contractor".into(), reputation: 2200 });
+            let mut harness = harness(state);
+            for text in texts {
+                let row = format!("+ {text}");
+                assert!(harness.query_by_label(&row).is_some(), "{text}: the row under the rank filter");
+            }
+            assert!(harness.query_by_label(label).is_none(), "closed");
+            harness.get_by_label("Alpha Run").click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label(label).is_some(), "the fact");
+            assert!(harness.query_by_label(&texts.join("\n")).is_some(), "its values");
+        });
+    }
+}
+
+/// A starter contract carries its mark beside the one of the newest patch, says how many it opens on hover and among
+/// the facts, and the box for them alone keeps only those.
+#[test]
+fn a_starter_contract_is_marked_and_can_be_filtered_for() {
+    theme::set_thread_current("krt");
+    for (lang, only, fact, many, one) in [
+        (
+            Lang::De,
+            "Nur Startaufträge",
+            "Startauftrag",
+            "schaltet 7 weitere Aufträge frei",
+            "schaltet 1 weiteren Auftrag frei",
+        ),
+        (Lang::En, "Only starter contracts", "Starter contract", "unlocks 7 more contracts", "unlocks 1 more contract"),
+    ] {
+        with_language(lang, || {
+            for (n, words) in [(7, many), (1, one)] {
+                let mut with = finder();
+                with.contracts[0].starts = Some(n);
+                with.contracts[0].new_in = Some("5.0.0".into());
+                let count = with.contracts.len();
+                let mut harness = harness(ContractFinderState::of(with));
+                assert!(harness.query_by_label("Start").is_some(), "the mark");
+                harness.get_by_label("Start").hover();
+                // The tooltip waits for the resting pointer.
+                harness.run_steps(12);
+                assert!(harness.query_by_label(&format!("{fact}: {words}")).is_some(), "{words}: on hover");
+                harness.get_by_label("Alpha Run").click();
+                harness.run_steps(3);
+                assert!(harness.query_by_label(words).is_some(), "{words}: among the facts");
+                assert_eq!(order(&mut harness).len(), count);
+                harness.get_by_label(only).click();
+                harness.run_steps(3);
+                assert_eq!(order(&mut harness), [finder().contracts[0].key.clone()]);
+                assert!(harness.state().0.is_narrowed());
+                harness.state_mut().0.reset();
+                assert_eq!(order(&mut harness).len(), count, "the filter is reset with the others");
+            }
+        });
+    }
 }
 
 /// The blueprints of a contract count what is owned of all of the system chosen; without a readable collection only how

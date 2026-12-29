@@ -610,6 +610,7 @@ fn with_terms() -> Inputs {
                 rank_gone: None,
                 personal: None,
                 ladder: None,
+                also: Vec::new(),
             },
         ),
         (

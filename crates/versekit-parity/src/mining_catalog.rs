@@ -251,8 +251,9 @@ pub fn compare(catalog: &Value, mining: &Value) -> Report {
 }
 
 /// Whether the level of a method in the table of the refinery follows the speed and quality the
-/// catalog states: the quality is the level of the yield (1 wasteful to 3 careful) and the speed the
-/// level of the speed (1 slow to 3 fast, the slowest may be 0 in the table).
+/// catalog states: the quality is the level of the yield (1 wasteful to 3 careful), and the speed level
+/// of the table falls into the three speeds of the catalog (up to [`refining::LAST_SLOW_SPEED`] slow, up
+/// to moderate normal, above it fast).
 fn methods(catalog: &Value, report: &mut Report) {
     for process in items(catalog, "refiningProcesses") {
         let name = process["processName"]["en"].as_str().unwrap_or_default();
@@ -273,7 +274,12 @@ fn methods(catalog: &Value, report: &mut Report) {
             _ => 0,
         };
         let yield_agrees = levels[0] == quality;
-        let speed_agrees = levels[1] == speed || (speed == 1 && levels[1] == 0);
+        let group = match levels[1] {
+            0..=refining::LAST_SLOW_SPEED => 1,
+            3..=4 => 2,
+            _ => 3,
+        };
+        let speed_agrees = group == speed;
         if yield_agrees && speed_agrees {
             report.methods_match.push((*key).to_string());
         } else {
@@ -437,8 +443,8 @@ mod tests {
     #[test]
     fn the_methods_are_compared_with_the_table_and_only_told() {
         let report = compare(&catalog(), &mining());
-        // Dinyx: careful, slow = the table's 3 and 0; Gaskin: fast and normal = the table's 2 and 3; Kazen: the
-        // made-up catalog says fast and careful, the table 1 and 2.
+        // Dinyx: careful, slow = the table's 3 and 0; Gaskin: fast and normal = the table's 6 and 2; Kazen: the
+        // made-up catalog says fast and careful, the table 3 (normal) and 1.
         assert_eq!(report.methods_match, ["dinyx", "gaskin"]);
         assert_eq!(report.methods_differ.len(), 1, "{:?}", report.methods_differ);
         assert!(report.methods_differ[0].starts_with("Kazen Winnowing"));

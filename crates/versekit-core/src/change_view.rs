@@ -273,7 +273,8 @@ pub fn clean(raw: &str) -> String {
                 rest = after;
                 continue;
             }
-            let rank = inside.strip_prefix("ab ").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '.'));
+            // The addition of the rank thresholds, as VerseKit writes it behind a rank name.
+            let rank = crate::injection::ranks::strip_suffix(&format!(" [{inside}]")).is_empty();
             if inside == "PH" || inside == "BP" || rank {
                 rest = after;
                 continue;

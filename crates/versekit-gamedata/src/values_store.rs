@@ -437,6 +437,14 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
             let slots_missing = missing_beside(crate::ship_slots::SHIPS_FILE);
             // The levels of the processing methods came with 5.2.1, the same way.
             let refining_missing = missing_beside(crate::refining_processes::FILE);
+            // A file of their earlier format is read again, the same way.
+            let refining_outdated = stamp.source == "archive"
+                && !archive.is_empty()
+                && supply.game_closed()
+                && Path::new(cache_file).parent().is_some_and(|folder| {
+                    let file = folder.join(crate::refining_processes::FILE);
+                    versekit_core::refining::game_file_outdated(&file.to_string_lossy())
+                });
             // The mining equipment came with the answer whether a rock cracks, the same way.
             let mining_missing = missing_beside(versekit_core::mining_gear::FILE);
             // The size, class, grade and maker of the items for the catalog of the shops, the same way.
@@ -481,6 +489,7 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                 || scmdb_missing
                 || slots_missing
                 || refining_missing
+                || refining_outdated
                 || mining_missing
                 || traits_missing
                 || parts_outdated
@@ -1046,6 +1055,14 @@ mod tests {
             current.rebuild.is_none(),
             "same archive, scmdb filled, slots, parts, ship values and processing methods there"
         );
+        // Processing methods of an earlier format are read once again; not while the game runs. The file as the
+        // reading writes it now is current.
+        let refining = dir.join(crate::refining_processes::FILE);
+        fs::write(&refining, br#"{"format": 1, "build": "", "kanal": "LIVE", "verfahren": []}"#).unwrap();
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some(), "the methods are of an earlier format");
+        assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "but not while the game runs");
+        fs::write(&refining, crate::refining_processes::text(&[], None, "LIVE")).unwrap();
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_none(), "written in the format of today");
         // The mining equipment alone missing makes the reading due as well.
         let mining = dir.join(versekit_core::mining_gear::FILE);
         fs::remove_file(&mining).unwrap();

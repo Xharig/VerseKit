@@ -47,6 +47,12 @@ pub struct Words {
     pub rep_min: &'static str,
     pub rep_max: &'static str,
     pub rank_gone: &'static str,
+    /// Said before a rank asked for beside the contract's own.
+    pub also_needed: &'static str,
+    /// Said for a condition of a contract VerseKit cannot read.
+    pub unknown_requirement: &'static str,
+    /// The reputation a rank starts at, `{n}` its points.
+    pub rep_amount: &'static str,
     /// A rank without a name: `{n}` is its reputation.
     pub rep_from: &'static str,
     pub rep_below: &'static str,
@@ -119,6 +125,9 @@ pub const GERMAN: Words = Words {
     rep_min: "Min. Reputation",
     rep_max: "Max. Reputation",
     rank_gone: "Rang nicht erreichbar",
+    also_needed: "Zusätzlich nötig",
+    unknown_requirement: "Weitere Bedingung nötig, VerseKit kennt sie noch nicht",
+    rep_amount: "{n} Ruf",
     rep_from: "ab {n} Ruf",
     rep_below: "unter 0 Ruf",
     payout: "Belohnung",
@@ -179,6 +188,9 @@ pub const ENGLISH: Words = Words {
     rep_min: "Min. reputation",
     rep_max: "Max. reputation",
     rank_gone: "Rank cannot be reached",
+    also_needed: "Also needed",
+    unknown_requirement: "Another requirement applies that VerseKit does not know yet",
+    rep_amount: "{n} reputation",
     rep_from: "from {n} reputation",
     rep_below: "below 0 reputation",
     payout: "Payout",

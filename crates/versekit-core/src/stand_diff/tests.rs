@@ -284,6 +284,36 @@ fn values_are_compared_exactly() {
     assert_eq!(changes_of(&compare(&with(Leaf::Int(1)), &with(Leaf::Bool(true))))[0].3, Kind::Value);
 }
 
+/// What a later reader reads from data that were there before is no news against an older stand; between two stands of
+/// the same reader it is a change of the game.
+#[test]
+fn a_field_added_by_the_reader_is_not_told() {
+    let entry_of = |extra: bool| {
+        let mut fields = vec![("cooldown", Leaf::Int(5))];
+        if extra {
+            fields.extend([("start", Leaf::Int(3)), ("zweitruf[0].rang", text("Junior"))]);
+        }
+        entry(&fields)
+    };
+    let way = |extra: bool| {
+        let mut fields = vec![("wege[0].auftrag", text("a"))];
+        if extra {
+            fields.push(("wege[0].zweitruf[0].rang", text("Junior")));
+        }
+        entry(&fields)
+    };
+    let stand = |reader: &str, extra: bool| {
+        stand_of(
+            reader,
+            &[("auftragsruf.angaben", vec![("t", entry_of(extra))]), ("katalog.bauplaene", vec![("b", way(extra))])],
+        )
+    };
+    let cmp = compare(&stand("reader-1", false), &stand("reader-2", true));
+    assert!(cmp.rows.is_empty(), "{:?}", cmp.rows);
+    assert!(cmp.counts.iter().all(|c| c.changed == 0), "{:?}", cmp.counts);
+    assert!(!compare(&stand("reader-2", false), &stand("reader-2", true)).rows.is_empty());
+}
+
 #[test]
 fn a_reader_of_another_version_compares_common_fields_only() {
     let old = stand_of(

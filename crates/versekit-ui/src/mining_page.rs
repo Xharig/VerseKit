@@ -86,6 +86,8 @@ pub struct MiningState {
     /// The levels of the processing methods: read from the game data where they were kept, else the table.
     methods: refining::Methods,
     methods_seen: Option<SystemTime>,
+    /// The file of the methods is of an earlier format and has to be written again.
+    methods_outdated: bool,
     /// Where the reading of the game data comes from, to ask for the file of the methods when it is missing.
     supply: Option<std::sync::Arc<dyn values_store::Supply>>,
     /// The reading this page started for that file, and whether it was started (once for a page).
@@ -177,6 +179,7 @@ impl Default for MiningState {
             second: 0,
             methods: refining::Methods::table(),
             methods_seen: None,
+            methods_outdated: false,
             supply: None,
             methods_reading: None,
             methods_asked: false,
@@ -214,12 +217,13 @@ impl MiningState {
         self
     }
 
-    /// The file of the processing methods is missing: starts the reading of the game data that keeps it, once for
-    /// this page. Only with the archive free to read (the game is closed, [`archive_lock::may_read`]) and a supply
+    /// The file of the processing methods is missing or of an earlier format: starts the reading of the game data
+    /// that keeps it, once for this page. Only with the archive free to read (the game is closed, [`archive_lock::may_read`]) and a supply
     /// that reads it, and not while a reading of the values already runs (the page Herstellung starts one at the
     /// start of the program): that one writes the file too.
     fn ask_for_methods(&mut self, ctx: &egui::Context, now: f64) {
-        if self.methods_asked || self.methods_seen.is_some() || now - self.methods_checked < ASK_SECONDS {
+        let current = self.methods_seen.is_some() && !self.methods_outdated;
+        if self.methods_asked || current || now - self.methods_checked < ASK_SECONDS {
             return;
         }
         let (Some(paths), Some(supply)) = (&self.paths, &self.supply) else { return };
@@ -255,6 +259,7 @@ impl MiningState {
         let Some(paths) = &self.paths else { return };
         let file = paths.app_file(refining::GAME_FILE);
         self.methods_seen = file_time(&file);
+        self.methods_outdated = refining::game_file_outdated(&file);
         self.methods = refining::Methods::from_game_file(&file).unwrap_or_else(refining::Methods::table);
     }
 
@@ -744,11 +749,23 @@ fn axis_word(axis: &str) -> String {
     t(&format!("s_rm_{axis}"))
 }
 
+/// The word of each speed level, from the slowest to the fastest.
+const SPEED_WORDS: [&str; refining::FASTEST as usize + 1] = [
+    "s_rm_t_am_langsamsten",
+    "s_rm_t_sehr",
+    "s_rm_t_langsam",
+    "s_rm_t_etwas_langsam",
+    "s_rm_t_mittel",
+    "s_rm_t_etwas_schnell",
+    "s_rm_t_schnell",
+    "s_rm_t_sehr_schnell",
+    "s_rm_t_am_schnellsten",
+];
+
 /// The line of levels of a method: yield, speed, costs in words.
 fn method_line(methods: &refining::Methods, key: &str) -> String {
     let size = |level: u8| t(["s_rm_s_gering", "s_rm_s_moderat", "s_rm_s_hoch"][usize::from(level.clamp(1, 3) - 1)]);
-    let speed = t(["s_rm_t_sehr", "s_rm_t_langsam", "s_rm_t_mittel", "s_rm_t_schnell"]
-        [usize::from(methods.level(key, "tempo").min(3))]);
+    let speed = t(SPEED_WORDS[usize::from(methods.level(key, "tempo").min(refining::FASTEST))]);
     // A high cost advantage means low costs: the word is turned round.
     let costs = size(4 - methods.level(key, "kosten").clamp(1, 3));
     tf(
@@ -801,7 +818,7 @@ fn method_box(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
                 .color(color(scheme.accent)),
         );
         card.label(sub(scheme, method_line(methods, best)));
-        if methods.level(best, "tempo") <= 1 {
+        if methods.level(best, "tempo") <= refining::LAST_SLOW_SPEED {
             card.label(sub(scheme, t("s_rm_zeit_laeuft")));
         }
         widgets::collapsing(&t("s_rm_alle")).id_salt("methoden-vergleich").show(card, |inner| {

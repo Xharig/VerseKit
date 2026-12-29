@@ -32,16 +32,66 @@ use crate::jsonio::{self, Map, Value};
 use crate::paths::Paths;
 
 pub const CACHE_FILE: &str = "rufstufen.json";
-/// From 2 read from the game data; a table of format 1 is read anew once.
-pub const FORMAT: i64 = 2;
+/// From 2 read from the game data, from 3 with the thresholds of the scales the contracts use and the pairs of
+/// faction and guild ([`Threshold`]); a table of an older format is read anew once.
+pub const FORMAT: i64 = 3;
 /// Standings from this threshold get a number.
 pub const MIN_SHOWN: i64 = 1;
 /// The setting „Ruf-Stufen an den Rängen“.
 pub const SETTING: &str = "ruf_stufen";
 
-/// Our addition at the end of a rank name (`rank_thresholds._SUFFIX`).
-static SUFFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"{}\[(?:ab [\d.]+|[\d,]+\+)\]$", crate::text::PY_SPACE)).expect("pattern"));
+/// Our addition at the end of a rank name (`rank_thresholds._SUFFIX`), with one or two thresholds.
+static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"{}\[(?:ab [\d.]+(?:, Gilde [\d.]+)?|[\d,]+\+(?:, guild [\d,]+\+)?)\]$",
+        crate::text::PY_SPACE
+    ))
+    .expect("pattern")
+});
+
+/// From which reputation a rank name begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Threshold {
+    /// The same on every scale the contracts use.
+    One(i64),
+    /// One on the scale of the contractors and another on the scale of their guild, which show the same name.
+    FactionGuild(i64, i64),
+}
+
+impl Threshold {
+    /// The form in `rufstufen.json` and in a stand: a number, or `[faction, guild]`.
+    pub fn value(self) -> Value {
+        match self {
+            Threshold::One(value) => Value::int(value),
+            Threshold::FactionGuild(faction, guild) => Value::Array(vec![Value::int(faction), Value::int(guild)]),
+        }
+    }
+
+    /// [`Threshold::value`] read back; `None` for any other form.
+    pub fn read(value: &Value) -> Option<Threshold> {
+        let number = |value: &Value| match value {
+            Value::Int(text) => text.parse::<i64>().ok(),
+            _ => None,
+        };
+        match value {
+            Value::Array(pair) => match pair.as_slice() {
+                [faction, guild] => Some(Threshold::FactionGuild(number(faction)?, number(guild)?)),
+                _ => None,
+            },
+            other => number(other).map(Threshold::One),
+        }
+    }
+
+    /// The addition to the rank name; `None` below [`MIN_SHOWN`].
+    pub fn suffix(self, lang_code: &str) -> Option<String> {
+        match self {
+            Threshold::One(value) => (value >= MIN_SHOWN).then(|| suffix(value, lang_code)),
+            Threshold::FactionGuild(faction, guild) => {
+                (faction >= MIN_SHOWN && guild >= MIN_SHOWN).then(|| pair_suffix(faction, guild, lang_code))
+            }
+        }
+    }
+}
 
 /// The oldest format that is still read: its thresholds count until they are read anew.
 const OLDEST_FORMAT: i64 = 1;
@@ -73,11 +123,11 @@ pub fn load(paths: &Paths) -> Stored {
 }
 
 /// Writes the thresholds of `version`; whether it worked.
-pub fn save(paths: &Paths, version: &str, table: &[(String, i64)]) -> bool {
+pub fn save(paths: &Paths, version: &str, table: &[(String, Threshold)]) -> bool {
     let data: Map = vec![
         ("format".into(), Value::int(FORMAT)),
         ("version".into(), Value::str(version)),
-        ("stufen".into(), Value::Object(table.iter().map(|(k, v)| (k.clone(), Value::int(*v))).collect())),
+        ("stufen".into(), Value::Object(table.iter().map(|(k, v)| (k.clone(), v.value())).collect())),
     ];
     let target = paths.app_file(CACHE_FILE);
     let text = jsonio::dumps(&Value::Object(data), None, false);
@@ -92,7 +142,7 @@ pub fn save(paths: &Paths, version: &str, table: &[(String, i64)]) -> bool {
 
 /// `rank_thresholds.refresh`: reads the thresholds with `read` when none are stored, they belong to another game
 /// version or stand in an older format. Returns the number of keys; when `read` gives nothing the old state stays.
-pub fn refresh(paths: &Paths, game_version: &str, read: &dyn Fn() -> Option<Vec<(String, i64)>>) -> usize {
+pub fn refresh(paths: &Paths, game_version: &str, read: &dyn Fn() -> Option<Vec<(String, Threshold)>>) -> usize {
     let old = load(paths);
     let current = old.format == FORMAT && (game_version.is_empty() || old.version == game_version);
     if !old.thresholds.is_empty() && current {
@@ -110,6 +160,15 @@ fn grouped(value: i64, sep: &str) -> String {
 /// `rank_thresholds.suffix`: ` [ab 10.000]` in German, ` [10,000+]` else.
 pub fn suffix(value: i64, lang_code: &str) -> String {
     if lang_code == "de" { format!(" [ab {}]", grouped(value, ".")) } else { format!(" [{}+]", grouped(value, ",")) }
+}
+
+/// ` [ab 1.650, Gilde 2.600]` in German, ` [1,650+, guild 2,600+]` else.
+pub fn pair_suffix(faction: i64, guild: i64, lang_code: &str) -> String {
+    if lang_code == "de" {
+        format!(" [ab {}, Gilde {}]", grouped(faction, "."), grouped(guild, "."))
+    } else {
+        format!(" [{}+, guild {}+]", grouped(faction, ","), grouped(guild, ","))
+    }
 }
 
 /// `rank_thresholds.strip_suffix`.
@@ -130,12 +189,7 @@ pub fn build_table(paths: &Paths, lang_code: &str, stored: &Stored) -> Vec<(Stri
     stored
         .thresholds
         .iter()
-        .filter_map(|(key, value)| match value {
-            Value::Int(text) => {
-                text.parse::<i64>().ok().filter(|v| *v >= MIN_SHOWN).map(|v| (key.clone(), suffix(v, lang_code)))
-            }
-            _ => None,
-        })
+        .filter_map(|(key, value)| Some((key.clone(), Threshold::read(value)?.suffix(lang_code)?)))
         .collect()
 }
 
@@ -158,7 +212,7 @@ mod tests {
         let reads = Cell::new(0);
         let table = |value: i64| {
             reads.set(reads.get() + 1);
-            Some(vec![("RepStanding_Barter_Rank1_Name".to_string(), value)])
+            Some(vec![("RepStanding_Barter_Rank1_Name".to_string(), Threshold::One(value))])
         };
         assert_eq!(refresh(&paths, "4.3", &|| None), 0);
         assert_eq!(refresh(&paths, "4.3", &|| table(340)), 1);
@@ -196,13 +250,52 @@ mod tests {
         refresh(&paths, "4.10.2", &|| {
             reads.set(reads.get() + 1);
             Some(vec![
-                ("RepStanding_Barter_Rank1_Name".to_string(), 340),
-                ("RepScope_Contractor_Rank1".to_string(), 800),
+                ("RepStanding_Barter_Rank1_Name".to_string(), Threshold::One(340)),
+                ("RepScope_Contractor_Rank1".to_string(), Threshold::FactionGuild(350, 650)),
             ])
         });
         assert_eq!(reads.get(), 1, "the same game version is read anew for the new format");
         assert_eq!((load(&paths).format, load(&paths).thresholds.len()), (FORMAT, 2));
+        assert_eq!(
+            build_table(&paths, "de", &load(&paths)),
+            [
+                ("RepStanding_Barter_Rank1_Name".to_string(), " [ab 340]".to_string()),
+                ("RepScope_Contractor_Rank1".to_string(), " [ab 350, Gilde 650]".to_string()),
+            ]
+        );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Both forms of the addition are taken off whole, in both languages, and writing again doubles nothing.
+    #[test]
+    fn both_forms_are_taken_off_and_never_doubled() {
+        for lang in ["de", "en"] {
+            for threshold in [Threshold::One(21_150), Threshold::FactionGuild(1_650, 2_600)] {
+                let tail = threshold.suffix(lang).unwrap();
+                let written = with_suffix("Sr. Contractor", &tail);
+                assert_eq!(written, format!("Sr. Contractor{tail}"));
+                assert_eq!(with_suffix(&written, &tail), written, "writing again doubles nothing");
+                assert_eq!(strip_suffix(&written), "Sr. Contractor", "{written}");
+                for other in ["de", "en"] {
+                    for next in [Threshold::One(350), Threshold::FactionGuild(350, 650)] {
+                        let next = next.suffix(other).unwrap();
+                        assert_eq!(with_suffix(&written, &next), format!("Sr. Contractor{next}"), "{written}");
+                    }
+                }
+            }
+        }
+        assert_eq!(Threshold::FactionGuild(1_650, 2_600).suffix("de").unwrap(), " [ab 1.650, Gilde 2.600]");
+        assert_eq!(Threshold::FactionGuild(1_650, 2_600).suffix("en").unwrap(), " [1,650+, guild 2,600+]");
+        assert_eq!(Threshold::One(0).suffix("de"), None);
+    }
+
+    #[test]
+    fn a_threshold_is_read_back_and_anything_else_is_nothing() {
+        for threshold in [Threshold::One(5), Threshold::FactionGuild(350, 650)] {
+            assert_eq!(Threshold::read(&threshold.value()), Some(threshold));
+        }
+        assert_eq!(Threshold::read(&Value::str("350")), None);
+        assert_eq!(Threshold::read(&Value::Array(vec![Value::int(1)])), None);
     }
 
     #[test]

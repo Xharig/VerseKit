@@ -37,6 +37,7 @@
 //! found by their form; never in a freshly placed file, where the same form
 //! can belong to another tool.
 
+pub mod extra_rank;
 pub mod form;
 pub mod item_info;
 pub mod item_stats;
@@ -730,7 +731,11 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
             crate::text::py_strip(&form::TITLE_MARK.replace_all(&text, "")).to_string()
         };
         let digits = |v: &Value| texts::group_digits(texts::py_int(Some(v)).unwrap_or(0), words.separator);
-        let ctx = item_info::ItemContext { words: &words, title_of: &title_of, digits: &digits };
+        let extra_of = |key: &str| {
+            let entry = terms::entry_for(&inputs.reputation.terms, key);
+            extra_rank::read(entry.and_then(|e| e.iter().find(|(k, _)| k == extra_rank::FIELD)).map(|(_, v)| v))
+        };
+        let ctx = item_info::ItemContext { words: &words, title_of: &title_of, digits: &digits, extra_of: &extra_of };
         item_info::build(
             item_source,
             &inputs.missions,

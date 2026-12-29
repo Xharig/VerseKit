@@ -405,22 +405,41 @@ mod tests {
         // Speed first, then costs.
         let mut state = MiningState { first: 3, second: 2, ..MiningState::default() };
         let (shown, _) = mining(&context(), &mut state, 900.0);
-        assert!(shown.contains(&tf("s_rm_nimm", &[("0", Arg::from("Cormack Method"))])), "{shown:?}");
+        assert!(shown.contains(&tf("s_rm_nimm", &[("0", Arg::from("XCR Reaction"))])), "{shown:?}");
         assert!(!shown.contains(&t("s_rm_zeit_laeuft")), "a fast method: {shown:?}");
+    }
+
+    /// Each of the nine speed levels has its own word in both languages, and the line of a method says the word of
+    /// its level.
+    #[test]
+    fn every_speed_level_has_its_own_word() {
+        let _language = crate::language_lock();
+        for choice in [Choice::De, Choice::En] {
+            set_thread_language(choice);
+            let words: std::collections::BTreeSet<String> = SPEED_WORDS.iter().map(|key| t(key)).collect();
+            assert_eq!(words.len(), SPEED_WORDS.len(), "{words:?}");
+            assert!(SPEED_WORDS.iter().all(|key| t(key) != *key), "a key without a text: {words:?}");
+            let methods = refining::Methods::table();
+            for (key, _, levels) in refining::METHODS {
+                let said = t(SPEED_WORDS[usize::from(levels[1])]);
+                assert!(method_line(&methods, key).contains(&format!("· {said} ·")), "{key}: {said}");
+            }
+        }
+        set_thread_language(Choice::De);
     }
 
     /// The levels the reading of the game data keeps: those of 4.10.2 (the same as the table holds) with one made-up
     /// change, so that the page shows the file leads: Electrostarolysis is fast and cheap.
-    const GAME_4_10_2: &str = r#"{"format": 1, "build": "4.10.2-LIVE.12913470", "kanal": "KANAL", "verfahren": [
-        {"name": "Pyrometric Chromalysis", "ertrag": 3, "tempo": 3, "kosten": 1},
-        {"name": "Gaskin Process", "ertrag": 2, "tempo": 3, "kosten": 1},
+    const GAME_4_10_2: &str = r#"{"format": 2, "build": "4.10.2-LIVE.12913470", "kanal": "KANAL", "verfahren": [
+        {"name": "Pyrometric Chromalysis", "ertrag": 3, "tempo": 5, "kosten": 1},
+        {"name": "Gaskin Process", "ertrag": 2, "tempo": 6, "kosten": 1},
         {"name": "Dinyx Solventation", "ertrag": 3, "tempo": 0, "kosten": 3},
         {"name": "Ferron Exchange", "ertrag": 3, "tempo": 1, "kosten": 2},
-        {"name": "Kazen Winnowing", "ertrag": 1, "tempo": 2, "kosten": 3},
-        {"name": "Thermonatic Deposition", "ertrag": 2, "tempo": 1, "kosten": 3},
-        {"name": "Electrostarolysis", "ertrag": 2, "tempo": 3, "kosten": 3},
-        {"name": "Cormack Method", "ertrag": 1, "tempo": 3, "kosten": 2},
-        {"name": "XCR Reaction", "ertrag": 1, "tempo": 3, "kosten": 1}]}"#;
+        {"name": "Kazen Winnowing", "ertrag": 1, "tempo": 3, "kosten": 3},
+        {"name": "Thermonatic Deposition", "ertrag": 2, "tempo": 2, "kosten": 3},
+        {"name": "Electrostarolysis", "ertrag": 2, "tempo": 7, "kosten": 3},
+        {"name": "Cormack Method", "ertrag": 1, "tempo": 7, "kosten": 2},
+        {"name": "XCR Reaction", "ertrag": 1, "tempo": 8, "kosten": 1}]}"#;
 
     #[test]
     fn the_levels_kept_from_the_game_data_lead_the_advice_and_say_where_they_come_from() {
@@ -582,6 +601,16 @@ mod tests {
         std::fs::write(paths.app_file(refining::GAME_FILE), "{}").unwrap();
         let mut state = MiningState::with_files(&paths).with_supply(supply.clone());
         assert!(!draw_for(&mut state, 1.5, || supply.asked() > 0), "read although the file is there");
+        let _ = std::fs::remove_dir_all(dir);
+
+        // A file of an earlier format counts like a missing one: the table is shown and one reading starts.
+        let supply = std::sync::Arc::new(Counting::default());
+        let (_, paths, dir) = page_on_machine("verfahren-alt", true);
+        std::fs::write(paths.app_file(refining::GAME_FILE), r#"{"format": 1, "verfahren": []}"#).unwrap();
+        let mut state = MiningState::with_files(&paths).with_supply(supply.clone());
+        assert_eq!(state.methods, refining::Methods::table());
+        assert!(draw_until(&mut state, || supply.asked() == 1), "no reading for the old file");
+        assert!(!draw_for(&mut state, 1.5, || supply.asked() > 1), "a second reading was started");
         let _ = std::fs::remove_dir_all(dir);
 
         // Without a supply the page never reads.

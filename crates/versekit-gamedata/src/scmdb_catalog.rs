@@ -365,7 +365,8 @@ fn reputation_gain(contract: &Value, rewards: &[Value]) -> Option<i64> {
 /// How hard a contract is to get into: the lowest reputation first, at a
 /// tie the higher reward.
 pub(crate) fn ease(contract: &Value) -> (f64, f64) {
-    let reputation = contract.get("minStanding").and_then(|rank| float_of(rank.get("minReputation")));
+    let rank = crate::contract_info::lowest_standing(contract);
+    let reputation = rank.and_then(|rank| float_of(rank.get("minReputation")));
     (reputation.unwrap_or(NO_REPUTATION), float_of(contract.get("rewardUEC")).unwrap_or(0.0))
 }
 
@@ -390,7 +391,7 @@ fn candidate(contract: &Value, merged: &Value, fixes: &Fixes) -> Candidate {
         .faction_of(contract)
         .and_then(|guid| factions?.get(guid.as_str()))
         .and_then(|faction| non_empty(faction.get("name")));
-    let rank = contract.get("minStanding").filter(|rank| rank.is_object());
+    let rank = crate::contract_info::lowest_standing(contract);
     let rewards = items(merged.get("factionRewardsPools"));
     let title = non_empty(contract.get("title"));
     Candidate {
@@ -403,6 +404,7 @@ fn candidate(contract: &Value, merged: &Value, fixes: &Fixes) -> Candidate {
             reputation_gain: reputation_gain(contract, rewards),
             rank: rank.and_then(|rank| non_empty(rank.get("name"))),
             rank_reputation: rank.and_then(|rank| int_of(rank.get("minReputation"))),
+            also: crate::contract_info::extra_ranks(contract),
             place: pickup_place(contract, merged.get("locationPools")),
         },
         title,

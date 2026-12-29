@@ -6,7 +6,7 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
-## v5.14.0 - 2026-12-28
+## v5.14.0 - 2026-12-29
 
 > Update 5.14.0 shows the same thing the same way everywhere: blueprints, rewards,
 > finances, stock and statistics match on the page, the overlay and the Stream Deck.
@@ -25,7 +25,11 @@ The project follows SemVer: `MAJOR.MINOR.PATCH`.
 - **Trade routes from the Basetool, for members with a Basetool connection:** On the “Trade runs” tab of “Trade” you can search, save and fly the trade routes of the KRT Profit Basetool step by step, beside the calculation of VerseKit. This works once the Basetool releases them and you grant the permission for it under Basetool in the settings. Without a connection the page stays as it is.
 - **Setup asks for the data folder first:** On a new computer, VerseKit asks where your data should be kept and saves nothing before that. If the folder cannot be written to, it tells you why. Thanks to tpihl.
 - **Contract finder, new contracts:** Contracts of the newest patch carry the mark “New”, and a drop-down shows only the new ones of a game version.
-- **Menu:** Under General you can switch off that a jump to a page folds its menu group.
+- **Menu:** Under General you can switch off that jumping to a page folds its menu group.
+- **Second required reputation:** If a contract also asks for a rank with a guild, or for a second rank, it is shown now: in the contract finder, under “Where from?” and in the in-game texts.
+- **Starter contracts:** The contract finder marks contracts that unlock further ones with “Start”, says how many, and can show them alone.
+- **Reputation thresholds on every rank:** In the reputation menu, the ranks that had no number so far now also show how much reputation they start at. Where a contractor and its guild share a rank name, both values are shown, for example “[1,650+, guild 2,600+]”.
+- **Stream Deck, pulse curve:** The curve now shows your real pulse. The faster your heart beats, the closer and higher the spikes.
 
 ### Changed
 
@@ -35,7 +39,7 @@ The project follows SemVer: `MAJOR.MINOR.PATCH`.
 - **New “Changed game values” page:** one page without tabs and without a “Compare” button. At the top you choose “What is new in … compared with …”, below it are the search, the sections and cards with “old → new”; blue means better, yellow worse. A change many parts share stands in one box, and what existed before is no longer called “new” but “Now with” those values.
 - **Contract finder:** It is now one list with rank, reputation, payout, cooldown and your blueprints. Open a contract and you see first where to accept it and which rank and reputation you need, then what to do. Empty [CONTRACTOR] entries are gone. “Missions & log” is now called “Contract log” and sits right below. When a giver has several rank ladders, such as Covalex, the rank filter shows them apart.
 - **Less memory:** VerseKit needs noticeably less memory. Switching between LIVE and PTU needs far less too and no longer reads the game data anew every time.
-- **Stream Deck, more at a glance:** The CrimeStat key and the pilot dial show the level (“CS 1” to “CS 5”) instead of only “WANTED”. The ship field shows the maker and the weapons, the contract field shows the reward.
+- **Stream Deck, more at a glance:** The CrimeStat key and the pilot dial show the level (“CS 1” to “CS 5”) instead of only “WANTED”. The ship field shows the maker and the weapons, the contract field shows the reward. The ring of the quantum key runs empty with the time left on the way.
 - **Basetool:** VerseKit is ready for the Basetool's new catalogue permissions. Please connect once again when VerseKit asks you to.
 - **Error report:** It says why no telemetry passphrase was found, without showing it.
 - **Stream Deck:** The switch “Compact dials” is gone because the new dials no longer use it. Simple dials always show name and value.
@@ -64,6 +68,7 @@ The project follows SemVer: `MAJOR.MINOR.PATCH`.
 - **Statistics:** Tiles and pages show the same figures. “Last 7 days” means the same seven days everywhere, completed contracts and quantum jumps count your own only, and the contract log shows your local time.
 - **Stream Deck and Touch Portal:** The refinery key and the running contracts count like the page and the overlay. The start page and the contract log show as open exactly the contracts the overlay shows.
 - **Mining:** The page, the overlay and the stock say the same about a scanner number and an ore everywhere. The best refinery and the prices of parts match in every view.
+- **Refining methods, speed:** VerseKit now shows all nine speed levels of the game. Gaskin and XCR are no longer called “never worth it”, and XCR is recommended as the fastest method.
 - **Executive hangar and refinery:** The page, the overlay, the Stream Deck and Touch Portal show the same phase and the same time left, also during the reset.
 - **Overlay, running contracts:** Several running contracts of the same title are all counted at once.
 - **Update check:** If GitHub does not answer in time once, VerseKit no longer reports that as an error. Thanks to Rhinopias.

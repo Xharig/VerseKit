@@ -97,6 +97,8 @@ pub struct ValueLook {
     pub scale: Option<(Vec<(u8, &'static str)>, u8)>,
     /// The last readings of a [`Face::Trace`], 0 to 1.
     pub series: Vec<f32>,
+    /// The counted beats of a [`Face::Pulse`]; `None` for a pulse that has not changed yet.
+    pub beats: Option<draft::Beats>,
     pub boost: BoostPhase,
     /// The word under the number of the boost (full, firing, charging).
     pub word: String,
@@ -116,6 +118,7 @@ impl ValueLook {
             share: None,
             scale: None,
             series: Vec::new(),
+            beats: None,
             boost: BoostPhase::Full,
             word: String::new(),
             moment: 0.0,
@@ -237,7 +240,7 @@ fn picture(svg: &str, colours: &KeyColours) -> Vec<u8> {
 }
 
 /// The number of a text: its first run of digits and separators (`71 %` → 71, `1,5` → 1.5).
-fn number_of(text: &str) -> Option<f64> {
+pub(crate) fn number_of(text: &str) -> Option<f64> {
     let start = text.find(|c: char| c.is_ascii_digit())?;
     let run: String = text[start..].chars().take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.').collect();
     run.replace(',', ".").parse().ok()
@@ -289,7 +292,10 @@ pub fn value_svg(look: &ValueLook, ctx: &Ctx) -> String {
             draft::trace_key(ctx, name, text, &ys)
         }
         Face::Pulse => match number_of(text) {
-            Some(v) => draft::pulse_key(ctx, v),
+            Some(v) => {
+                let steady = || draft::Beats::steady(v);
+                draft::pulse_key(ctx, v, &look.beats.clone().unwrap_or_else(steady))
+            }
             None => draft::unknown_key(ctx, name),
         },
         Face::Boost => match percent {

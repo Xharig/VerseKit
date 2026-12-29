@@ -30,7 +30,7 @@ use versekit_core::catalog_cache::{self, Blueprint, CatalogCache, Mission, Place
 use versekit_core::collection::{Collection, NoCatalog};
 use versekit_core::contract_rewards::marked;
 use versekit_core::export::{self, FileExports};
-use versekit_core::injection::terms;
+use versekit_core::injection::{extra_rank, terms};
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::logscan::Identity;
@@ -2675,8 +2675,12 @@ fn origin_detail(
             ("hk_fraktion", if best.faction.is_empty() { dash() } else { best.faction.clone() }),
             ("hk_annahme", best.place.as_ref().map_or_else(dash, bp::place_text)),
             ("hk_rang", rank),
+            ("hk_zweitruf", extra_rank::shown(&best.also).join("\n")),
             ("hk_belohnung", reward_text(lang, best).unwrap_or_else(dash)),
         ] {
+            if value.is_empty() {
+                continue;
+            }
             grid.label(RichText::new(t(label)).small().color(color(scheme.sub)));
             grid.label(value);
             grid.end_row();
@@ -2759,6 +2763,7 @@ pub(crate) fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, wa
             below.extend(terms::rank_label(rank, way.rank_reputation));
         }
     }
+    below.extend(extra_rank::shown(&way.also).into_iter().map(|extra| format!("+ {extra}")));
     below.extend(reward_text(lang, way));
     if let Some(gain) = way.reputation_gain.filter(|g| *g > 0) {
         below.push(tf("ruf_gewinn", &[("0", Arg::from(gain))]));
@@ -2882,6 +2887,7 @@ fn sample_catalog() -> CatalogCache {
                             reputation_gain: Some(50 + 25 * (w as i64)),
                             rank: Some(["Neutral", "Contractor", "Senior"][(i + w) % 3].into()),
                             rank_reputation: Some([0, 2_200, 25_000][(i + w) % 3]),
+                            also: Vec::new(),
                             place: Some(Place {
                                 system: ["Stanton", "Pyro", "Nyx"][(i + w) % 3].into(),
                                 places: vec!["Hurston".into(), "Crusader".into()],
@@ -2940,6 +2946,7 @@ fn sample_catalog() -> CatalogCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use versekit_core::injection::extra_rank::ExtraRank;
 
     /// The list of a test folder from its own 4.12 cache, never from a game
     /// installed on this machine.
@@ -4556,6 +4563,39 @@ mod tests {
             assert_eq!(shown, 2, "{choice:?}: {drawn:#?}");
         }
         versekit_core::language::set_thread_language(Choice::De);
+    }
+
+    /// A rank asked for beside the contract's own stands in "Where from?", written out and among the further ways.
+    #[test]
+    fn an_extra_rank_stands_with_the_way() {
+        use versekit_core::language::{Lang, with_language};
+        let _language = crate::language_lock();
+        for (lang, label, text) in [
+            (Lang::De, "Außerdem nötig", "Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)"),
+            (Lang::En, "Also needed", "Interstellar Transport Guild: Sr. Contractor (2,600 reputation)"),
+        ] {
+            with_language(lang, || {
+                let ctx = egui::Context::default();
+                crate::install(&ctx);
+                let mut data = with_ways(1);
+                for way in &mut data.catalog.blueprints[0].ways {
+                    way.also = vec![ExtraRank {
+                        who: "Interstellar Transport Guild".into(),
+                        rank: "Sr. Contractor".into(),
+                        reputation: 2_600,
+                        ..ExtraRank::default()
+                    }];
+                }
+                let mut state = ListState { open: Some(0), more_ways: true, ..ListState::default() };
+                let mut drawn = Vec::new();
+                for _ in 0..4 {
+                    (drawn, _) =
+                        frame_sized(&ctx, &mut data, &mut state, export::now_unix(), egui::vec2(900.0, 1000.0));
+                }
+                assert!(drawn.iter().any(|d| d == label), "{drawn:#?}");
+                assert_eq!(drawn.iter().filter(|d| d.contains(text)).count(), 2, "{drawn:#?}");
+            });
+        }
     }
 
     /// The further ways roll in a room of their own: with many of them the box grows by no more than the height

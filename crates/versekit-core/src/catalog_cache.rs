@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 
+use crate::injection::extra_rank::{self, ExtraRank};
 use crate::jsonio::{self, Map, Value};
 use crate::paths::{Paths, name_key};
 
@@ -78,6 +79,8 @@ pub struct Way {
     /// Rank needed (`rang`) and the reputation that rank starts at (`rep`).
     pub rank: Option<String>,
     pub rank_reputation: Option<i64>,
+    /// Ranks asked for on top of that one (`zweitruf`), with a guild or on another scale.
+    pub also: Vec<ExtraRank>,
     /// Where it is taken (`wo`).
     pub place: Option<Place>,
 }
@@ -234,6 +237,7 @@ fn way(value: &Value) -> Way {
         reputation_gain: int(value.get("ruf")),
         rank: text(value.get("rang")),
         rank_reputation: int(value.get("rep")),
+        also: extra_rank::read(value.get(extra_rank::FIELD)),
         place: place(value.get("wo")),
     }
 }
@@ -330,6 +334,9 @@ fn way_value(way: &Way) -> Value {
     put_int(&mut map, "ruf", way.reputation_gain);
     put_text(&mut map, "rang", way.rank.as_deref());
     put_int(&mut map, "rep", way.rank_reputation);
+    if !way.also.is_empty() {
+        map.push((extra_rank::FIELD.into(), extra_rank::write(&way.also)));
+    }
     if let Some(place) = &way.place {
         map.push((
             "wo".into(),
@@ -498,6 +505,15 @@ mod tests {
             (Some(91750), Some("Contractor"), Some(2200))
         );
         assert_eq!(way.place.as_ref().map(|p| p.places.len()), Some(2));
+        assert!(way.also.is_empty(), "a file without the field reads without extra ranks");
+        let mut with = catalog.clone();
+        with.blueprints[0].ways[0].also = vec![ExtraRank {
+            who: "Guild".into(),
+            rank: "Sr. Contractor".into(),
+            reputation: 2_600,
+            ..ExtraRank::default()
+        }];
+        assert_eq!(parse(&to_value(&with)), with);
         assert!(catalog.blueprints[1].ways.is_empty() && catalog.blueprints[1].class.is_none());
         let start = &catalog.blueprints[2];
         assert!(start.start);
