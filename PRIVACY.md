@@ -89,12 +89,16 @@ Scan-Bilder (siehe *Fehlerbericht*).
 Das Spiel bietet auf deinem PC eine lokale Telemetrie an (zum Beispiel
 Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1 (oder von dem PC
 deines Heimnetzes, dessen Adresse du selbst einträgst), solange
-„Spieltelemetrie lesen“ an ist (Einstellungen › Spiel & Daten, ab Werk an). Es liest nur.
+„Spieltelemetrie lesen“ an ist (Einstellungen › Spiel & Daten, ab Werk an).
 Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Die Telemetrie
-bleibt auf deinem PC und wird nicht weitergegeben. Was VerseKit
+bleibt auf deinen eigenen Geräten und wird nicht weitergegeben. Licht, Türen,
+Landeanfrage und Fahrwerk löst VerseKit im Spiel nur aus, wenn du selbst eine Taste am
+Stream Deck oder in Touch Portal drückst, nie von selbst. Was VerseKit
 daraus behält (Kontoverlauf, Flugbuch, Sitzungen), steht auf deinem PC in der
 Datei `telemetriebuch.json`. Ab Star Citizen 5.0 schaltest du die Telemetrie
-im Spiel selbst ein; VerseKit ändert dort nichts. Nur für Star Citizen bis 4.x
+im Spiel selbst ein, oder du klickst in VerseKit auf „Telemetrie im Spiel einschalten“:
+Dann schreibt es eine Zeile in die `user.cfg`, nur bei geschlossenem Spiel und erst
+nach einer Kopie der Datei. Nur für Star Citizen bis 4.x
 setzt VerseKit unter Windows die Benutzer-Umgebungsvariable
 `GRPC_CLIENT_SERVER_ENABLED` und entfernt sie wieder, wenn du die Telemetrie
 ausschaltest. Löschst du `telemetriebuch.json`,

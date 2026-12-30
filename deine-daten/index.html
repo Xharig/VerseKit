@@ -110,8 +110,8 @@
           data-en="Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, only if you agreed, the usage count without any ID.">Von selbst geht nur dreierlei ins Netz: die Frage nach Updates, Abrufe öffentlicher Nachschlagedaten und einmal am Tag, nur wenn du zugestimmt hast, die Nutzungszählung ohne Kennung.</li>
       <li data-de="Alles andere nur auf deinen Klick: Fehlerbericht, Handle-Suche, Basetool, scmdb und Links wie Discord."
           data-en="Everything else only on your click: error report, handle search, Basetool, scmdb and links such as Discord.">Alles andere nur auf deinen Klick: Fehlerbericht, Handle-Suche, Basetool, scmdb und Links wie Discord.</li>
-      <li data-de="Die Spieltelemetrie wird nur auf deinem Rechner von 127.0.0.1 gelesen und nie gesendet."
-          data-en="The game telemetry is read from 127.0.0.1 on your computer only and never sent.">Die Spieltelemetrie wird nur auf deinem Rechner von 127.0.0.1 gelesen und nie gesendet.</li>
+      <li data-de="Die Spieltelemetrie liest VerseKit nur von deinem eigenen PC oder von einem Spiel-PC in deinem Heimnetz, den du selbst einträgst. Sie geht nie ins Internet."
+          data-en="VerseKit reads the game telemetry only from your own PC or from a game PC in your home network that you enter yourself. It never goes to the internet.">Die Spieltelemetrie liest VerseKit nur von deinem eigenen PC oder von einem Spiel-PC in deinem Heimnetz, den du selbst einträgst. Sie geht nie ins Internet.</li>
       <li data-de="Kein Zugriff auf den Speicher des Spiels, nichts wird ins Spiel eingeschleust."
           data-en="No access to the game's memory, nothing is injected into the game.">Kein Zugriff auf den Speicher des Spiels, nichts wird ins Spiel eingeschleust.</li>
     </ul>
@@ -141,8 +141,13 @@
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Liest" data-en="Reads">Liest</dt>
-        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schickt nichts an das Spiel; ins Spiel schreibt es allein auf deinen Klick die Zeile in der user.cfg (siehe Schalter)."
-            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and sends nothing to the game; it writes into the game files only the line in the user.cfg, on your click alone (see Switch).">Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schickt nichts an das Spiel; ins Spiel schreibt es allein auf deinen Klick die Zeile in der user.cfg (siehe Schalter).</dd>
+        <dd data-de="Die lokale Telemetrie, die Star Citizen anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie von deinem eigenen PC (127.0.0.1). Läuft das Spiel auf einem anderen PC, holt es sie von der Adresse in deinem Heimnetz oder privaten Tunnel, die du selbst einträgst. Beides nur, solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). In die Spieldateien schreibt es dafür allein auf deinen Klick eine Zeile in die user.cfg (siehe Schalter)."
+            data-en="The local telemetry that Star Citizen offers, for example balance, health, hunger, thirst and speed. VerseKit fetches it from your own PC (127.0.0.1). If the game runs on another PC, it fetches it from the address in your home network or private tunnel that you enter yourself. Both only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). For this it writes into the game files only one line in the user.cfg, on your click alone (see Switch).">Die lokale Telemetrie, die Star Citizen anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie von deinem eigenen PC (127.0.0.1). Läuft das Spiel auf einem anderen PC, holt es sie von der Adresse in deinem Heimnetz oder privaten Tunnel, die du selbst einträgst. Beides nur, solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). In die Spieldateien schreibt es dafür allein auf deinen Klick eine Zeile in die user.cfg (siehe Schalter).</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Löst aus" data-en="Triggers">Löst aus</dt>
+        <dd data-de="Licht, Türen, Landeanfrage und Fahrwerk, aber nur, wenn du selbst eine Taste am Stream Deck oder in Touch Portal drückst. Von selbst schickt VerseKit nie eine Aktion an das Spiel."
+            data-en="Lights, doors, the landing request and the landing gear, but only when you press a key on the Stream Deck or in Touch Portal yourself. VerseKit never sends an action to the game by itself.">Licht, Türen, Landeanfrage und Fahrwerk, aber nur, wenn du selbst eine Taste am Stream Deck oder in Touch Portal drückst. Von selbst schickt VerseKit nie eine Aktion an das Spiel.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Schalter" data-en="Switch">Schalter</dt>
@@ -155,8 +160,8 @@
       </div>
       <div class="zeile">
         <dt data-de="Sendet" data-en="Sends">Sendet</dt>
-        <dd data-de="Nichts. Die Werte gehen weder an uns noch an Dritte."
-            data-en="Nothing. The values go neither to us nor to third parties.">Nichts. Die Werte gehen weder an uns noch an Dritte.</dd>
+        <dd data-de="Nichts an uns oder an Dritte, nichts ins Internet. Trägst du einen anderen Spiel-PC ein, geht das Kennwort der Telemetrie unverschlüsselt durch dein eigenes Netz zu diesem PC."
+            data-en="Nothing to us or to third parties, nothing to the internet. If you enter another game PC, the passphrase of the telemetry travels unencrypted through your own network to that PC.">Nichts an uns oder an Dritte, nichts ins Internet. Trägst du einen anderen Spiel-PC ein, geht das Kennwort der Telemetrie unverschlüsselt durch dein eigenes Netz zu diesem PC.</dd>
       </div>
       <div class="zeile nie">
         <dt data-de="Nie" data-en="Never">Nie</dt>
@@ -167,6 +172,8 @@
     <p class="code-links"><span class="titel" data-de="Im Quellcode:" data-en="In the source code:">Im Quellcode:</span>
       <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/variable.rs">telemetry/variable.rs</a>
       <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/http2.rs">telemetry/http2.rs</a>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/action.rs">telemetry/action.rs</a>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/remote.rs">telemetry/remote.rs</a>
     </p>
   </div>
 </section>

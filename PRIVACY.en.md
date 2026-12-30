@@ -86,12 +86,16 @@ problem report, and only with the tick for scan images (see *Problem report*).
 The game offers local telemetry on your PC (for example balance, health,
 speed). VerseKit reads it over 127.0.0.1 (or from the PC of your
 home network whose address you enter yourself) while "Read game telemetry"
-is on (Settings › Game & data, on by default). It only reads. Nothing of
+is on (Settings › Game & data, on by default). Nothing of
 it is uploaded or sent to us or to third parties. The telemetry stays on your
-PC and is not passed on. What VerseKit keeps from it
+own devices and is not passed on. VerseKit triggers lights, doors, the landing
+request and the landing gear in the game only when you press a key on the
+Stream Deck or in Touch Portal yourself, never by itself. What VerseKit keeps from it
 (account history, flight log, sessions) is stored on your PC in the file
 `telemetriebuch.json`. From Star Citizen 5.0 you turn the telemetry on in the
-game itself; VerseKit changes nothing there. Only for Star Citizen up to 4.x,
+game itself, or you click “Turn game telemetry on in the game” in VerseKit: it then
+writes one line into the `user.cfg`, only while the game is closed and only after
+a copy of the file. Only for Star Citizen up to 4.x,
 VerseKit sets the user environment variable `GRPC_CLIENT_SERVER_ENABLED` on
 Windows and removes it again when you turn the telemetry off. If you delete `telemetriebuch.json`,
 the book is empty. If the game asks for a passphrase, VerseKit sends it to
