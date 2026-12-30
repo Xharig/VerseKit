@@ -70,7 +70,7 @@ FORMAT_VERSION = 1
 STATUSES = ('flight-ready', 'in-concept')
 TECHNICAL = ('type', 'role', 'size', 'crewMin', 'crewMax', 'cargoScu', 'scmSpeed', 'components')
 KEYS = ('id', 'name', 'manufacturer', 'manufacturerCode', 'gameClass', 'status', *TECHNICAL, 'loaners',
-        'addedAt', 'removed')
+        'addedAt', 'removed', 'replacedBy')
 # RSI's name of a component group and the name in the file, in the order of the file.
 KINDS = {
     'quantum_drives': 'quantumDrive',
@@ -321,7 +321,8 @@ def merge(old, listed, classes, loaners, today):
             ship = {**known, 'removed': True}
         else:
             name = choose_class(number, sorted(classes.get(number, ())), known.get('gameClass'))
-            ship = {**listed[number], 'addedAt': known.get('addedAt', today), 'removed': False, 'gameClass': name,
+            ship = {**listed[number], 'addedAt': known.get('addedAt', today), 'removed': False, 'replacedBy': None,
+                    'gameClass': name,
                     'loaners': choose_loaners(loaners.get(number, {}), name, known.get('loaners', []))}
         ships.append({key: ship[key] for key in KEYS})
     return ships
@@ -394,6 +395,12 @@ def check(text):
             datetime.date.fromisoformat(ship['addedAt'])
         except (TypeError, ValueError):
             raise Invalid('ship %d: bad addedAt' % number) from None
+    # `replacedBy` leads from a removed number straight to one that is not replaced itself.
+    targets = {ship['id'] for ship in ships if ship['replacedBy'] is None}
+    for ship in ships:
+        target = ship['replacedBy']
+        if target is not None and not (type(target) is int and ship['removed'] and target in targets):
+            raise Invalid('ship %d: bad replacedBy' % ship['id'])
     if text.replace('\r\n', '\n') != render(document['updatedAt'], ships):
         raise Invalid('not written one ship per line')
     return document
@@ -757,6 +764,9 @@ def selftest():
                                     [{k: v for k, v in ships[0].items() if k != 'removed'}] + ships[1:]),
             'no ships': render(document['updatedAt'], []),
             'bad date': render(document['updatedAt'], [dict(ships[0], addedAt='yesterday')] + ships[1:]),
+            'replacedBy on a listed ship': render(document['updatedAt'], [dict(ships[0], replacedBy=2)] + ships[1:]),
+            'replacedBy unknown': render(document['updatedAt'],
+                                         [dict(ships[0], removed=True, replacedBy=9999)] + ships[1:]),
             'bad updatedAt': render('2030', ships),
             'cut off': good[:50],
         }.items():

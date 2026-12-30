@@ -15,7 +15,7 @@ Kein Schlüssel, keine Anmeldung.
 {"formatVersion": 1,
  "updatedAt": "2026-12-30T00:00:00Z",
  "ships": [
-  {"id": 7, "name": "300i", "manufacturer": "Origin Jumpworks", "manufacturerCode": "ORIG", "gameClass": "ORIG_300i", "status": "flight-ready", "type": "Exploration", "role": "Luxury Touring", "size": "Small", "crewMin": 1, "crewMax": 1, "cargoScu": 8, "scmSpeed": 258, "components": [{"kind": "quantumDrive", "size": "1", "name": "Expedition", "count": 1}, {"kind": "weaponMount", "size": "3", "name": "VariPuck S3 Gimbal Mount", "count": 3}], "loaners": [], "addedAt": "2026-12-30", "removed": false}
+  {"id": 7, "name": "300i", "manufacturer": "Origin Jumpworks", "manufacturerCode": "ORIG", "gameClass": "ORIG_300i", "status": "flight-ready", "type": "Exploration", "role": "Luxury Touring", "size": "Small", "crewMin": 1, "crewMax": 1, "cargoScu": 8, "scmSpeed": 258, "components": [{"kind": "quantumDrive", "size": "1", "name": "Expedition", "count": 1}, {"kind": "weaponMount", "size": "3", "name": "VariPuck S3 Gimbal Mount", "count": 3}], "loaners": [], "addedAt": "2026-12-30", "removed": false, "replacedBy": null}
  ]}
 ```
 
@@ -38,7 +38,8 @@ Kein Schlüssel, keine Anmeldung.
 | `components` | Bauteile, siehe unten |
 | `loaners` | RSI-Nummern der Leihschiffe laut Star Citizen Wiki |
 | `addedAt` | Tag, an dem das Schiff in diese Liste kam; bleibt für immer |
-| `removed` | `true`, wenn RSI das Schiff nicht mehr führt |
+| `removed` | `true`, wenn RSI diese Nummer nicht mehr führt |
+| `replacedBy` | Nummer, unter der RSI das Schiff heute führt; nur bei alten Nummern, sonst `null` |
 
 Was nicht bekannt ist, ist `null` beziehungsweise eine leere Liste.
 
@@ -63,10 +64,13 @@ Bemannte und ferngesteuerte Türme, die RSI getrennt führt, sind nicht enthalte
 - **Einmal am Tag holen** reicht; öfter ändert sich nichts.
 - `ETag` merken und als `If-None-Match` mitschicken: Ist die Datei unverändert, kommt `304` ohne Inhalt.
 - Schiffe werden nie gelöscht. Fehlt eines bei RSI, bleibt es mit `"removed": true` stehen und kann zurückkommen.
+- **Alte Nummern:** 72, 113, 114 und 125 führt RSI nicht mehr, die Schiffe gibt es weiter. Sie stehen mit
+  `"removed": true` und `replacedBy` in der Liste, bitte nicht löschen. Technische Angaben stehen beim Schiff
+  aus `replacedBy`; Ausgaben und Module können davon abweichen. Die Zuordnung folgt den Namen, nicht RSI.
 - Es können **neue Felder** dazukommen. Unbekannte Felder bitte überlesen.
 - Nicht jedes Schiff hat einen eigenen `gameClass`: Ausgaben, die im Spiel dasselbe Schiff sind (Lackierungen,
   Pakete mit Beiboot), und die meisten Konzepte stehen mit `null` darin.
-- Eine Nummer in `loaners` muss nicht in `ships` stehen (z. B. 113, MPUV Personnel). Eine leere Liste heißt
+- Eine Nummer in `loaners` muss nicht in `ships` stehen. Eine leere Liste heißt
   „keine oder nicht bekannt“.
 - Die technischen Angaben sind die der Ship Matrix. Sie können vom Stand im Spiel abweichen.
 
@@ -113,7 +117,8 @@ No key, no login.
 | `components` | Components, see below |
 | `loaners` | RSI numbers of the loaner ships according to the Star Citizen Wiki |
 | `addedAt` | Day the ship came into this list; it never changes |
-| `removed` | `true` if RSI no longer lists the ship |
+| `removed` | `true` if RSI no longer lists this number |
+| `replacedBy` | Number under which RSI lists the ship today; only on old numbers, otherwise `null` |
 
 What is not known is `null` or an empty list.
 
@@ -138,10 +143,13 @@ Manned and remote turrets, which RSI lists apart, are not included.
 - **Fetching once a day** is enough.
 - Keep the `ETag` and send it as `If-None-Match`: an unchanged file answers `304` without a body.
 - Ships are never deleted. One that RSI no longer lists stays with `"removed": true` and may come back.
+- **Old numbers:** RSI no longer lists 72, 113, 114 and 125, but the ships still exist. They carry
+  `"removed": true` and `replacedBy`; please do not delete them. The technical values are those of the ship in
+  `replacedBy`; editions and modules may differ. The assignment follows the names, it is not from RSI.
 - **New fields** may be added. Please ignore fields you do not know.
 - Not every ship has a `gameClass` of its own: editions that are the same ship in the game (paints, packages with
   a snub craft) and most concepts carry `null`.
-- A number in `loaners` need not be in `ships` (e.g. 113, MPUV Personnel). An empty list means "none or not
+- A number in `loaners` need not be in `ships`. An empty list means "none or not
   known".
 - The technical values are those of the ship matrix. They may differ from the game.
 
