@@ -48,7 +48,7 @@
 .hero + section{border-top:0;padding-top:120px}
 
 /* ---------- Features ----------
-   Two large rows for what VerseKit is known for, then six smaller ones. */
+   A large row: picture and text, side by side, the picture alternating. */
 .gross{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:56px;align-items:center;margin-top:56px}
 .gross.andersrum{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
 .gross.andersrum figure{order:2}
@@ -59,9 +59,22 @@
 .deck-ausschnitte img{display:block;width:100%;height:auto}
 .deck-ausschnitte figcaption{margin-top:12px;font-size:15px;color:var(--leise)}
 .gross p{color:var(--leise);font-size:18px;margin:0 0 12px;max-width:30em}
-.klein-raster{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:56px 36px;margin-top:88px}
-.klein-raster h3{font-size:20px;line-height:1.3;margin:20px 0 6px}
-.klein-raster p{color:var(--leise);font-size:16px;margin:0}
+/* Six areas: a large row each, the single features fold open below it (.faq). */
+.anker{display:block;scroll-margin-top:72px}
+.bereich{margin-top:88px;scroll-margin-top:16px}
+.bereich .gross{margin-top:0}
+.funktionsliste{max-width:none;margin-top:28px}
+.funktion{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:32px;align-items:start;padding:0 0 24px 38px}
+.funktion.ohne-bild{grid-template-columns:minmax(0,1fr)}
+.funktion figure{margin:0}
+.funktion p{max-width:34em}
+.funktionsliste .funktion p{margin:0 0 14px}
+.funktion p .knopf{margin:0 8px 8px 0}
+.funktion img,.funktionsliste .deck-ausschnitte img{height:auto}
+.funktionsliste .deck-ausschnitte{margin:0 0 24px 38px}
+.funktionsliste .tabelle{margin-left:38px}
+.funktionsliste td{color:var(--text);font-size:15px}
+.funktionsliste.grundlagen{margin-top:88px}
 
 /* ---------- In the game ---------- */
 .spielbild{display:grid;grid-template-columns:minmax(0,518fr) minmax(0,425fr);gap:40px;align-items:start;max-width:1000px}
@@ -292,7 +305,6 @@
 @media (max-width:1000px){
   .hero-raster{grid-template-columns:minmax(0,1fr);grid-template-areas:"text" "aktion" "blatt" "film"}
   .datenblatt{max-width:520px;margin-top:40px}
-  .klein-raster{grid-template-columns:repeat(2,minmax(0,1fr))}
   .weiter{grid-template-columns:repeat(2,minmax(0,1fr))}
   .weiter li:nth-child(3){padding-left:0;border-left:0}
   .weiter li:nth-child(n+3){border-top:1px solid var(--linie)}
@@ -318,6 +330,7 @@
 @media (max-width:860px){
   .gross,.gross.andersrum{grid-template-columns:minmax(0,1fr);gap:24px}
   .gross.andersrum figure{order:0}
+  .funktion{grid-template-columns:minmax(0,1fr);gap:8px}
   .tour{grid-template-columns:minmax(0,1fr)}
   /* More than 40 tabs would push the picture far down, so the list scrolls
      within itself on phones too. */
@@ -342,7 +355,9 @@
   .hero .knopf.voll:hover{border-color:var(--neon);color:var(--neon);background:var(--neon-dunkel)}
   .hero + section{padding-top:72px}
   .gross p{font-size:17px}
-  .klein-raster{grid-template-columns:minmax(0,1fr);gap:44px;margin-top:64px}
+  .bereich,.funktionsliste.grundlagen{margin-top:64px}
+  .funktion{padding-left:0}
+  .funktionsliste .deck-ausschnitte,.funktionsliste .tabelle{margin-left:0}
   .dateien{grid-template-columns:minmax(0,1fr)}
   .datei{padding:18px}
   .datei .knopf{width:100%;justify-content:center;padding:12px 16px}
@@ -383,15 +398,15 @@
 .sd-tasten td:last-child{width:1%;white-space:nowrap}
 .sd-tasten kbd{display:inline-block}
 /* Feature tables on the start page: the same columns in every group. */
-#funktionen table{table-layout:fixed;width:100%}
-#funktionen th,#funktionen td{overflow-wrap:break-word;hyphens:auto}
-#funktionen th:nth-child(1){width:24%}
-#funktionen th:nth-child(n+3){width:96px;white-space:nowrap;hyphens:manual;overflow-wrap:normal}
-#funktionen td:last-child{width:auto;white-space:normal}
+.funktionstabelle table{table-layout:fixed;width:100%}
+.funktionstabelle th,.funktionstabelle td{overflow-wrap:break-word;hyphens:auto}
+.funktionstabelle th:nth-child(1){width:24%}
+.funktionstabelle th:nth-child(n+3){width:96px;white-space:nowrap;hyphens:manual;overflow-wrap:normal}
+.funktionstabelle td:last-child{width:auto;white-space:normal}
 @media (max-width:640px){
-  #funktionen th:nth-child(1){width:28%}
-  #funktionen th:nth-child(n+3){width:64px}
-  #funktionen th,#funktionen td{font-size:12.5px;padding:8px 4px}
+  .funktionstabelle th:nth-child(1){width:28%}
+  .funktionstabelle th:nth-child(n+3){width:64px}
+  .funktionstabelle th,.funktionstabelle td{font-size:12.5px;padding:8px 4px}
 }
 /* Device choice: one radio button per device, the panel of the chosen one
    shows. Browsers without :has() show every panel. */

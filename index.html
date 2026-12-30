@@ -64,7 +64,7 @@
 <link rel="preload" href="assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/basis.css?v=2">
-<link rel="stylesheet" href="assets/seite.css?v=18">
+<link rel="stylesheet" href="assets/seite.css?v=19">
 </head>
 <body>
 
@@ -215,288 +215,504 @@
         </div>
       </div>
     </article>
+    <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Orga-Anbindung" data-en="Org connection">Orga-Anbindung</td><td data-de="Offener Orga-Standard und fertiger Orga-Server zum Selbsthosten" data-en="Open org standard and a ready-made org server to host yourself">Offener Orga-Standard und fertiger Orga-Server zum Selbsthosten</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="KRT Profit Basetool" data-en="KRT Profit Basetool">KRT Profit Basetool</td><td data-de="Abgleich von Bauplänen, Lager, Hangar und mehr" data-en="Sync of blueprints, inventory, hangar and more">Abgleich von Bauplänen, Lager, Hangar und mehr</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
   </div>
 </section>
 
 <section id="merkmale">
+  <span class="anker" id="funktionen"></span>
   <div class="mitte">
     <h2 data-de="Was VerseKit in Star Citizen für dich macht"
         data-en="What VerseKit does for you in Star Citizen">Was VerseKit in Star Citizen für dich macht</h2>
+    <p class="einleitung" data-de="Alle Bereiche auf einen Blick, mit dem, was unter Windows und Linux geht." data-en="Every area at a glance, with what works on Windows and Linux.">Alle Bereiche auf einen Blick, mit dem, was unter Windows und Linux geht.</p>
 
-    <article class="gross">
+    <div class="bereich" id="bereich-flug">
+    <div class="gross">
       <figure class="winkel">
         <img class="zoom" data-bild="telemetrie-overlay.png" src="assets/telemetrie-overlay.png" width="928" height="992" loading="lazy"
              alt="Overlay von VerseKit über dem Spiel mit Reiter Dashboard: Kacheln für Gesundheit, Durst, Sättigung und Sauerstoff, darüber ein Kompass-Band"
              data-en-alt="VerseKit overlay over the game with the Dashboard tab: tiles for health, thirst, hunger and oxygen, a compass band above them">
       </figure>
       <div>
-        <h3 data-de="Spieltelemetrie: deine Werte live" data-en="Game telemetry: your values live">Spieltelemetrie: deine Werte live</h3>
-        <p data-de="VerseKit liest die Telemetrie, die Star Citizen auf deinem PC anbietet: Kontostand, Gesundheit, Tempo, Treibstoff und über 120 weitere Werte. Gelesen wird nur lokal über 127.0.0.1, nichts wird hochgeladen. Ab Star Citizen 5.0 liest VerseKit sie vollständig, auch Ort, Hoheitsgebiet, Schutzzone und Quantum-Sprung. Ein Schalter unter Einstellungen › Spiel &amp; Daten schaltet das Lesen ein (ab Werk an), ein Knopf darunter schaltet die Telemetrie im Spiel ein. Das Kennwort holt VerseKit aus deinem Spielprofil."
-           data-en="VerseKit reads the telemetry Star Citizen offers on your PC: balance, health, speed, fuel and over 120 more values. It reads locally over 127.0.0.1 only, nothing is uploaded. From Star Citizen 5.0 on, VerseKit reads it in full, including location, jurisdiction, safe zone and quantum jump. A switch under Settings › Game &amp; data turns reading on (on by default), and a button below it turns telemetry on in the game. VerseKit takes the passphrase from your game profile.">VerseKit liest die Telemetrie, die Star Citizen auf deinem PC anbietet: Kontostand, Gesundheit, Tempo, Treibstoff und über 120 weitere Werte. Gelesen wird nur lokal über 127.0.0.1, nichts wird hochgeladen. Ab Star Citizen 5.0 liest VerseKit sie vollständig, auch Ort, Hoheitsgebiet, Schutzzone und Quantum-Sprung. Ein Schalter unter Einstellungen › Spiel &amp; Daten schaltet das Lesen ein (ab Werk an), ein Knopf darunter schaltet die Telemetrie im Spiel ein. Das Kennwort holt VerseKit aus deinem Spielprofil.</p>
-        <p data-de="Auf der Übersicht stehen die Werte als Kacheln, das Preset folgt deinem Sitz. Eine Biometrie-Karte zeigt ein Skelett, verletzte Körperteile leuchten in der Farbe des Med-Betts. Im Overlay gibt es ein Dashboard, einen Kompass im Fahrzeug und Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm."
-           data-en="On the overview the values stand as tiles, the preset follows your seat. A biometrics card shows a skeleton; hurt body parts light up in the colour of the medical bed. The overlay has a dashboard, a compass in a vehicle and warnings for hunger, thirst, health and a helmet taken off.">Auf der Übersicht stehen die Werte als Kacheln, das Preset folgt deinem Sitz. Eine Biometrie-Karte zeigt ein Skelett, verletzte Körperteile leuchten in der Farbe des Med-Betts. Im Overlay gibt es ein Dashboard, einen Kompass im Fahrzeug und Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm.</p>
+        <h3 data-de="Im Flug" data-en="In flight">Im Flug</h3>
+        <p data-de="Deine Werte, deine Leiste und die Menschen um dich herum, ohne das Spiel zu verlassen." data-en="Your values, your bar and the people around you, without leaving the game.">Deine Werte, deine Leiste und die Menschen um dich herum, ohne das Spiel zu verlassen.</p>
       </div>
-    </article>
-
-    <article class="gross andersrum">
-      <figure class="winkel">
-        <img class="zoom" data-bild="deck/ausschnitt-flug.png" src="assets/deck/ausschnitt-flug.png" width="1085" height="553" loading="lazy"
-             alt="Das neue Profil für das Stream Deck + XL, Seite Flug: links die vier Bereiche, Werte, Warnlampen, Schalter und Aktionen, unten sechs Regler"
-             data-en-alt="The new Stream Deck + XL profile, Flight page: the four areas on the left, values, warning lamps, switches and actions, six dials below">
-      </figure>
-      <div>
-        <h3 data-de="Stream Deck mit eigenem Plugin" data-en="Stream Deck with a plugin of its own">Stream Deck mit eigenem Plugin</h3>
-        <p data-de="VerseKit bringt ein Plugin und fertige Profile für jedes Stream Deck mit, vom Mini bis zum Stream Deck + XL. 193 Spielaktionen, Seiten für Flug, Bergbau, Dogfight und mehr, dazu eine Seite „Telemetrie“ mit Live-Werten. Die Seite folgt deinem Sitz, die Farben wählst du selbst. Das Profil für das Stream Deck + XL ist komplett neu geordnet, mit vier Bereichen links, sechs Reglern unten und sieben Farben. Startet Star Citizen, wechselt das Deck von selbst auf das VerseKit-Profil. Mit „Zurück“ kommst du auf dein eigenes, mit „VerseKit-Profil öffnen“ von dort wieder hinein."
-           data-en="VerseKit brings a plugin and ready profiles for every Stream Deck, from the Mini to the Stream Deck + XL. 193 game actions, pages for flight, mining, dogfight and more, plus a “Telemetry” page with live values. The page follows your seat, you choose the colours. The Stream Deck + XL profile is laid out anew, with four areas on the left, six dials below and seven colours. When Star Citizen starts, the deck switches to the VerseKit profile by itself. “Back” takes you to your own, and “Open VerseKit profile” takes you in again from there.">VerseKit bringt ein Plugin und fertige Profile für jedes Stream Deck mit, vom Mini bis zum Stream Deck + XL. 193 Spielaktionen, Seiten für Flug, Bergbau, Dogfight und mehr, dazu eine Seite „Telemetrie“ mit Live-Werten. Die Seite folgt deinem Sitz, die Farben wählst du selbst. Das Profil für das Stream Deck + XL ist komplett neu geordnet, mit vier Bereichen links, sechs Reglern unten und sieben Farben. Startet Star Citizen, wechselt das Deck von selbst auf das VerseKit-Profil. Mit „Zurück“ kommst du auf dein eigenes, mit „VerseKit-Profil öffnen“ von dort wieder hinein.</p>
-        <p><a class="knopf" href="streamdeck/demo/"><span data-de="Im Browser ausprobieren" data-en="Try it in your browser">Im Browser ausprobieren</span></a>
-          <a class="knopf" href="streamdeck/"><span data-de="Stream Deck ansehen" data-en="See the Stream Deck page">Stream Deck ansehen</span></a></p>
-      </div>
-    </article>
-
-    <div class="deck-ausschnitte">
-      <figure class="winkel">
-        <img class="zoom" data-bild="deck/ausschnitt-bergbau.png" src="assets/deck/ausschnitt-bergbau.png" width="1085" height="553" loading="lazy"
-             alt="Stream Deck + XL, Seite Bergbau in Bernstein: Laser, Module, Raffinerie und die Regler für Laser und Scan-Winkel"
-             data-en-alt="Stream Deck + XL, Mining page in amber: laser, modules, refinery and the dials for laser and scan angle">
-        <figcaption data-de="Bergbau, Farbe Bernstein" data-en="Mining, amber colour">Bergbau, Farbe Bernstein</figcaption>
-      </figure>
-      <figure class="winkel">
-        <img class="zoom" data-bild="deck/ausschnitt-zu-fuss.png" src="assets/deck/ausschnitt-zu-fuss.png" width="1085" height="553" loading="lazy"
-             alt="Stream Deck + XL, Seite Zu Fuß in Blau: Gesundheit, Puls, Sauerstoff, Aktionen zu Fuß und die Regler für Waffe und Kontostand"
-             data-en-alt="Stream Deck + XL, On Foot page in blue: health, heart rate, oxygen, actions on foot and the dials for weapon and balance">
-        <figcaption data-de="Zu Fuß, Farbe Blau" data-en="On foot, blue colour">Zu Fuß, Farbe Blau</figcaption>
-      </figure>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Spieltelemetrie: deine Werte live" data-en="Game telemetry: your values live">Spieltelemetrie: deine Werte live</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="VerseKit liest die Telemetrie, die Star Citizen auf deinem PC anbietet: Kontostand, Gesundheit, Tempo, Treibstoff und über 120 weitere Werte. Gelesen wird nur lokal über 127.0.0.1, nichts wird hochgeladen. Ab Star Citizen 5.0 liest VerseKit sie vollständig, auch Ort, Hoheitsgebiet, Schutzzone und Quantum-Sprung. Ein Schalter unter Einstellungen › Spiel &amp; Daten schaltet das Lesen ein (ab Werk an), ein Knopf darunter schaltet die Telemetrie im Spiel ein. Das Kennwort holt VerseKit aus deinem Spielprofil."
+            data-en="VerseKit reads the telemetry Star Citizen offers on your PC: balance, health, speed, fuel and over 120 more values. It reads locally over 127.0.0.1 only, nothing is uploaded. From Star Citizen 5.0 on, VerseKit reads it in full, including location, jurisdiction, safe zone and quantum jump. A switch under Settings › Game &amp; data turns reading on (on by default), and a button below it turns telemetry on in the game. VerseKit takes the passphrase from your game profile.">VerseKit liest die Telemetrie, die Star Citizen auf deinem PC anbietet: Kontostand, Gesundheit, Tempo, Treibstoff und über 120 weitere Werte. Gelesen wird nur lokal über 127.0.0.1, nichts wird hochgeladen. Ab Star Citizen 5.0 liest VerseKit sie vollständig, auch Ort, Hoheitsgebiet, Schutzzone und Quantum-Sprung. Ein Schalter unter Einstellungen › Spiel &amp; Daten schaltet das Lesen ein (ab Werk an), ein Knopf darunter schaltet die Telemetrie im Spiel ein. Das Kennwort holt VerseKit aus deinem Spielprofil.</p>
+            <p data-de="Auf der Übersicht stehen die Werte als Kacheln, das Preset folgt deinem Sitz. Eine Biometrie-Karte zeigt ein Skelett, verletzte Körperteile leuchten in der Farbe des Med-Betts. Im Overlay gibt es ein Dashboard, einen Kompass im Fahrzeug und Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm."
+            data-en="On the overview the values stand as tiles, the preset follows your seat. A biometrics card shows a skeleton; hurt body parts light up in the colour of the medical bed. The overlay has a dashboard, a compass in a vehicle and warnings for hunger, thirst, health and a helmet taken off.">Auf der Übersicht stehen die Werte als Kacheln, das Preset folgt deinem Sitz. Eine Biometrie-Karte zeigt ein Skelett, verletzte Körperteile leuchten in der Farbe des Med-Betts. Im Overlay gibt es ein Dashboard, einen Kompass im Fahrzeug und Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm.</p>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Die Info-Leiste über dem Spiel" data-en="The info bar over the game">Die Info-Leiste über dem Spiel</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Eine schmale Leiste direkt über dem Spiel: dein Shard, auf Wunsch deine FPS, die Server-FPS und die Spieler auf Shard und Server, dazu der letzte Treffer des Erz-Scanners. Verschiebbar, in eigener Größe, auch ohne laufendes Spiel sichtbar."
+            data-en="A narrow bar right over the game: your shard and, if you like, your FPS, the server FPS and the players on shard and server, plus the last hit of the ore scanner. Movable, in a size of its own, visible without the game running too.">Eine schmale Leiste direkt über dem Spiel: dein Shard, auf Wunsch deine FPS, die Server-FPS und die Spieler auf Shard und Server, dazu der letzte Treffer des Erz-Scanners. Verschiebbar, in eigener Größe, auch ohne laufendes Spiel sichtbar.</p>
+            <p data-de="Ist die Spieltelemetrie an, kommen FPS, Server-FPS, Ping und Shard direkt vom Spiel. Den Bildschirm liest VerseKit nur noch für das, was die Telemetrie nicht schickt, etwa die Spielerzahl. Alle Werte bleiben auf deinem Rechner."
+            data-en="While the game telemetry is on, FPS, server FPS, ping and shard come straight from the game. VerseKit reads the screen only for what the telemetry does not send, such as the player count. All values stay on your computer.">Ist die Spieltelemetrie an, kommen FPS, Server-FPS, Ping und Shard direkt vom Spiel. Den Bildschirm liest VerseKit nur noch für das, was die Telemetrie nicht schickt, etwa die Spielerzahl. Alle Werte bleiben auf deinem Rechner.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" src="assets/v5/info-leiste-spiel.jpg" width="1920" height="1080" loading="lazy"
+                 alt="Cockpit in Star Citizen, oben die Info-Leiste von VerseKit mit FPS, Server-FPS, Shard, Spielern und Handle-Suche"
+                 data-en-alt="Cockpit in Star Citizen with the VerseKit info bar at the top: FPS, server FPS, shard, players and handle search">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Wer steckt hinter einem Handle?" data-en="Who is behind a handle?">Wer steckt hinter einem Handle?</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Handle oder Org in die Info-Leiste tippen, Enter: Name, Organisationen, Rang und Profil, ohne das Spiel zu verlassen. Alt+F8 setzt dich direkt ins Suchfeld. Ein Klick auf eine Organisation zeigt ihre Mitglieder."
+            data-en="Type a handle or org into the info bar, press Enter: name, organizations, rank and profile, without leaving the game. Alt+F8 puts you straight into the search field. A click on an organization lists its members.">Handle oder Org in die Info-Leiste tippen, Enter: Name, Organisationen, Rang und Profil, ohne das Spiel zu verlassen. Alt+F8 setzt dich direkt ins Suchfeld. Ein Klick auf eine Organisation zeigt ihre Mitglieder.</p>
+            <p data-de="Handles und Orgs markierst du als freundlich, neutral, feindlich oder beobachtet. Der Reiter Beziehungen zeigt alle Markierungen an einem Ort, mit Export und Import. Eine Org teilt ihre Liste unter einer https-Adresse, auch im Format sc-social-overlay. „Liste laden“ holt sie und lässt deine eigenen Markierungen stehen."
+            data-en="Mark handles and orgs as friendly, neutral, hostile or watched. The Relations tab shows every mark in one place, with export and import. An org can share its list at an https address, in the sc-social-overlay format too. “Load list” fetches it and keeps your own marks.">Handles und Orgs markierst du als freundlich, neutral, feindlich oder beobachtet. Der Reiter Beziehungen zeigt alle Markierungen an einem Ort, mit Export und Import. Eine Org teilt ihre Liste unter einer https-Adresse, auch im Format sc-social-overlay. „Liste laden“ holt sie und lässt deine eigenen Markierungen stehen.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-handlesuche.png" src="assets/screenshot-handlesuche.png" width="1400" height="860" loading="lazy"
+                 alt="Handle-Suche in VerseKit: Karte eines Spielers mit Organisation, Rang und Mitgliederliste"
+                 data-en-alt="Handle search in VerseKit: card of a player with organization, rank and member list">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Dashboard" data-en="Dashboard">Dashboard</td><td data-de="Über 120 Werte als Kacheln, Warnlampen, Biometrie; nur lokal gelesen, nichts wird hochgeladen" data-en="Over 120 values as tiles, warning lamps, biometrics; read on your PC only, nothing uploaded">Über 120 Werte als Kacheln, Warnlampen, Biometrie; nur lokal gelesen, nichts wird hochgeladen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Overlay" data-en="Overlay">Overlay</td><td data-de="Reiter, Kompass, Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm" data-en="Tabs, compass, warnings for hunger, thirst, health and a helmet taken off">Reiter, Kompass, Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Streamer-Modus" data-en="Streamer mode">Streamer-Modus</td><td data-de="Name, Konto, Einheit, Pfade und Codes erscheinen als „[Geschwärzt]“" data-en="Name, account, unit, paths and codes show as “[Redacted]”">Name, Konto, Einheit, Pfade und Codes erscheinen als „[Geschwärzt]“</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Notizen über dem Spiel" data-en="Notes over the game">Notizen über dem Spiel</td><td data-de="Zettel aus dem Fenster ziehen, mit Farbe, Durchsicht, Abhakliste und Tastenkürzel" data-en="Drag a note out of the window, with colour, transparency, checklist and shortcut">Zettel aus dem Fenster ziehen, mit Farbe, Durchsicht, Abhakliste und Tastenkürzel</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Handle-Suche" data-en="Handle search">Handle-Suche</td><td data-de="Organisationen und Rang zu einem Handle, als Freund oder Feind markieren" data-en="Organisations and rank of a handle, mark as friend or foe">Organisationen und Rang zu einem Handle, als Freund oder Feind markieren</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
     </div>
 
-    <article class="gross">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-touchportal.png" src="assets/screenshot-touchportal.png" width="1400" height="860" loading="lazy"
-             alt="VerseKit, Reiter Touch Portal mit dem Knopf zum Einrichten"
-             data-en-alt="VerseKit, tab Touch Portal with the button to set it up">
-      </figure>
-      <div>
-        <h3 data-de="Touch Portal: Tablet oder Handy als Tastenfeld" data-en="Touch Portal: your tablet or phone as a button deck">Touch Portal: Tablet oder Handy als Tastenfeld</h3>
-        <p data-de="Kein Stream Deck nötig: Das Plugin für Touch Portal Pro bringt alle Spielaktionen auf dein Tablet oder Handy, mit Live-Werten, Türen- und Energiesymbolen, einer Suche in deinem Lager und vier fertigen Seiten. Unter Windows, ein Knopf in VerseKit richtet alles ein." data-en="No Stream Deck needed: the plugin for Touch Portal Pro puts every game action on your tablet or phone, with live values, door and power symbols, a search of your stock and four ready pages. Windows only, one button in VerseKit sets everything up.">Kein Stream Deck nötig: Das Plugin für Touch Portal Pro bringt alle Spielaktionen auf dein Tablet oder Handy, mit Live-Werten, Türen- und Energiesymbolen, einer Suche in deinem Lager und vier fertigen Seiten. Unter Windows, ein Knopf in VerseKit richtet alles ein.</p>
-        <p><a class="knopf" href="touchportal/"><span data-de="Touch Portal ansehen" data-en="See the Touch Portal page">Touch Portal ansehen</span></a></p>
-      </div>
-    </article>
-
-    <article class="gross andersrum">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-wikelo.png" src="assets/screenshot-wikelo.png" width="1400" height="860" loading="lazy"
-             alt="Seite Wikelo in VerseKit: Angebote mit Belohnung, Abgabe und Lagerstand"
-             data-en-alt="Page Wikelo in VerseKit: offers with reward, hand-in and your stock">
-      </figure>
-      <div>
-        <h3 data-de="Wikelo: alle Angebote, gegen dein Lager gerechnet" data-en="Wikelo: every offer, measured against your stock">Wikelo: alle Angebote, gegen dein Lager gerechnet</h3>
-        <p data-de="Was der Banu-Händler Wikelo anbietet, steht jetzt auf einer Seite: Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe siehst du, wie viel schon in deinem Lager liegt, und ein Klick führt zu Bergbau oder Shops." data-en="What the Banu trader Wikelo offers is now on one page: reward, hand-in, reputation and rank. For every hand-in you see how much already lies in your stock, and a click leads to mining or the shops.">Was der Banu-Händler Wikelo anbietet, steht jetzt auf einer Seite: Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe siehst du, wie viel schon in deinem Lager liegt, und ein Klick führt zu Bergbau oder Shops.</p>
-      </div>
-    </article>
-
-    <article class="gross">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-tastaturkarte.png" src="assets/screenshot-tastaturkarte.png" width="1400" height="860" loading="lazy"
-             alt="Tastaturkarte in VerseKit: Tastatur und Maus mit grün umrandeten belegten Tasten"
-             data-en-alt="Keyboard map in VerseKit: keyboard and mouse with the used keys outlined in green">
-      </figure>
-      <div>
-        <h3 data-de="Welche Taste tut was?" data-en="Which key does what?">Welche Taste tut was?</h3>
-        <p data-de="Die Tastaturkarte zeigt Tastatur, Ziffernblock und Maus in deinem Layout, grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut. Ein Klick nennt die Aktion." data-en="The keyboard map shows keyboard, number pad and mouse in your layout, with everything that does something in flight, on foot, mining or in a vehicle outlined in green. A click names the action.">Die Tastaturkarte zeigt Tastatur, Ziffernblock und Maus in deinem Layout, grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut. Ein Klick nennt die Aktion.</p>
-        <p data-de="Hat ein Patch deine Tasten oder Stick-Belegungen verworfen, holt VerseKit sie mit einem Klick zurück, mit Kopie der Datei daneben." data-en="If a patch dropped your key or stick bindings, VerseKit brings them back with one click, with a copy of the file beside it.">Hat ein Patch deine Tasten oder Stick-Belegungen verworfen, holt VerseKit sie mit einem Klick zurück, mit Kopie der Datei daneben.</p>
-      </div>
-    </article>
-
-    <article class="gross andersrum">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-konten.png" src="assets/screenshot-konten.png" width="1400" height="860" loading="lazy"
-             alt="Bauplan-Katalog in VerseKit mit dem Umschalter Account"
-             data-en-alt="Blueprint catalogue in VerseKit with the switch Account">
-      </figure>
-      <div>
-        <h3 data-de="Baupläne je Account" data-en="Blueprints per account">Baupläne je Account</h3>
-        <p data-de="Wer mit mehreren Accounts spielt, hat für jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Mit „Account:“ schaltest du um, Overlay und Zähler folgen dem, der gerade spielt." data-en="If you play with more than one account, each has its own blueprint list, also back through the logs you kept. “Account:” switches between them, overlay and counters follow the one playing.">Wer mit mehreren Accounts spielt, hat für jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Mit „Account:“ schaltest du um, Overlay und Zähler folgen dem, der gerade spielt.</p>
-      </div>
-    </article>
-
-    <article class="gross">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-hangar.png" src="assets/screenshot-hangar.png" width="1400" height="860" loading="lazy"
-             alt="Mein Hangar in VerseKit: die eigenen Schiffe mit Ausstattung"
-             data-en-alt="My hangar in VerseKit: your own ships with their loadout">
-      </figure>
-      <div>
-        <h3 data-de="Jeder Steckplatz deines Schiffs" data-en="Every slot of your ship">Jeder Steckplatz deines Schiffs</h3>
-        <p data-de="Im Hangar steht jeder Platz deines Schiffs: Turm und Waffen, Gestell und Raketen, Bergbaukopf und Module. VerseKit liest sie aus den Spieldaten deiner Installation. Jeden Platz rüstest du einzeln, fest verbaute Teile stehen ohne Auswahl da."
-           data-en="The hangar shows every slot of your ship: turret and weapons, rack and missiles, mining head and modules. VerseKit reads them from the game data of your installation. You fit each slot on its own, parts built into the ship show without a choice.">Im Hangar steht jeder Platz deines Schiffs: Turm und Waffen, Gestell und Raketen, Bergbaukopf und Module. VerseKit liest sie aus den Spieldaten deiner Installation. Jeden Platz rüstest du einzeln, fest verbaute Teile stehen ohne Auswahl da.</p>
-        <p data-de="Eine Ausstattung teilst du als Code für Discord oder als Datei. Beim Einfügen siehst du vorher, was ankommt. Schiffe schiebst du samt Ausstattung, Name und Notiz zwischen Geplant und Mein Hangar hin und her. Fährst du mit der Maus über einen Schiffsnamen, zeigt ein kleines Fenster Geschwindigkeit, Maße, Fracht und Kaufpreis."
-           data-en="Share a loadout as a code for Discord or as a file. When you paste one, you see first what arrives. Ships move between Planned and My hangar with their loadout, name and note. Hover a ship's name and a small window shows speed, size, cargo and buy price.">Eine Ausstattung teilst du als Code für Discord oder als Datei. Beim Einfügen siehst du vorher, was ankommt. Schiffe schiebst du samt Ausstattung, Name und Notiz zwischen Geplant und Mein Hangar hin und her. Fährst du mit der Maus über einen Schiffsnamen, zeigt ein kleines Fenster Geschwindigkeit, Maße, Fracht und Kaufpreis.</p>
-      </div>
-    </article>
-
-    <article class="gross andersrum">
-      <figure class="winkel">
-        <img class="zoom" src="assets/v5/info-leiste-spiel.jpg" width="1920" height="1080" loading="lazy"
-             alt="Cockpit in Star Citizen, oben die Info-Leiste von VerseKit mit FPS, Server-FPS, Shard, Spielern und Handle-Suche"
-             data-en-alt="Cockpit in Star Citizen with the VerseKit info bar at the top: FPS, server FPS, shard, players and handle search">
-      </figure>
-      <div>
-        <h3 data-de="Die Info-Leiste über dem Spiel" data-en="The info bar over the game">Die Info-Leiste über dem Spiel</h3>
-        <p data-de="Eine schmale Leiste direkt über dem Spiel: dein Shard, auf Wunsch deine FPS, die Server-FPS und die Spieler auf Shard und Server, dazu der letzte Treffer des Erz-Scanners. Verschiebbar, in eigener Größe, auch ohne laufendes Spiel sichtbar."
-           data-en="A narrow bar right over the game: your shard and, if you like, your FPS, the server FPS and the players on shard and server, plus the last hit of the ore scanner. Movable, in a size of its own, visible without the game running too.">Eine schmale Leiste direkt über dem Spiel: dein Shard, auf Wunsch deine FPS, die Server-FPS und die Spieler auf Shard und Server, dazu der letzte Treffer des Erz-Scanners. Verschiebbar, in eigener Größe, auch ohne laufendes Spiel sichtbar.</p>
-        <p data-de="Ist die Spieltelemetrie an, kommen FPS, Server-FPS, Ping und Shard direkt vom Spiel. Den Bildschirm liest VerseKit nur noch für das, was die Telemetrie nicht schickt, etwa die Spielerzahl. Alle Werte bleiben auf deinem Rechner."
-           data-en="While the game telemetry is on, FPS, server FPS, ping and shard come straight from the game. VerseKit reads the screen only for what the telemetry does not send, such as the player count. All values stay on your computer.">Ist die Spieltelemetrie an, kommen FPS, Server-FPS, Ping und Shard direkt vom Spiel. Den Bildschirm liest VerseKit nur noch für das, was die Telemetrie nicht schickt, etwa die Spielerzahl. Alle Werte bleiben auf deinem Rechner.</p>
-      </div>
-    </article>
-
-    <article class="gross">
-      <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-handlesuche.png" src="assets/screenshot-handlesuche.png" width="1400" height="860" loading="lazy"
-             alt="Handle-Suche in VerseKit: Karte eines Spielers mit Organisation, Rang und Mitgliederliste"
-             data-en-alt="Handle search in VerseKit: card of a player with organization, rank and member list">
-      </figure>
-      <div>
-        <h3 data-de="Wer steckt hinter einem Handle?" data-en="Who is behind a handle?">Wer steckt hinter einem Handle?</h3>
-        <p data-de="Handle oder Org in die Info-Leiste tippen, Enter: Name, Organisationen, Rang und Profil, ohne das Spiel zu verlassen. Alt+F8 setzt dich direkt ins Suchfeld. Ein Klick auf eine Organisation zeigt ihre Mitglieder."
-           data-en="Type a handle or org into the info bar, press Enter: name, organizations, rank and profile, without leaving the game. Alt+F8 puts you straight into the search field. A click on an organization lists its members.">Handle oder Org in die Info-Leiste tippen, Enter: Name, Organisationen, Rang und Profil, ohne das Spiel zu verlassen. Alt+F8 setzt dich direkt ins Suchfeld. Ein Klick auf eine Organisation zeigt ihre Mitglieder.</p>
-        <p data-de="Handles und Orgs markierst du als freundlich, neutral, feindlich oder beobachtet. Der Reiter Beziehungen zeigt alle Markierungen an einem Ort, mit Export und Import. Eine Org teilt ihre Liste unter einer https-Adresse, auch im Format sc-social-overlay. „Liste laden“ holt sie und lässt deine eigenen Markierungen stehen."
-           data-en="Mark handles and orgs as friendly, neutral, hostile or watched. The Relations tab shows every mark in one place, with export and import. An org can share its list at an https address, in the sc-social-overlay format too. “Load list” fetches it and keeps your own marks.">Handles und Orgs markierst du als freundlich, neutral, feindlich oder beobachtet. Der Reiter Beziehungen zeigt alle Markierungen an einem Ort, mit Export und Import. Eine Org teilt ihre Liste unter einer https-Adresse, auch im Format sc-social-overlay. „Liste laden“ holt sie und lässt deine eigenen Markierungen stehen.</p>
-      </div>
-    </article>
-
-    <article class="gross andersrum">
+    <div class="bereich" id="bereich-bauplaene">
+    <div class="gross andersrum">
       <figure class="winkel">
         <img class="zoom" data-bild="screenshot-liste.png" src="assets/screenshot-liste.png" width="1400" height="860" loading="lazy"
              alt="Bauplan-Katalog in VerseKit: alle Baupläne nach Art gruppiert, mit Filtern und Häkchen"
              data-en-alt="Blueprint catalogue in VerseKit: every blueprint grouped by type, with filters and tick boxes">
       </figure>
       <div>
-        <h3 data-de="Bauplan-Tracker: neue Baupläne in Sekunden" data-en="Blueprint tracker: new blueprints in seconds">Bauplan-Tracker: neue Baupläne in Sekunden</h3>
-        <p data-de="Schaltest du einen Bauplan frei, steht er sofort in der Liste. VerseKit liest die Protokolle des Spiels mit, ohne ins Spiel einzugreifen."
-           data-en="Unlock a blueprint and it is in the list at once. VerseKit reads the game's own logs, without touching the game itself.">Schaltest du einen Bauplan frei, steht er sofort in der Liste. VerseKit liest die Protokolle des Spiels mit, ohne ins Spiel einzugreifen.</p>
-        <p data-de="Das Overlay meldet ihn dir direkt über dem Spiel: ein schmales Fenster, immer im Vordergrund, auf Wunsch durchklickbar. Verlässt du eine Schutzzone, steht dort „Waffen frei“."
-           data-en="The overlay shows it right on top of the game: a narrow window, always on top, and it can let clicks pass through. When you leave an armistice zone, it says “weapons free”.">Das Overlay meldet ihn dir direkt über dem Spiel: ein schmales Fenster, immer im Vordergrund, auf Wunsch durchklickbar. Verlässt du eine Schutzzone, steht dort „Waffen frei“.</p>
+        <h3 data-de="Baupläne und Aufträge" data-en="Blueprints and contracts">Baupläne und Aufträge</h3>
+        <p data-de="Welche Baupläne du hast, welche dir fehlen und welcher Auftrag sie bringt." data-en="Which blueprints you have, which you miss and which contract brings them.">Welche Baupläne du hast, welche dir fehlen und welcher Auftrag sie bringt.</p>
       </div>
-    </article>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Bauplan-Tracker: neue Baupläne in Sekunden" data-en="Blueprint tracker: new blueprints in seconds">Bauplan-Tracker: neue Baupläne in Sekunden</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="Schaltest du einen Bauplan frei, steht er sofort in der Liste. VerseKit liest die Protokolle des Spiels mit, ohne ins Spiel einzugreifen."
+            data-en="Unlock a blueprint and it is in the list at once. VerseKit reads the game's own logs, without touching the game itself.">Schaltest du einen Bauplan frei, steht er sofort in der Liste. VerseKit liest die Protokolle des Spiels mit, ohne ins Spiel einzugreifen.</p>
+            <p data-de="Das Overlay meldet ihn dir direkt über dem Spiel: ein schmales Fenster, immer im Vordergrund, auf Wunsch durchklickbar. Verlässt du eine Schutzzone, steht dort „Waffen frei“."
+            data-en="The overlay shows it right on top of the game: a narrow window, always on top, and it can let clicks pass through. When you leave an armistice zone, it says “weapons free”.">Das Overlay meldet ihn dir direkt über dem Spiel: ein schmales Fenster, immer im Vordergrund, auf Wunsch durchklickbar. Verlässt du eine Schutzzone, steht dort „Waffen frei“.</p>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Baupläne je Account" data-en="Blueprints per account">Baupläne je Account</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Wer mit mehreren Accounts spielt, hat für jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Mit „Account:“ schaltest du um, Overlay und Zähler folgen dem, der gerade spielt." data-en="If you play with more than one account, each has its own blueprint list, also back through the logs you kept. “Account:” switches between them, overlay and counters follow the one playing.">Wer mit mehreren Accounts spielt, hat für jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Mit „Account:“ schaltest du um, Overlay und Zähler folgen dem, der gerade spielt.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-konten.png" src="assets/screenshot-konten.png" width="1400" height="860" loading="lazy"
+                 alt="Bauplan-Katalog in VerseKit mit dem Umschalter Account"
+                 data-en-alt="Blueprint catalogue in VerseKit with the switch Account">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Aufträge, die dir Baupläne bringen" data-en="Contracts that bring you blueprints">Aufträge, die dir Baupläne bringen</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Im Spiel steht an jedem Auftrag, welche Baupläne er ausschüttet und welche davon dir noch fehlen. Ohne herauszutabben."
+            data-en="In game, every contract shows which blueprints it hands out and which of those you are still missing. Without tabbing out.">Im Spiel steht an jedem Auftrag, welche Baupläne er ausschüttet und welche davon dir noch fehlen. Ohne herauszutabben.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-auftragstexte.png" src="assets/screenshot-auftragstexte.png" width="1400" height="860" loading="lazy"
+                 alt="VerseKit schreibt in die Auftragstexte von Star Citizen, welche Baupläne ein Auftrag bringt"
+                 data-en-alt="VerseKit writes into Star Citizen's contract texts which blueprints a contract brings">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Wikelo: alle Angebote, gegen dein Lager gerechnet" data-en="Wikelo: every offer, measured against your stock">Wikelo: alle Angebote, gegen dein Lager gerechnet</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Was der Banu-Händler Wikelo anbietet, steht jetzt auf einer Seite: Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe siehst du, wie viel schon in deinem Lager liegt, und ein Klick führt zu Bergbau oder Shops." data-en="What the Banu trader Wikelo offers is now on one page: reward, hand-in, reputation and rank. For every hand-in you see how much already lies in your stock, and a click leads to mining or the shops.">Was der Banu-Händler Wikelo anbietet, steht jetzt auf einer Seite: Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe siehst du, wie viel schon in deinem Lager liegt, und ein Klick führt zu Bergbau oder Shops.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-wikelo.png" src="assets/screenshot-wikelo.png" width="1400" height="860" loading="lazy"
+                 alt="Seite Wikelo in VerseKit: Angebote mit Belohnung, Abgabe und Lagerstand"
+                 data-en-alt="Page Wikelo in VerseKit: offers with reward, hand-in and your stock">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Baupläne live" data-en="Blueprints live">Baupläne live</td><td data-de="Neue Baupläne in Sekunden im Overlay, alte aus den Logs nachgelesen, mit Merkliste" data-en="New blueprints in the overlay within seconds, older ones read from the logs, with a watch list">Neue Baupläne in Sekunden im Overlay, alte aus den Logs nachgelesen, mit Merkliste</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Baupläne je Account" data-en="Blueprints per account">Baupläne je Account</td><td data-de="Eigene Liste für jeden Account, Umschalter im Katalog" data-en="A list of its own for every account, switch in the catalogue">Eigene Liste für jeden Account, Umschalter im Katalog</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Bauplan erfassen" data-en="Capture a blueprint">Bauplan erfassen</td><td data-de="F10 am Crafting-Terminal" data-en="F10 at the crafting terminal">F10 am Crafting-Terminal</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
+            <tr><td data-de="Herkunft" data-en="Where to get it">Herkunft</td><td data-de="Fraktion, Auftrag, Rang und Belohnung zu fehlenden Bauplänen" data-en="Faction, contract, rank and reward for the blueprints you miss">Fraktion, Auftrag, Rang und Belohnung zu fehlenden Bauplänen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Auftragsfinder" data-en="Contract finder">Auftragsfinder</td><td data-de="Alle Aufträge aus den Spieldaten mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen" data-en="Every contract from the game data with rank, reputation, payout, cooldown and your blueprints">Alle Aufträge aus den Spieldaten mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Auftragsprotokoll" data-en="Contract log">Auftragsprotokoll</td><td data-de="Welchen Auftrag du wann gespielt hast und was er hergibt" data-en="Which contract you played when and what it pays out">Welchen Auftrag du wann gespielt hast und was er hergibt</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Wikelo" data-en="Wikelo">Wikelo</td><td data-de="Angebote des Banu-Händlers gegen dein Lager gerechnet" data-en="The Banu trader's offers measured against your stock">Angebote des Banu-Händlers gegen dein Lager gerechnet</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Angaben in den Auftragstexten" data-en="Details in contract texts">Angaben in den Auftragstexten</td><td data-de="Baupläne des Auftrags mit Häkchen für deinen Bestand, Chance, Ruf, Belohnung, Wartezeit" data-en="The contract&#x27;s blueprints with a box for what you own, chance, reputation, reward, cooldown">Baupläne des Auftrags mit Häkchen für deinen Bestand, Chance, Ruf, Belohnung, Wartezeit</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Angaben am Gegenstand" data-en="Details on items">Angaben am Gegenstand</td><td data-de="Klasse, Größe, Gütegrad, Bauplan und Werte ab Werk" data-en="Class, size, grade, blueprint and stock stats">Klasse, Größe, Gütegrad, Bauplan und Werte ab Werk</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
+    </div>
 
-    <article class="gross">
+    <div class="bereich" id="bereich-steuerung">
+    <div class="gross">
       <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-auftragstexte.png" src="assets/screenshot-auftragstexte.png" width="1400" height="860" loading="lazy"
-             alt="VerseKit schreibt in die Auftragstexte von Star Citizen, welche Baupläne ein Auftrag bringt"
-             data-en-alt="VerseKit writes into Star Citizen's contract texts which blueprints a contract brings">
+        <img class="zoom" data-bild="deck/ausschnitt-flug.png" src="assets/deck/ausschnitt-flug.png" width="1085" height="553" loading="lazy"
+             alt="Das neue Profil für das Stream Deck + XL, Seite Flug: links die vier Bereiche, Werte, Warnlampen, Schalter und Aktionen, unten sechs Regler"
+             data-en-alt="The new Stream Deck + XL profile, Flight page: the four areas on the left, values, warning lamps, switches and actions, six dials below">
       </figure>
       <div>
-        <h3 data-de="Aufträge, die dir Baupläne bringen" data-en="Contracts that bring you blueprints">Aufträge, die dir Baupläne bringen</h3>
-        <p data-de="Im Spiel steht an jedem Auftrag, welche Baupläne er ausschüttet und welche davon dir noch fehlen. Ohne herauszutabben."
-           data-en="In game, every contract shows which blueprints it hands out and which of those you are still missing. Without tabbing out.">Im Spiel steht an jedem Auftrag, welche Baupläne er ausschüttet und welche davon dir noch fehlen. Ohne herauszutabben.</p>
+        <h3 data-de="Stream Deck und Steuerung" data-en="Stream Deck and controls">Stream Deck und Steuerung</h3>
+        <p data-de="Das Spiel auf Tasten, Tablet und Stick, und du siehst, was wo liegt." data-en="The game on keys, tablet and stick, and you see what is bound where.">Das Spiel auf Tasten, Tablet und Stick, und du siehst, was wo liegt.</p>
       </div>
-    </article>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Stream Deck mit eigenem Plugin" data-en="Stream Deck with a plugin of its own">Stream Deck mit eigenem Plugin</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="VerseKit bringt ein Plugin und fertige Profile für jedes Stream Deck mit, vom Mini bis zum Stream Deck + XL. 193 Spielaktionen, Seiten für Flug, Bergbau, Dogfight und mehr, dazu eine Seite „Telemetrie“ mit Live-Werten. Die Seite folgt deinem Sitz, die Farben wählst du selbst. Das Profil für das Stream Deck + XL ist komplett neu geordnet, mit vier Bereichen links, sechs Reglern unten und sieben Farben. Startet Star Citizen, wechselt das Deck von selbst auf das VerseKit-Profil. Mit „Zurück“ kommst du auf dein eigenes, mit „VerseKit-Profil öffnen“ von dort wieder hinein."
+            data-en="VerseKit brings a plugin and ready profiles for every Stream Deck, from the Mini to the Stream Deck + XL. 193 game actions, pages for flight, mining, dogfight and more, plus a “Telemetry” page with live values. The page follows your seat, you choose the colours. The Stream Deck + XL profile is laid out anew, with four areas on the left, six dials below and seven colours. When Star Citizen starts, the deck switches to the VerseKit profile by itself. “Back” takes you to your own, and “Open VerseKit profile” takes you in again from there.">VerseKit bringt ein Plugin und fertige Profile für jedes Stream Deck mit, vom Mini bis zum Stream Deck + XL. 193 Spielaktionen, Seiten für Flug, Bergbau, Dogfight und mehr, dazu eine Seite „Telemetrie“ mit Live-Werten. Die Seite folgt deinem Sitz, die Farben wählst du selbst. Das Profil für das Stream Deck + XL ist komplett neu geordnet, mit vier Bereichen links, sechs Reglern unten und sieben Farben. Startet Star Citizen, wechselt das Deck von selbst auf das VerseKit-Profil. Mit „Zurück“ kommst du auf dein eigenes, mit „VerseKit-Profil öffnen“ von dort wieder hinein.</p>
+            <p><a class="knopf" href="streamdeck/demo/"><span data-de="Im Browser ausprobieren" data-en="Try it in your browser">Im Browser ausprobieren</span></a>
+            <a class="knopf" href="streamdeck/"><span data-de="Stream Deck ansehen" data-en="See the Stream Deck page">Stream Deck ansehen</span></a></p>
+          </div>
+        </div>
+        <div class="deck-ausschnitte">
+        <figure class="winkel">
+        <img class="zoom" data-bild="deck/ausschnitt-bergbau.png" src="assets/deck/ausschnitt-bergbau.png" width="1085" height="553" loading="lazy"
+        alt="Stream Deck + XL, Seite Bergbau in Bernstein: Laser, Module, Raffinerie und die Regler für Laser und Scan-Winkel"
+        data-en-alt="Stream Deck + XL, Mining page in amber: laser, modules, refinery and the dials for laser and scan angle">
+        <figcaption data-de="Bergbau, Farbe Bernstein" data-en="Mining, amber colour">Bergbau, Farbe Bernstein</figcaption>
+        </figure>
+        <figure class="winkel">
+        <img class="zoom" data-bild="deck/ausschnitt-zu-fuss.png" src="assets/deck/ausschnitt-zu-fuss.png" width="1085" height="553" loading="lazy"
+        alt="Stream Deck + XL, Seite Zu Fuß in Blau: Gesundheit, Puls, Sauerstoff, Aktionen zu Fuß und die Regler für Waffe und Kontostand"
+        data-en-alt="Stream Deck + XL, On Foot page in blue: health, heart rate, oxygen, actions on foot and the dials for weapon and balance">
+        <figcaption data-de="Zu Fuß, Farbe Blau" data-en="On foot, blue colour">Zu Fuß, Farbe Blau</figcaption>
+        </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Touch Portal: Tablet oder Handy als Tastenfeld" data-en="Touch Portal: your tablet or phone as a button deck">Touch Portal: Tablet oder Handy als Tastenfeld</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Kein Stream Deck nötig: Das Plugin für Touch Portal Pro bringt alle Spielaktionen auf dein Tablet oder Handy, mit Live-Werten, Türen- und Energiesymbolen, einer Suche in deinem Lager und vier fertigen Seiten. Unter Windows, ein Knopf in VerseKit richtet alles ein." data-en="No Stream Deck needed: the plugin for Touch Portal Pro puts every game action on your tablet or phone, with live values, door and power symbols, a search of your stock and four ready pages. Windows only, one button in VerseKit sets everything up.">Kein Stream Deck nötig: Das Plugin für Touch Portal Pro bringt alle Spielaktionen auf dein Tablet oder Handy, mit Live-Werten, Türen- und Energiesymbolen, einer Suche in deinem Lager und vier fertigen Seiten. Unter Windows, ein Knopf in VerseKit richtet alles ein.</p>
+            <p><a class="knopf" href="touchportal/"><span data-de="Touch Portal ansehen" data-en="See the Touch Portal page">Touch Portal ansehen</span></a></p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-touchportal.png" src="assets/screenshot-touchportal.png" width="1400" height="860" loading="lazy"
+                 alt="VerseKit, Reiter Touch Portal mit dem Knopf zum Einrichten"
+                 data-en-alt="VerseKit, tab Touch Portal with the button to set it up">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Welche Taste tut was?" data-en="Which key does what?">Welche Taste tut was?</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Die Tastaturkarte zeigt Tastatur, Ziffernblock und Maus in deinem Layout, grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut. Ein Klick nennt die Aktion." data-en="The keyboard map shows keyboard, number pad and mouse in your layout, with everything that does something in flight, on foot, mining or in a vehicle outlined in green. A click names the action.">Die Tastaturkarte zeigt Tastatur, Ziffernblock und Maus in deinem Layout, grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut. Ein Klick nennt die Aktion.</p>
+            <p data-de="Hat ein Patch deine Tasten oder Stick-Belegungen verworfen, holt VerseKit sie mit einem Klick zurück, mit Kopie der Datei daneben." data-en="If a patch dropped your key or stick bindings, VerseKit brings them back with one click, with a copy of the file beside it.">Hat ein Patch deine Tasten oder Stick-Belegungen verworfen, holt VerseKit sie mit einem Klick zurück, mit Kopie der Datei daneben.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-tastaturkarte.png" src="assets/screenshot-tastaturkarte.png" width="1400" height="860" loading="lazy"
+                 alt="Tastaturkarte in VerseKit: Tastatur und Maus mit grün umrandeten belegten Tasten"
+                 data-en-alt="Keyboard map in VerseKit: keyboard and mouse with the used keys outlined in green">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Dein Stick als Bild" data-en="Your stick as a picture">Dein Stick als Bild</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Die Joystick-Karte zeigt deinen Stick mit allem, was auf ihm liegt. Jeder Knopf, Hat, Abzug und jede Achse hat einen Kasten mit einer Linie zu seiner Stelle am Griff, in der Farbe seines Bereichs. „Alle“ zeigt die beiden Sticks nebeneinander und darunter deine Pedale."
+            data-en="The joystick map shows your stick with everything that is bound to it. Every button, hat, trigger and axis has a box with a line to its place on the grip, in the colour of its part of the game. “All” shows the two sticks side by side and your pedals below them.">Die Joystick-Karte zeigt deinen Stick mit allem, was auf ihm liegt. Jeder Knopf, Hat, Abzug und jede Achse hat einen Kasten mit einer Linie zu seiner Stelle am Griff, in der Farbe seines Bereichs. „Alle“ zeigt die beiden Sticks nebeneinander und darunter deine Pedale.</p>
+            <p data-de="Drückst du einen Knopf am Stick, leuchtet er auf der Karte kurz auf. Das Suchfeld findet eine Aktion, „Nur doppelt belegte“ zeigt Knöpfe mit mehr als einer Aktion, und „Als Bild speichern“ macht ein Bild zum Ausdrucken, ohne Namen und Pfade. Hat dein Stick kein Bild, zeigt die Karte eine Liste von allem, was auf ihm liegt."
+            data-en="Press a button on the stick and it lights up on the map for a moment. The search field finds an action, “Only doubly bound” shows buttons with more than one action, and “Save as picture” makes a picture to print, without names and paths. If your stick has no picture, the map shows a list of everything that is bound to it.">Drückst du einen Knopf am Stick, leuchtet er auf der Karte kurz auf. Das Suchfeld findet eine Aktion, „Nur doppelt belegte“ zeigt Knöpfe mit mehr als einer Aktion, und „Als Bild speichern“ macht ein Bild zum Ausdrucken, ohne Namen und Pfade. Hat dein Stick kein Bild, zeigt die Karte eine Liste von allem, was auf ihm liegt.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-joystickkarte.png" src="assets/screenshot-joystickkarte.png" width="1400" height="1079" loading="lazy"
+                 alt="Joystick-Karte in VerseKit: zwei Sticks nebeneinander und darunter Pedale, jeder Knopf mit einem Kasten, in dem steht, was auf ihm liegt"
+                 data-en-alt="Joystick map in VerseKit: two sticks side by side and pedals below them, every button with a box that says what is bound to it">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Stream Deck" data-en="Stream Deck">Stream Deck</td><td data-de="Eigenes Plugin, Profile für jede Größe, 193 Spielaktionen" data-en="Own plugin, profiles for every size, 193 game actions">Eigenes Plugin, Profile für jede Größe, 193 Spielaktionen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
+            <tr><td data-de="Touch Portal" data-en="Touch Portal">Touch Portal</td><td data-de="Tablet oder Handy als Tastenfeld mit Live-Werten (Touch Portal Pro)" data-en="Tablet or phone as a key pad with live values (Touch Portal Pro)">Tablet oder Handy als Tastenfeld mit Live-Werten (Touch Portal Pro)</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
+            <tr><td data-de="Steuerung und Achsen" data-en="Controls and axes">Steuerung und Achsen</td><td data-de="Sticks zuordnen und tauschen, Totzone und Kurven, Sichtfeld, Grafik, Shader-Cache" data-en="Assign and swap sticks, dead zones and curves, field of view, graphics, shader cache">Sticks zuordnen und tauschen, Totzone und Kurven, Sichtfeld, Grafik, Shader-Cache</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Joystick-Karte" data-en="Joystick map">Joystick-Karte</td><td data-de="Dein Stick als Bild mit allem, was auf ihm liegt; gedrückte Knöpfe leuchten auf" data-en="Your stick as a picture with everything that is bound to it; pressed buttons light up">Dein Stick als Bild mit allem, was auf ihm liegt; gedrückte Knöpfe leuchten auf</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Tastaturkarte" data-en="Keyboard map">Tastaturkarte</td><td data-de="Welche Taste in welcher Lage etwas tut" data-en="Which key does something in which situation">Welche Taste in welcher Lage etwas tut</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Belegungen nach dem Patch" data-en="Bindings after a patch">Belegungen nach dem Patch</td><td data-de="Verworfene Tasten und Stick-Belegungen übernehmen" data-en="Bring back dropped key and stick bindings">Verworfene Tasten und Stick-Belegungen übernehmen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
+    </div>
 
-    <article class="gross andersrum">
+    <div class="bereich" id="bereich-schiff">
+    <div class="gross andersrum">
       <figure class="winkel">
-        <img class="zoom" data-bild="screenshot-joystickkarte.png" src="assets/screenshot-joystickkarte.png" width="1400" height="1079" loading="lazy"
-             alt="Joystick-Karte in VerseKit: zwei Sticks nebeneinander und darunter Pedale, jeder Knopf mit einem Kasten, in dem steht, was auf ihm liegt"
-             data-en-alt="Joystick map in VerseKit: two sticks side by side and pedals below them, every button with a box that says what is bound to it">
+        <img class="zoom" data-bild="screenshot-hangar.png" src="assets/screenshot-hangar.png" width="1400" height="860" loading="lazy"
+             alt="Mein Hangar in VerseKit: die eigenen Schiffe mit Ausstattung"
+             data-en-alt="My hangar in VerseKit: your own ships with their loadout">
       </figure>
       <div>
-        <h3 data-de="Dein Stick als Bild" data-en="Your stick as a picture">Dein Stick als Bild</h3>
-        <p data-de="Die Joystick-Karte zeigt deinen Stick mit allem, was auf ihm liegt. Jeder Knopf, Hat, Abzug und jede Achse hat einen Kasten mit einer Linie zu seiner Stelle am Griff, in der Farbe seines Bereichs. „Alle“ zeigt die beiden Sticks nebeneinander und darunter deine Pedale."
-           data-en="The joystick map shows your stick with everything that is bound to it. Every button, hat, trigger and axis has a box with a line to its place on the grip, in the colour of its part of the game. “All” shows the two sticks side by side and your pedals below them.">Die Joystick-Karte zeigt deinen Stick mit allem, was auf ihm liegt. Jeder Knopf, Hat, Abzug und jede Achse hat einen Kasten mit einer Linie zu seiner Stelle am Griff, in der Farbe seines Bereichs. „Alle“ zeigt die beiden Sticks nebeneinander und darunter deine Pedale.</p>
-        <p data-de="Drückst du einen Knopf am Stick, leuchtet er auf der Karte kurz auf. Das Suchfeld findet eine Aktion, „Nur doppelt belegte“ zeigt Knöpfe mit mehr als einer Aktion, und „Als Bild speichern“ macht ein Bild zum Ausdrucken, ohne Namen und Pfade. Hat dein Stick kein Bild, zeigt die Karte eine Liste von allem, was auf ihm liegt."
-           data-en="Press a button on the stick and it lights up on the map for a moment. The search field finds an action, “Only doubly bound” shows buttons with more than one action, and “Save as picture” makes a picture to print, without names and paths. If your stick has no picture, the map shows a list of everything that is bound to it.">Drückst du einen Knopf am Stick, leuchtet er auf der Karte kurz auf. Das Suchfeld findet eine Aktion, „Nur doppelt belegte“ zeigt Knöpfe mit mehr als einer Aktion, und „Als Bild speichern“ macht ein Bild zum Ausdrucken, ohne Namen und Pfade. Hat dein Stick kein Bild, zeigt die Karte eine Liste von allem, was auf ihm liegt.</p>
+        <h3 data-de="Schiff, Crafting, Bergbau" data-en="Ship, crafting, mining">Schiff, Crafting, Bergbau</h3>
+        <p data-de="Dein Schiff ausstatten, Teile herstellen und Erz abbauen, mit Daten aus deiner Installation." data-en="Fit your ship, craft parts and mine ore, with data from your installation.">Dein Schiff ausstatten, Teile herstellen und Erz abbauen, mit Daten aus deiner Installation.</p>
       </div>
-    </article>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Jeder Steckplatz deines Schiffs" data-en="Every slot of your ship">Jeder Steckplatz deines Schiffs</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="Im Hangar steht jeder Platz deines Schiffs: Turm und Waffen, Gestell und Raketen, Bergbaukopf und Module. VerseKit liest sie aus den Spieldaten deiner Installation. Jeden Platz rüstest du einzeln, fest verbaute Teile stehen ohne Auswahl da."
+            data-en="The hangar shows every slot of your ship: turret and weapons, rack and missiles, mining head and modules. VerseKit reads them from the game data of your installation. You fit each slot on its own, parts built into the ship show without a choice.">Im Hangar steht jeder Platz deines Schiffs: Turm und Waffen, Gestell und Raketen, Bergbaukopf und Module. VerseKit liest sie aus den Spieldaten deiner Installation. Jeden Platz rüstest du einzeln, fest verbaute Teile stehen ohne Auswahl da.</p>
+            <p data-de="Eine Ausstattung teilst du als Code für Discord oder als Datei. Beim Einfügen siehst du vorher, was ankommt. Schiffe schiebst du samt Ausstattung, Name und Notiz zwischen Geplant und Mein Hangar hin und her. Fährst du mit der Maus über einen Schiffsnamen, zeigt ein kleines Fenster Geschwindigkeit, Maße, Fracht und Kaufpreis."
+            data-en="Share a loadout as a code for Discord or as a file. When you paste one, you see first what arrives. Ships move between Planned and My hangar with their loadout, name and note. Hover a ship's name and a small window shows speed, size, cargo and buy price.">Eine Ausstattung teilst du als Code für Discord oder als Datei. Beim Einfügen siehst du vorher, was ankommt. Schiffe schiebst du samt Ausstattung, Name und Notiz zwischen Geplant und Mein Hangar hin und her. Fährst du mit der Maus über einen Schiffsnamen, zeigt ein kleines Fenster Geschwindigkeit, Maße, Fracht und Kaufpreis.</p>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Crafting: Zutaten, Zeiten, Preise" data-en="Crafting: ingredients, times, prices">Crafting: Zutaten, Zeiten, Preise</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Zutaten, Mengen, Herstellzeit und Preis zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du ein: VerseKit zählt die Restzeit herunter und meldet „fertig“."
+            data-en="Ingredients, amounts, crafting time and price for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator: VerseKit counts down the time left and tells you when it is done.">Zutaten, Mengen, Herstellzeit und Preis zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du ein: VerseKit zählt die Restzeit herunter und meldet „fertig“.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-herstellung.png" src="assets/screenshot-herstellung.png" width="1400" height="860" loading="lazy"
+                   alt="Crafting in VerseKit: Zutaten, Mengen und Herstellzeit eines Gegenstands"
+                   data-en-alt="Crafting in VerseKit: ingredients, amounts and crafting time of an item">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Bergbau und Raffinerie" data-en="Mining and refining">Bergbau und Raffinerie</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Fundorte und Konzentration je Rohstoff, dazu der Raffinerie-Vergleich je Erz. Unter Windows liest F9 das Raffinerie-Terminal ab, auch im deutschen Spiel. Steht die Station sicher in der Ortsliste, wird sie dein Lagerort. Ausbeute, Tempo und Kosten der neun Verfahren kommen aus den Spieldaten."
+            data-en="Locations and concentration per material, plus a refinery comparison per ore. On Windows, F9 reads the refinery terminal, in the German game too. If the station is surely in the list of places, it becomes your storage location. Yield, speed and cost of the nine methods come from the game data.">Fundorte und Konzentration je Rohstoff, dazu der Raffinerie-Vergleich je Erz. Unter Windows liest F9 das Raffinerie-Terminal ab, auch im deutschen Spiel. Steht die Station sicher in der Ortsliste, wird sie dein Lagerort. Ausbeute, Tempo und Kosten der neun Verfahren kommen aus den Spieldaten.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-raffinerien.png" src="assets/screenshot-raffinerien.png" width="1400" height="860" loading="lazy"
+                   alt="Raffinerie-Vergleich in VerseKit: Aufschlag und Abschlag je Material und Raffinerie"
+                   data-en-alt="Refinery comparison in VerseKit: bonus and penalty per material and refinery">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Dein Hangar bleibt bei dir." data-en="Your hangar stays with you.">Dein Hangar bleibt bei dir.</summary>
+        <p data-de="VerseKit braucht kein Konto und fragt nie nach deinem RSI-Passwort. Deine Schiffe stehen in einer Datei auf deinem Rechner. Den Export macht eine Browser-Erweiterung in deinem eigenen Browser, sie gibt die Liste als Datei oder direkt über 127.0.0.1 an VerseKit. VerseKit lädt deine Schiffsliste nirgends hoch, außer du schaltest selbst den Hangar-Abgleich mit dem KRT Profit Basetool ein." data-en="VerseKit needs no account and never asks for your RSI password. Your ships are kept in a file on your computer. A browser extension does the export in your own browser and hands the list to VerseKit as a file or directly over 127.0.0.1. VerseKit does not upload your ship list anywhere unless you yourself switch on the hangar sync with the KRT Profit Basetool.">VerseKit braucht kein Konto und fragt nie nach deinem RSI-Passwort. Deine Schiffe stehen in einer Datei auf deinem Rechner. Den Export macht eine Browser-Erweiterung in deinem eigenen Browser, sie gibt die Liste als Datei oder direkt über 127.0.0.1 an VerseKit. VerseKit lädt deine Schiffsliste nirgends hoch, außer du schaltest selbst den Hangar-Abgleich mit dem KRT Profit Basetool ein.</p>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Hangar" data-en="Hangar">Hangar</td><td data-de="Schiffe importieren, jeden Steckplatz ausstatten, Ausstattung teilen" data-en="Import ships, fit every slot, share loadouts">Schiffe importieren, jeden Steckplatz ausstatten, Ausstattung teilen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Herstellung und Lager" data-en="Crafting and inventory">Herstellung und Lager</td><td data-de="Zutaten, Farmliste, Fabrikator-Aufträge, Umzug nach dem Patch" data-en="Ingredients, farm list, fabricator jobs, moving after a patch">Zutaten, Farmliste, Fabrikator-Aufträge, Umzug nach dem Patch</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Bergbau" data-en="Mining">Bergbau</td><td data-de="Fundorte, Methoden und die beste Raffinerie" data-en="Locations, methods and the best refinery">Fundorte, Methoden und die beste Raffinerie</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Signatur-Scanner" data-en="Signature scanner">Signatur-Scanner</td><td data-de="Liest die Signatur beim Scannen" data-en="Reads the signature while you scan">Liest die Signatur beim Scannen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg> <span data-de="mit X11" data-en="with X11">mit X11</span></td></tr>
+            <tr><td data-de="Raffinerie- und Lager-Scan" data-en="Refinery and inventory scan">Raffinerie- und Lager-Scan</td><td data-de="Liest das Terminal vom Bildschirm" data-en="Reads the terminal off the screen">Liest das Terminal vom Bildschirm</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
+    </div>
 
-    <div class="klein-raster">
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-herstellung.png" src="assets/screenshot-herstellung.png" width="1400" height="860" loading="lazy"
-               alt="Crafting in VerseKit: Zutaten, Mengen und Herstellzeit eines Gegenstands"
-               data-en-alt="Crafting in VerseKit: ingredients, amounts and crafting time of an item">
-        </figure>
-        <h3 data-de="Crafting: Zutaten, Zeiten, Preise" data-en="Crafting: ingredients, times, prices">Crafting: Zutaten, Zeiten, Preise</h3>
-        <p data-de="Zutaten, Mengen, Herstellzeit und Preis zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du ein: VerseKit zählt die Restzeit herunter und meldet „fertig“."
-           data-en="Ingredients, amounts, crafting time and price for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator: VerseKit counts down the time left and tells you when it is done.">Zutaten, Mengen, Herstellzeit und Preis zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du ein: VerseKit zählt die Restzeit herunter und meldet „fertig“.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-raffinerien.png" src="assets/screenshot-raffinerien.png" width="1400" height="860" loading="lazy"
-               alt="Raffinerie-Vergleich in VerseKit: Aufschlag und Abschlag je Material und Raffinerie"
-               data-en-alt="Refinery comparison in VerseKit: bonus and penalty per material and refinery">
-        </figure>
-        <h3 data-de="Bergbau und Raffinerie" data-en="Mining and refining">Bergbau und Raffinerie</h3>
-        <p data-de="Fundorte und Konzentration je Rohstoff, dazu der Raffinerie-Vergleich je Erz. Unter Windows liest F9 das Raffinerie-Terminal ab, auch im deutschen Spiel. Steht die Station sicher in der Ortsliste, wird sie dein Lagerort. Ausbeute, Tempo und Kosten der neun Verfahren kommen aus den Spieldaten."
-           data-en="Locations and concentration per material, plus a refinery comparison per ore. On Windows, F9 reads the refinery terminal, in the German game too. If the station is surely in the list of places, it becomes your storage location. Yield, speed and cost of the nine methods come from the game data.">Fundorte und Konzentration je Rohstoff, dazu der Raffinerie-Vergleich je Erz. Unter Windows liest F9 das Raffinerie-Terminal ab, auch im deutschen Spiel. Steht die Station sicher in der Ortsliste, wird sie dein Lagerort. Ausbeute, Tempo und Kosten der neun Verfahren kommen aus den Spieldaten.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-uebersetzung.png" src="assets/screenshot-uebersetzung.png" width="1400" height="860" loading="lazy"
-               alt="Übersetzung in VerseKit: je Spielkanal eine Karte mit Sprachliste und Quellen"
-               data-en-alt="Translation in VerseKit: one card per game channel with its language list and sources">
-        </figure>
-        <h3 data-de="Übersetzung für jeden Kanal" data-en="Translation for every channel">Übersetzung für jeden Kanal</h3>
-        <p data-de="Deutsch, Français, Español, Bayrisch, Nederlands und mehr, getrennt für LIVE, HOTFIX und PTU. Überschreibt ein anderes Programm deine Wahl, stellt VerseKit sie zurück."
-           data-en="German, French, Spanish, Bavarian, Dutch and more, set apart for LIVE, HOTFIX and PTU. If another program overwrites your choice, VerseKit puts it back.">Deutsch, Français, Español, Bayrisch, Nederlands und mehr, getrennt für LIVE, HOTFIX und PTU. Überschreibt ein anderes Programm deine Wahl, stellt VerseKit sie zurück.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-meinlager.png" src="assets/screenshot-meinlager.png" width="1400" height="860" loading="lazy"
+    <div class="bereich" id="bereich-handel">
+    <div class="gross">
+      <figure class="winkel">
+        <img class="zoom" data-bild="screenshot-meinlager.png" src="assets/screenshot-meinlager.png" width="1400" height="860" loading="lazy"
                alt="Mein Lager in VerseKit: Rohstoffe, Ware und Items mit Ort, Qualität und Menge"
                data-en-alt="My inventory in VerseKit: materials, goods and items with place, quality and amount">
-        </figure>
-        <h3 data-de="Mein Lager, mit Käufen und Verkäufen aus dem Spiel" data-en="My inventory, with purchases and sales from the game">Mein Lager, mit Käufen und Verkäufen aus dem Spiel</h3>
-        <p data-de="Rohstoffe, Ware und Items an einer Stelle. Was du im Laden kaufst oder verkaufst, schlägt VerseKit aus dem Log zum Buchen vor. Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt bei Überfüllung. Den Füllstand je Ort liest VerseKit aus dem Game.log."
-           data-en="Materials, goods and items in one place. What you buy or sell in a shop, VerseKit suggests from the log for you to book. After a patch, “Move home” takes everything to your new home location and warns about overfilling. VerseKit reads the fill level per location from the Game.log.">Rohstoffe, Ware und Items an einer Stelle. Was du im Laden kaufst oder verkaufst, schlägt VerseKit aus dem Log zum Buchen vor. Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt bei Überfüllung. Den Füllstand je Ort liest VerseKit aus dem Game.log.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-einkaufsliste.png" src="assets/screenshot-einkaufsliste.png" width="1400" height="860" loading="lazy"
-               alt="Einkaufsliste in VerseKit: was den Schiffen fehlt, mit Preisen und Einkaufsroute"
-               data-en-alt="Shopping list in VerseKit: what the ships lack, with prices and a shopping route">
-        </figure>
-        <h3 data-de="Einkaufsliste aus den Shops" data-en="Shopping list from the shops">Einkaufsliste aus den Shops</h3>
-        <p data-de="Teile aus den Shops landen mit Anzahl in einer Liste, je Schiff, mit Summe und fertiger Einkaufsroute. Gibt es ein Teil in einem System, das du ohnehin anfliegst, bleibt die Route dort. Stellst du ein Schiff auf Einsatzbereit, hakt VerseKit auf Wunsch seine offenen Posten ab."
-           data-en="Parts from the shops go into one list with their amount, per ship, with a total and a ready shopping route. If a part is sold in a system you fly to anyway, the route stays there. Set a ship to Ready and VerseKit offers to tick off its open items.">Teile aus den Shops landen mit Anzahl in einer Liste, je Schiff, mit Summe und fertiger Einkaufsroute. Gibt es ein Teil in einem System, das du ohnehin anfliegst, bleibt die Route dort. Stellst du ein Schiff auf Einsatzbereit, hakt VerseKit auf Wunsch seine offenen Posten ab.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-routen.png" src="assets/screenshot-routen.png" width="1400" height="860" loading="lazy"
-               alt="Handelsrouten in VerseKit mit Gewinn je Fahrt"
-               data-en-alt="Trade routes in VerseKit with profit per run">
-        </figure>
-        <h3 data-de="Handel mit echtem Gewinn" data-en="Trading with real profit">Handel mit echtem Gewinn</h3>
-        <p data-de="Läden, Verkaufsorte und Routen, die sagen, was am Ende übrig bleibt. Nicht nur, was etwas kostet. Wählst du einen Ort, siehst du seine Shops, ein Klick zeigt das ganze Angebot mit Preis. Die Kartellbank zeigt deine Konten und Buchungen und nimmt Anträge entgegen."
-           data-en="Shops, sell locations and routes that tell you what is left at the end. Not just what something costs. Pick a location to see its shops, one click shows everything a shop sells with its price. The Cartel Bank shows your accounts and bookings and takes your requests.">Läden, Verkaufsorte und Routen, die sagen, was am Ende übrig bleibt. Nicht nur, was etwas kostet. Wählst du einen Ort, siehst du seine Shops, ein Klick zeigt das ganze Angebot mit Preis. Die Kartellbank zeigt deine Konten und Buchungen und nimmt Anträge entgegen.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-kartellbank.png" src="assets/screenshot-kartellbank.png" width="1400" height="860" loading="lazy"
-               alt="Kartellbank in VerseKit: zwei Konten mit Stand und Kurve der letzten 30 Tage, Beispieldaten"
-               data-en-alt="Cartel Bank in VerseKit: two accounts with balance and curve of the last 30 days, sample data">
-        </figure>
-        <h3 data-de="Die Kartellbank im Programm" data-en="The Cartel Bank in the program">Die Kartellbank im Programm</h3>
-        <p data-de="Deine Konten aus dem Basetool mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du direkt hier, offene Anträge korrigierst du oder ziehst sie zurück. Bankdaten bleiben im Speicher und landen nie auf der Festplatte."
-           data-en="Your accounts from the Basetool with their balance and the history of the last 30 days. Request deposits, withdrawals and transfers right here, correct open requests or withdraw them. Bank data stays in memory and never lands on disk.">Deine Konten aus dem Basetool mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du direkt hier, offene Anträge korrigierst du oder ziehst sie zurück. Bankdaten bleiben im Speicher und landen nie auf der Festplatte.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-statistik.png" src="assets/screenshot-statistik.png" width="1400" height="860" loading="lazy"
-               alt="Statistik in VerseKit: Spielzeit, Sitzungen, Aufträge und Quantensprünge"
-               data-en-alt="Statistics in VerseKit: play time, sessions, contracts and quantum jumps">
-        </figure>
-        <h3 data-de="Deine Statistik" data-en="Your statistics">Deine Statistik</h3>
-        <p data-de="Spielzeit, Schiffe, Aufträge, Quantensprünge, Abstürze und Verletzungen, aus deinen Spielprotokollen gezählt. Sie bleibt, auch wenn das Spiel die Protokolle löscht."
-           data-en="Play time, ships, contracts, quantum jumps, crashes and injuries, counted from your game logs. They are kept even after the game deletes the logs.">Spielzeit, Schiffe, Aufträge, Quantensprünge, Abstürze und Verletzungen, aus deinen Spielprotokollen gezählt. Sie bleibt, auch wenn das Spiel die Protokolle löscht.</p>
-      </article>
-      <article>
-        <figure class="winkel">
-          <img class="zoom" data-bild="screenshot-joysticks.png" src="assets/screenshot-joysticks.png" width="1400" height="860" loading="lazy"
-               alt="Steuerung in VerseKit: welcher Stick welche Nummer hat"
-               data-en-alt="Controls in VerseKit: which stick has which number">
-        </figure>
-        <h3 data-de="Dein Aussehen, deine Steuerung" data-en="Your look, your controls">Dein Aussehen, deine Steuerung</h3>
-        <p data-de="Sechs Farbschemata und stufenlose Größe. Dazu siehst du, welcher Stick welche Nummer hat, und vertauscht das Spiel sie, hängt ein Klick die Belegungen zurück. Unter Achsen &amp; Kurven stellst du je Achse Totzone und Kurve ein, mit großer Vorschau."
-           data-en="Six colour schemes and any size you like. Plus: see which stick has which number, and if the game swaps them, one click moves the bindings back. Under Axes &amp; curves you set dead zone and curve per axis, with a large preview.">Sechs Farbschemata und stufenlose Größe. Dazu siehst du, welcher Stick welche Nummer hat, und vertauscht das Spiel sie, hängt ein Klick die Belegungen zurück. Unter Achsen &amp; Kurven stellst du je Achse Totzone und Kurve ein, mit großer Vorschau.</p>
-      </article>
+      </figure>
+      <div>
+        <h3 data-de="Lager und Handel" data-en="Stock and trade">Lager und Handel</h3>
+        <p data-de="Was du besitzt, was du brauchst und was sich zu verkaufen lohnt." data-en="What you own, what you need and what is worth selling.">Was du besitzt, was du brauchst und was sich zu verkaufen lohnt.</p>
+      </div>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Mein Lager, mit Käufen und Verkäufen aus dem Spiel" data-en="My inventory, with purchases and sales from the game">Mein Lager, mit Käufen und Verkäufen aus dem Spiel</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="Rohstoffe, Ware und Items an einer Stelle. Was du im Laden kaufst oder verkaufst, schlägt VerseKit aus dem Log zum Buchen vor. Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt bei Überfüllung. Den Füllstand je Ort liest VerseKit aus dem Game.log."
+            data-en="Materials, goods and items in one place. What you buy or sell in a shop, VerseKit suggests from the log for you to book. After a patch, “Move home” takes everything to your new home location and warns about overfilling. VerseKit reads the fill level per location from the Game.log.">Rohstoffe, Ware und Items an einer Stelle. Was du im Laden kaufst oder verkaufst, schlägt VerseKit aus dem Log zum Buchen vor. Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt bei Überfüllung. Den Füllstand je Ort liest VerseKit aus dem Game.log.</p>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Einkaufsliste aus den Shops" data-en="Shopping list from the shops">Einkaufsliste aus den Shops</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Teile aus den Shops landen mit Anzahl in einer Liste, je Schiff, mit Summe und fertiger Einkaufsroute. Gibt es ein Teil in einem System, das du ohnehin anfliegst, bleibt die Route dort. Stellst du ein Schiff auf Einsatzbereit, hakt VerseKit auf Wunsch seine offenen Posten ab."
+            data-en="Parts from the shops go into one list with their amount, per ship, with a total and a ready shopping route. If a part is sold in a system you fly to anyway, the route stays there. Set a ship to Ready and VerseKit offers to tick off its open items.">Teile aus den Shops landen mit Anzahl in einer Liste, je Schiff, mit Summe und fertiger Einkaufsroute. Gibt es ein Teil in einem System, das du ohnehin anfliegst, bleibt die Route dort. Stellst du ein Schiff auf Einsatzbereit, hakt VerseKit auf Wunsch seine offenen Posten ab.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-einkaufsliste.png" src="assets/screenshot-einkaufsliste.png" width="1400" height="860" loading="lazy"
+                   alt="Einkaufsliste in VerseKit: was den Schiffen fehlt, mit Preisen und Einkaufsroute"
+                   data-en-alt="Shopping list in VerseKit: what the ships lack, with prices and a shopping route">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Handel mit echtem Gewinn" data-en="Trading with real profit">Handel mit echtem Gewinn</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Läden, Verkaufsorte und Routen, die sagen, was am Ende übrig bleibt. Nicht nur, was etwas kostet. Wählst du einen Ort, siehst du seine Shops, ein Klick zeigt das ganze Angebot mit Preis. Die Kartellbank zeigt deine Konten und Buchungen und nimmt Anträge entgegen."
+            data-en="Shops, sell locations and routes that tell you what is left at the end. Not just what something costs. Pick a location to see its shops, one click shows everything a shop sells with its price. The Cartel Bank shows your accounts and bookings and takes your requests.">Läden, Verkaufsorte und Routen, die sagen, was am Ende übrig bleibt. Nicht nur, was etwas kostet. Wählst du einen Ort, siehst du seine Shops, ein Klick zeigt das ganze Angebot mit Preis. Die Kartellbank zeigt deine Konten und Buchungen und nimmt Anträge entgegen.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-routen.png" src="assets/screenshot-routen.png" width="1400" height="860" loading="lazy"
+                   alt="Handelsrouten in VerseKit mit Gewinn je Fahrt"
+                   data-en-alt="Trade routes in VerseKit with profit per run">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Die Kartellbank im Programm" data-en="The Cartel Bank in the program">Die Kartellbank im Programm</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Deine Konten aus dem Basetool mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du direkt hier, offene Anträge korrigierst du oder ziehst sie zurück. Bankdaten bleiben im Speicher und landen nie auf der Festplatte."
+            data-en="Your accounts from the Basetool with their balance and the history of the last 30 days. Request deposits, withdrawals and transfers right here, correct open requests or withdraw them. Bank data stays in memory and never lands on disk.">Deine Konten aus dem Basetool mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du direkt hier, offene Anträge korrigierst du oder ziehst sie zurück. Bankdaten bleiben im Speicher und landen nie auf der Festplatte.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-kartellbank.png" src="assets/screenshot-kartellbank.png" width="1400" height="860" loading="lazy"
+                   alt="Kartellbank in VerseKit: zwei Konten mit Stand und Kurve der letzten 30 Tage, Beispieldaten"
+                   data-en-alt="Cartel Bank in VerseKit: two accounts with balance and curve of the last 30 days, sample data">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Handel mit UEX-Daten" data-en="Trade with UEX data">Handel mit UEX-Daten</td><td data-de="Preise, Shops, beste Ankäufer und Routen von UEX; ein eigener Token ist freiwillig" data-en="Prices, shops, best buyers and routes from UEX; a token of your own is optional">Preise, Shops, beste Ankäufer und Routen von UEX; ein eigener Token ist freiwillig</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Finanzen" data-en="Finances">Finanzen</td><td data-de="aUEC-Konto mit Auszug, Einnahmen und Ausgaben nach Ware und Ort" data-en="aUEC account with statement, income and spending by commodity and place">aUEC-Konto mit Auszug, Einnahmen und Ausgaben nach Ware und Ort</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Einkaufsliste und Contested Zones" data-en="Shopping list and Contested Zones">Einkaufsliste und Contested Zones</td><td data-de="Einkaufsroute, Zerlegen und Bergen, Executive-Hangar-Takt mit Karten" data-en="Shopping route, dismantling and salvage, Executive Hangar cycle with maps">Einkaufsroute, Zerlegen und Bergen, Executive-Hangar-Takt mit Karten</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
+    </div>
+
+    <div class="bereich" id="bereich-aussehen">
+    <div class="gross andersrum">
+      <figure class="winkel">
+        <img class="zoom" data-bild="screenshot-uebersetzung.png" src="assets/screenshot-uebersetzung.png" width="1400" height="860" loading="lazy"
+               alt="Übersetzung in VerseKit: je Spielkanal eine Karte mit Sprachliste und Quellen"
+               data-en-alt="Translation in VerseKit: one card per game channel with its language list and sources">
+      </figure>
+      <div>
+        <h3 data-de="Sprache, Statistik, Aussehen" data-en="Language, statistics, look">Sprache, Statistik, Aussehen</h3>
+        <p data-de="Das Spiel in deiner Sprache, deine Zahlen und VerseKit so, wie es dir gefällt." data-en="The game in your language, your numbers and VerseKit the way you like it.">Das Spiel in deiner Sprache, deine Zahlen und VerseKit so, wie es dir gefällt.</p>
+      </div>
+    </div>
+    <div class="faq funktionsliste">
+      <details>
+        <summary data-de="Übersetzung für jeden Kanal" data-en="Translation for every channel">Übersetzung für jeden Kanal</summary>
+        <div class="funktion ohne-bild">
+          <div>
+            <p data-de="Deutsch, Français, Español, Bayrisch, Nederlands und mehr, getrennt für LIVE, HOTFIX und PTU. Überschreibt ein anderes Programm deine Wahl, stellt VerseKit sie zurück."
+            data-en="German, French, Spanish, Bavarian, Dutch and more, set apart for LIVE, HOTFIX and PTU. If another program overwrites your choice, VerseKit puts it back.">Deutsch, Français, Español, Bayrisch, Nederlands und mehr, getrennt für LIVE, HOTFIX und PTU. Überschreibt ein anderes Programm deine Wahl, stellt VerseKit sie zurück.</p>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Deine Statistik" data-en="Your statistics">Deine Statistik</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Spielzeit, Schiffe, Aufträge, Quantensprünge, Abstürze und Verletzungen, aus deinen Spielprotokollen gezählt. Sie bleibt, auch wenn das Spiel die Protokolle löscht."
+            data-en="Play time, ships, contracts, quantum jumps, crashes and injuries, counted from your game logs. They are kept even after the game deletes the logs.">Spielzeit, Schiffe, Aufträge, Quantensprünge, Abstürze und Verletzungen, aus deinen Spielprotokollen gezählt. Sie bleibt, auch wenn das Spiel die Protokolle löscht.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-statistik.png" src="assets/screenshot-statistik.png" width="1400" height="860" loading="lazy"
+                   alt="Statistik in VerseKit: Spielzeit, Sitzungen, Aufträge und Quantensprünge"
+                   data-en-alt="Statistics in VerseKit: play time, sessions, contracts and quantum jumps">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Dein Aussehen, deine Steuerung" data-en="Your look, your controls">Dein Aussehen, deine Steuerung</summary>
+        <div class="funktion">
+          <div>
+            <p data-de="Sechs Farbschemata und stufenlose Größe. Dazu siehst du, welcher Stick welche Nummer hat, und vertauscht das Spiel sie, hängt ein Klick die Belegungen zurück. Unter Achsen &amp; Kurven stellst du je Achse Totzone und Kurve ein, mit großer Vorschau."
+            data-en="Six colour schemes and any size you like. Plus: see which stick has which number, and if the game swaps them, one click moves the bindings back. Under Axes &amp; curves you set dead zone and curve per axis, with a large preview.">Sechs Farbschemata und stufenlose Größe. Dazu siehst du, welcher Stick welche Nummer hat, und vertauscht das Spiel sie, hängt ein Klick die Belegungen zurück. Unter Achsen &amp; Kurven stellst du je Achse Totzone und Kurve ein, mit großer Vorschau.</p>
+          </div>
+          <figure class="winkel">
+            <img class="zoom" data-bild="screenshot-joysticks.png" src="assets/screenshot-joysticks.png" width="1400" height="860" loading="lazy"
+                   alt="Steuerung in VerseKit: welcher Stick welche Nummer hat"
+                   data-en-alt="Controls in VerseKit: which stick has which number">
+          </figure>
+        </div>
+      </details>
+      <details>
+        <summary data-de="Was unter Windows und Linux geht" data-en="What works on Windows and Linux">Was unter Windows und Linux geht</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Übersetzung je Kanal" data-en="Translation per channel">Übersetzung je Kanal</td><td data-de="Deutsch, Englisch, Französisch (Luftwerft, auch weitere Sprachen), dazu Dymerz, StarStrings oder eigene Adresse" data-en="German, English, French (Luftwerft, more languages too), also Dymerz, StarStrings or your own address">Deutsch, Englisch, Französisch (Luftwerft, auch weitere Sprachen), dazu Dymerz, StarStrings oder eigene Adresse</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Statistik und Flugbuch" data-en="Statistics and flight log">Statistik und Flugbuch</td><td data-de="Spielzeit, Aufträge, Quantensprünge, Abstürze, jede Sitzung" data-en="Play time, contracts, quantum jumps, crashes, every session">Spielzeit, Aufträge, Quantensprünge, Abstürze, jede Sitzung</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="LIVE und PTU umschalten" data-en="Switch between LIVE and PTU">LIVE und PTU umschalten</td><td data-de="Ein Klick in der Titelleiste, alle Seiten lesen den gewählten Kanal" data-en="One click in the title bar, all pages read the chosen channel">Ein Klick in der Titelleiste, alle Seiten lesen den gewählten Kanal</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
+    </div>
+    </div>
+
+    <div class="faq funktionsliste grundlagen">
+      <details>
+        <summary data-de="Grundlagen" data-en="Basics">Grundlagen</summary>
+        <div class="tabelle"><table class="tasten sd-tasten funktionstabelle">
+          <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
+          <tbody>
+            <tr><td data-de="Frei und offen" data-en="Free and open">Frei und offen</td><td data-de="Kostenlos, quelloffen (GPL-3.0), ohne Konto" data-en="Free, open source (GPL-3.0), no account">Kostenlos, quelloffen (GPL-3.0), ohne Konto</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Sicherung" data-en="Backup">Sicherung</td><td data-de="Automatisch, von Hand und vor jedem Schreiben in Spieldateien" data-en="Automatic, by hand and before every write to game files">Automatisch, von Hand und vor jedem Schreiben in Spieldateien</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+            <tr><td data-de="Sprachen der Oberfläche" data-en="Interface languages">Sprachen der Oberfläche</td><td data-de="Deutsch und Englisch" data-en="German and English">Deutsch und Englisch</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
+          </tbody>
+        </table></div>
+      </details>
     </div>
   </div>
 </section>
@@ -534,99 +750,6 @@
            data-en="A ship weapon at the terminal: below the description the block “Stock stats” with DPS, alpha, fire rate, range, speed, penetration, spread, power, EM and durability, to compare before you buy. The game picture is in German.">Eine Schiffswaffe am Terminal: unter der Beschreibung der Block „Werte ab Werk“ mit DPS, Alpha, Feuerrate, Reichweite, Tempo, Durchschlag, Streuung, Strom, EM und Haltbarkeit. So vergleichst du vor dem Kauf.</figcaption>
       </figure>
     </div>
-  </div>
-</section>
-
-<section id="funktionen">
-  <div class="mitte">
-    <h2 data-de="Was VerseKit kann" data-en="What VerseKit does">Was VerseKit kann</h2>
-    <p class="einleitung" data-de="Alle Bereiche auf einen Blick, mit dem, was unter Windows und Linux geht." data-en="Every area at a glance, with what works on Windows and Linux.">Alle Bereiche auf einen Blick, mit dem, was unter Windows und Linux geht.</p>
-    <h3 data-de="Baupläne und Aufträge" data-en="Blueprints and contracts">Baupläne und Aufträge</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Baupläne live" data-en="Blueprints live">Baupläne live</td><td data-de="Neue Baupläne in Sekunden im Overlay, alte aus den Logs nachgelesen, mit Merkliste" data-en="New blueprints in the overlay within seconds, older ones read from the logs, with a watch list">Neue Baupläne in Sekunden im Overlay, alte aus den Logs nachgelesen, mit Merkliste</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Baupläne je Account" data-en="Blueprints per account">Baupläne je Account</td><td data-de="Eigene Liste für jeden Account, Umschalter im Katalog" data-en="A list of its own for every account, switch in the catalogue">Eigene Liste für jeden Account, Umschalter im Katalog</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Bauplan erfassen" data-en="Capture a blueprint">Bauplan erfassen</td><td data-de="F10 am Crafting-Terminal" data-en="F10 at the crafting terminal">F10 am Crafting-Terminal</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
-        <tr><td data-de="Herkunft" data-en="Where to get it">Herkunft</td><td data-de="Fraktion, Auftrag, Rang und Belohnung zu fehlenden Bauplänen" data-en="Faction, contract, rank and reward for the blueprints you miss">Fraktion, Auftrag, Rang und Belohnung zu fehlenden Bauplänen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Auftragsfinder" data-en="Contract finder">Auftragsfinder</td><td data-de="Alle Aufträge aus den Spieldaten mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen" data-en="Every contract from the game data with rank, reputation, payout, cooldown and your blueprints">Alle Aufträge aus den Spieldaten mit Rang, Ruf, Belohnung, Wartezeit und deinen Bauplänen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Auftragsprotokoll" data-en="Contract log">Auftragsprotokoll</td><td data-de="Welchen Auftrag du wann gespielt hast und was er hergibt" data-en="Which contract you played when and what it pays out">Welchen Auftrag du wann gespielt hast und was er hergibt</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Wikelo" data-en="Wikelo">Wikelo</td><td data-de="Angebote des Banu-Händlers gegen dein Lager gerechnet" data-en="The Banu trader's offers measured against your stock">Angebote des Banu-Händlers gegen dein Lager gerechnet</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Texte und Übersetzung im Spiel" data-en="Texts and translation in the game">Texte und Übersetzung im Spiel</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Angaben in den Auftragstexten" data-en="Details in contract texts">Angaben in den Auftragstexten</td><td data-de="Baupläne des Auftrags mit Häkchen für deinen Bestand, Chance, Ruf, Belohnung, Wartezeit" data-en="The contract&#x27;s blueprints with a box for what you own, chance, reputation, reward, cooldown">Baupläne des Auftrags mit Häkchen für deinen Bestand, Chance, Ruf, Belohnung, Wartezeit</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Angaben am Gegenstand" data-en="Details on items">Angaben am Gegenstand</td><td data-de="Klasse, Größe, Gütegrad, Bauplan und Werte ab Werk" data-en="Class, size, grade, blueprint and stock stats">Klasse, Größe, Gütegrad, Bauplan und Werte ab Werk</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Übersetzung je Kanal" data-en="Translation per channel">Übersetzung je Kanal</td><td data-de="Deutsch, Englisch, Französisch (Luftwerft, auch weitere Sprachen), dazu Dymerz, StarStrings oder eigene Adresse" data-en="German, English, French (Luftwerft, more languages too), also Dymerz, StarStrings or your own address">Deutsch, Englisch, Französisch (Luftwerft, auch weitere Sprachen), dazu Dymerz, StarStrings oder eigene Adresse</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Telemetrie und Overlay" data-en="Telemetry and overlay">Telemetrie und Overlay</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Dashboard" data-en="Dashboard">Dashboard</td><td data-de="Über 120 Werte als Kacheln, Warnlampen, Biometrie; nur lokal gelesen, nichts wird hochgeladen" data-en="Over 120 values as tiles, warning lamps, biometrics; read on your PC only, nothing uploaded">Über 120 Werte als Kacheln, Warnlampen, Biometrie; nur lokal gelesen, nichts wird hochgeladen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Overlay" data-en="Overlay">Overlay</td><td data-de="Reiter, Kompass, Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm" data-en="Tabs, compass, warnings for hunger, thirst, health and a helmet taken off">Reiter, Kompass, Warnungen bei Hunger, Durst, Gesundheit und abgenommenem Helm</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Streamer-Modus" data-en="Streamer mode">Streamer-Modus</td><td data-de="Name, Konto, Einheit, Pfade und Codes erscheinen als „[Geschwärzt]“" data-en="Name, account, unit, paths and codes show as “[Redacted]”">Name, Konto, Einheit, Pfade und Codes erscheinen als „[Geschwärzt]“</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Statistik und Flugbuch" data-en="Statistics and flight log">Statistik und Flugbuch</td><td data-de="Spielzeit, Aufträge, Quantensprünge, Abstürze, jede Sitzung" data-en="Play time, contracts, quantum jumps, crashes, every session">Spielzeit, Aufträge, Quantensprünge, Abstürze, jede Sitzung</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Notizen über dem Spiel" data-en="Notes over the game">Notizen über dem Spiel</td><td data-de="Zettel aus dem Fenster ziehen, mit Farbe, Durchsicht, Abhakliste und Tastenkürzel" data-en="Drag a note out of the window, with colour, transparency, checklist and shortcut">Zettel aus dem Fenster ziehen, mit Farbe, Durchsicht, Abhakliste und Tastenkürzel</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="LIVE und PTU umschalten" data-en="Switch between LIVE and PTU">LIVE und PTU umschalten</td><td data-de="Ein Klick in der Titelleiste, alle Seiten lesen den gewählten Kanal" data-en="One click in the title bar, all pages read the chosen channel">Ein Klick in der Titelleiste, alle Seiten lesen den gewählten Kanal</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Eingabegeräte" data-en="Input devices">Eingabegeräte</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Stream Deck" data-en="Stream Deck">Stream Deck</td><td data-de="Eigenes Plugin, Profile für jede Größe, 193 Spielaktionen" data-en="Own plugin, profiles for every size, 193 game actions">Eigenes Plugin, Profile für jede Größe, 193 Spielaktionen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
-        <tr><td data-de="Touch Portal" data-en="Touch Portal">Touch Portal</td><td data-de="Tablet oder Handy als Tastenfeld mit Live-Werten (Touch Portal Pro)" data-en="Tablet or phone as a key pad with live values (Touch Portal Pro)">Tablet oder Handy als Tastenfeld mit Live-Werten (Touch Portal Pro)</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
-        <tr><td data-de="Steuerung und Achsen" data-en="Controls and axes">Steuerung und Achsen</td><td data-de="Sticks zuordnen und tauschen, Totzone und Kurven, Sichtfeld, Grafik, Shader-Cache" data-en="Assign and swap sticks, dead zones and curves, field of view, graphics, shader cache">Sticks zuordnen und tauschen, Totzone und Kurven, Sichtfeld, Grafik, Shader-Cache</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Joystick-Karte" data-en="Joystick map">Joystick-Karte</td><td data-de="Dein Stick als Bild mit allem, was auf ihm liegt; gedrückte Knöpfe leuchten auf" data-en="Your stick as a picture with everything that is bound to it; pressed buttons light up">Dein Stick als Bild mit allem, was auf ihm liegt; gedrückte Knöpfe leuchten auf</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Tastaturkarte" data-en="Keyboard map">Tastaturkarte</td><td data-de="Welche Taste in welcher Lage etwas tut" data-en="Which key does something in which situation">Welche Taste in welcher Lage etwas tut</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Belegungen nach dem Patch" data-en="Bindings after a patch">Belegungen nach dem Patch</td><td data-de="Verworfene Tasten und Stick-Belegungen übernehmen" data-en="Bring back dropped key and stick bindings">Verworfene Tasten und Stick-Belegungen übernehmen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Bergbau, Herstellung, Lager" data-en="Mining, crafting, inventory">Bergbau, Herstellung, Lager</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Bergbau" data-en="Mining">Bergbau</td><td data-de="Fundorte, Methoden und die beste Raffinerie" data-en="Locations, methods and the best refinery">Fundorte, Methoden und die beste Raffinerie</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Signatur-Scanner" data-en="Signature scanner">Signatur-Scanner</td><td data-de="Liest die Signatur beim Scannen" data-en="Reads the signature while you scan">Liest die Signatur beim Scannen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg> <span data-de="mit X11" data-en="with X11">mit X11</span></td></tr>
-        <tr><td data-de="Raffinerie- und Lager-Scan" data-en="Refinery and inventory scan">Raffinerie- und Lager-Scan</td><td data-de="Liest das Terminal vom Bildschirm" data-en="Reads the terminal off the screen">Liest das Terminal vom Bildschirm</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td>–</td></tr>
-        <tr><td data-de="Herstellung und Lager" data-en="Crafting and inventory">Herstellung und Lager</td><td data-de="Zutaten, Farmliste, Fabrikator-Aufträge, Umzug nach dem Patch" data-en="Ingredients, farm list, fabricator jobs, moving after a patch">Zutaten, Farmliste, Fabrikator-Aufträge, Umzug nach dem Patch</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Hangar" data-en="Hangar">Hangar</td><td data-de="Schiffe importieren, jeden Steckplatz ausstatten, Ausstattung teilen" data-en="Import ships, fit every slot, share loadouts">Schiffe importieren, jeden Steckplatz ausstatten, Ausstattung teilen</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Handel" data-en="Trade">Handel</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Handel mit UEX-Daten" data-en="Trade with UEX data">Handel mit UEX-Daten</td><td data-de="Preise, Shops, beste Ankäufer und Routen von UEX; ein eigener Token ist freiwillig" data-en="Prices, shops, best buyers and routes from UEX; a token of your own is optional">Preise, Shops, beste Ankäufer und Routen von UEX; ein eigener Token ist freiwillig</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Finanzen" data-en="Finances">Finanzen</td><td data-de="aUEC-Konto mit Auszug, Einnahmen und Ausgaben nach Ware und Ort" data-en="aUEC account with statement, income and spending by commodity and place">aUEC-Konto mit Auszug, Einnahmen und Ausgaben nach Ware und Ort</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Einkaufsliste und Contested Zones" data-en="Shopping list and Contested Zones">Einkaufsliste und Contested Zones</td><td data-de="Einkaufsroute, Zerlegen und Bergen, Executive-Hangar-Takt mit Karten" data-en="Shopping route, dismantling and salvage, Executive Hangar cycle with maps">Einkaufsroute, Zerlegen und Bergen, Executive-Hangar-Takt mit Karten</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Orga und Mitspieler" data-en="Org and players">Orga und Mitspieler</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Orga-Anbindung" data-en="Org connection">Orga-Anbindung</td><td data-de="Offener Orga-Standard und fertiger Orga-Server zum Selbsthosten" data-en="Open org standard and a ready-made org server to host yourself">Offener Orga-Standard und fertiger Orga-Server zum Selbsthosten</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="KRT Profit Basetool" data-en="KRT Profit Basetool">KRT Profit Basetool</td><td data-de="Abgleich von Bauplänen, Lager, Hangar und mehr" data-en="Sync of blueprints, inventory, hangar and more">Abgleich von Bauplänen, Lager, Hangar und mehr</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Handle-Suche" data-en="Handle search">Handle-Suche</td><td data-de="Organisationen und Rang zu einem Handle, als Freund oder Feind markieren" data-en="Organisations and rank of a handle, mark as friend or foe">Organisationen und Rang zu einem Handle, als Freund oder Feind markieren</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Grundlagen" data-en="Basics">Grundlagen</h3>
-    <div class="tabelle"><table class="tasten sd-tasten">
-      <thead><tr><th data-de="Funktion" data-en="Feature">Funktion</th><th data-de="Was du bekommst" data-en="What you get">Was du bekommst</th><th>Windows</th><th>Linux</th></tr></thead>
-      <tbody>
-        <tr><td data-de="Frei und offen" data-en="Free and open">Frei und offen</td><td data-de="Kostenlos, quelloffen (GPL-3.0), ohne Konto" data-en="Free, open source (GPL-3.0), no account">Kostenlos, quelloffen (GPL-3.0), ohne Konto</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Sicherung" data-en="Backup">Sicherung</td><td data-de="Automatisch, von Hand und vor jedem Schreiben in Spieldateien" data-en="Automatic, by hand and before every write to game files">Automatisch, von Hand und vor jedem Schreiben in Spieldateien</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-        <tr><td data-de="Sprachen der Oberfläche" data-en="Interface languages">Sprachen der Oberfläche</td><td data-de="Deutsch und Englisch" data-en="German and English">Deutsch und Englisch</td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td><td><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="ja" data-en-aria-label="yes"><path d="M20 6 9 17l-5-5"/></svg></td></tr>
-      </tbody>
-    </table></div>
-    <h3 data-de="Dein Hangar bleibt bei dir." data-en="Your hangar stays with you.">Dein Hangar bleibt bei dir.</h3>
-    <p class="einleitung" data-de="VerseKit braucht kein Konto und fragt nie nach deinem RSI-Passwort. Deine Schiffe stehen in einer Datei auf deinem Rechner. Den Export macht eine Browser-Erweiterung in deinem eigenen Browser, sie gibt die Liste als Datei oder direkt über 127.0.0.1 an VerseKit. VerseKit lädt deine Schiffsliste nirgends hoch, außer du schaltest selbst den Hangar-Abgleich mit dem KRT Profit Basetool ein." data-en="VerseKit needs no account and never asks for your RSI password. Your ships are kept in a file on your computer. A browser extension does the export in your own browser and hands the list to VerseKit as a file or directly over 127.0.0.1. VerseKit does not upload your ship list anywhere unless you yourself switch on the hangar sync with the KRT Profit Basetool.">VerseKit braucht kein Konto und fragt nie nach deinem RSI-Passwort. Deine Schiffe stehen in einer Datei auf deinem Rechner. Den Export macht eine Browser-Erweiterung in deinem eigenen Browser, sie gibt die Liste als Datei oder direkt über 127.0.0.1 an VerseKit. VerseKit lädt deine Schiffsliste nirgends hoch, außer du schaltest selbst den Hangar-Abgleich mit dem KRT Profit Basetool ein.</p>
   </div>
 </section>
 
