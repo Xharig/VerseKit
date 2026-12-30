@@ -57,7 +57,7 @@
 .deck-ausschnitte{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;margin-top:28px}
 .deck-ausschnitte figure{margin:0}
 .deck-ausschnitte img{display:block;width:100%;height:auto}
-.deck-ausschnitte figcaption{margin-top:12px;font-size:15px;color:var(--leise)}
+.deck-ausschnitte figcaption{padding:14px 16px;font-size:15px;color:var(--leise)}
 .gross p{color:var(--leise);font-size:18px;margin:0 0 12px;max-width:30em}
 /* Six areas: a large row each, the single features fold open below it (.faq). */
 .anker{display:block;scroll-margin-top:72px}
