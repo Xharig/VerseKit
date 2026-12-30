@@ -1,0 +1,76 @@
+# Keeps daten/schiffe.json, the public list of all ships, up to date: once a day tools/schiffsliste.py asks RSI
+# and the Star Citizen wiki; if a ship changed, that one file is committed to main. The website serves it as
+# https://versekit.xharig.com/daten/schiffe.json (described in daten/schiffe.md). A red run means the list was
+# not updated or not published.
+#
+# A push made with the token of a run starts no other workflow (tests.yml and pruefung.yml stay quiet) and no
+# build of the website either, so the last step asks for that build whenever the website serves another file.
+#
+# Rules of this file as in release.yml: actions pinned to a commit, no ${{ }} inside `run:` (values come through
+# `env:`). It runs only in the main repository, never in a fork.
+#
+# GitHub switches schedules off in a public repository after 60 days without activity: Actions -> "Ship list"
+# -> Enable workflow.
+
+name: Ship list
+
+on:
+  schedule:
+    - cron: '43 4 * * *'      # once a day, away from the full hour
+  workflow_dispatch:
+
+permissions:
+  contents: write             # the commit of daten/schiffe.json
+  pages: write                # the build of the website after it
+
+concurrency:
+  group: schiffsliste
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'Xharig/VerseKit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          ref: main
+
+      - name: Self-test
+        run: python3 tools/schiffsliste.py --selbsttest
+
+      - name: Update the list
+        run: |
+          python3 tools/schiffsliste.py --nachricht "$RUNNER_TEMP/message.txt"
+          python3 tools/schiffsliste.py --pruefen
+
+      # Only this one file goes into the commit. If main moved meanwhile, the commit is put on top of it.
+      - name: Commit
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- daten/schiffe.json)" ]; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- daten/schiffe.json
+          git commit -F "$RUNNER_TEMP/message.txt" -- daten/schiffe.json
+          git push origin HEAD:main || { git pull --rebase origin main; git push origin HEAD:main; }
+
+      # Also catches up after a run whose request failed.
+      - name: Publish on the website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          URL: https://versekit.xharig.com/daten/schiffe.json
+        run: |
+          set -euo pipefail
+          if curl -fsS --max-time 60 -A VerseKit-Schiffsliste "$URL" -o "$RUNNER_TEMP/live.json" \
+              && cmp -s "$RUNNER_TEMP/live.json" daten/schiffe.json; then
+            echo "The website is up to date."
+          else
+            gh api -X POST "repos/$REPO/pages/builds" > /dev/null
+            echo "Website build requested."
+          fi
