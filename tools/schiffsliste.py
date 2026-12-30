@@ -24,14 +24,19 @@ Keeps `daten/schiffe.json`, the public list of all Star Citizen ships, up to dat
     python tools/schiffsliste.py --pruefen         only check the file
     python tools/schiffsliste.py --selbsttest      check the rules below, without network
 
-Sources: the ship matrix of robertsspaceindustries.com (number, name, manufacturer, status; no pictures, no
-descriptions) and api.star-citizen.wiki (the class name of the ship in the game).
+Sources: the ship matrix of robertsspaceindustries.com (number, name, manufacturer, status, role, size, crew,
+cargo, speed and components; no pictures, no descriptions) and api.star-citizen.wiki (the class name of the ship
+in the game and the loaner ships).
+
+A component's `count` is the number of RSI's mounts; for `weaponMount` it is the number of guns (mounts times
+the guns on each). On a `missileRack` RSI's quantity is the missiles in it, so it does not count.
 
 Rules:
 - a ship is never deleted: one that RSI no longer lists stays with `"removed": true` and comes back when it
   reappears; `addedAt` never changes;
 - a known `gameClass` is never replaced by null, and an unknown one is never guessed;
-- if the wiki cannot be read completely, the rest still runs and the class names stay as they are;
+- if the wiki cannot be read completely, the rest still runs and class names and loaners stay as they are;
+- nothing is written if more than MAX_LOSING ships would lose a technical value at once;
 - nothing is written (exit 1) if the RSI answer is invalid, lacks a field, repeats a number or if more than
   MAX_VANISHING listed ships would disappear at once;
 - the file is replaced atomically and only if a ship changed; only then `updatedAt` is new.
@@ -60,9 +65,22 @@ PAUSE = 5
 MAX_BYTES = 50 * 1024 * 1024
 MAX_WIKI_PAGES = 60
 MAX_VANISHING = 5
+MAX_LOSING = 10
 FORMAT_VERSION = 1
 STATUSES = ('flight-ready', 'in-concept')
-KEYS = ('id', 'name', 'manufacturer', 'manufacturerCode', 'gameClass', 'status', 'addedAt', 'removed')
+TECHNICAL = ('type', 'role', 'size', 'crewMin', 'crewMax', 'cargoScu', 'scmSpeed', 'components')
+KEYS = ('id', 'name', 'manufacturer', 'manufacturerCode', 'gameClass', 'status', *TECHNICAL, 'loaners',
+        'addedAt', 'removed')
+# RSI's name of a component group and the name in the file, in the order of the file.
+KINDS = {
+    'quantum_drives': 'quantumDrive',
+    'power_plants': 'powerPlant',
+    'coolers': 'cooler',
+    'shield_generators': 'shield',
+    'weapons': 'weaponMount',
+    'missiles': 'missileRack',
+}
+COMPONENT_KEYS = ('kind', 'size', 'name', 'count')
 CLASS_NAME = re.compile(r'^[A-Za-z0-9_]+$')
 
 # Class names the wiki does not settle, each checked against the game data. Only one-to-one cases: an edition
@@ -115,6 +133,71 @@ def clean(value, field, ship_id):
     return text
 
 
+def word(value):
+    """A short text of RSI, or None for what says nothing."""
+    if not isinstance(value, str):
+        return None
+    text = ' '.join(value.split())
+    if not text or len(text) > 200 or not text.isprintable() or text == '-' or text.upper().startswith('TBD'):
+        return None
+    return text
+
+
+def capital(value):
+    """RSI writes the same word as `Combat` and `combat`."""
+    text = word(value)
+    return text and text[0].upper() + text[1:]
+
+
+def amount(value):
+    """A number of RSI, which arrives as a number or as text, or None."""
+    if isinstance(value, str) and re.match(r'^\d+(\.\d+)?$', value.strip()):
+        number = float(value)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = value
+    else:
+        return None
+    if not 0 <= number < 10 ** 9:
+        return None
+    return int(number) if number == int(number) else number
+
+
+def positive(value):
+    number = amount(value)
+    return number if number else None
+
+
+def whole(value):
+    number = positive(value)
+    return number if type(number) is int else None
+
+
+def order(part):
+    """Sorts components by kind, then size (numbers before letters), then name."""
+    size = part['size'] or ''
+    return (list(KINDS.values()).index(part['kind']), not size.isdigit(), int(size) if size.isdigit() else 0,
+            size, part['name'] or '')
+
+
+def parse_components(compiled):
+    """The listed kinds of components, entries of the same size and name added up."""
+    counts = {}
+    for parts in compiled.values() if isinstance(compiled, dict) else ():
+        for group, entries in parts.items() if isinstance(parts, dict) else ():
+            kind = KINDS.get(group)
+            for entry in entries if kind and isinstance(entries, list) else ():
+                if not isinstance(entry, dict):
+                    continue
+                mounts, size, name = whole(entry.get('mounts')), word(entry.get('size')), word(entry.get('name'))
+                if mounts is None or (size is None and name is None):
+                    continue
+                if kind == 'weaponMount':
+                    mounts *= whole(entry.get('quantity')) or 1
+                counts[(kind, size, name)] = counts.get((kind, size, name), 0) + mounts
+    return sorted(({'kind': kind, 'size': size, 'name': name, 'count': count}
+                   for (kind, size, name), count in counts.items()), key=order)
+
+
 def parse_matrix(answer):
     """The ships of the RSI ship matrix, by number."""
     if not isinstance(answer, dict) or answer.get('success') != 1:
@@ -141,29 +224,64 @@ def parse_matrix(answer):
             'manufacturer': clean(maker.get('name'), 'manufacturer name', number),
             'manufacturerCode': clean(maker.get('code'), 'manufacturer code', number),
             'status': status,
+            'type': capital(row.get('type')),
+            'role': word(row.get('focus')),
+            'size': capital(row.get('size')),
+            'crewMin': whole(row.get('min_crew')),
+            'crewMax': whole(row.get('max_crew')),
+            'cargoScu': amount(row.get('cargocapacity')),
+            'scmSpeed': positive(row.get('scm_speed')),
+            'components': parse_components(row.get('compiled')),
         }
     return ships
 
 
 def fetch_wiki(get, sleep):
-    """Class names by ship number. Raises Invalid unless every page arrived: half a list could pick a variant."""
-    classes, url, seen = {}, WIKI_URL, set()
+    """By ship number: the class names and, per class, the loaners (None where they cannot be read).
+
+    Raises Invalid unless every page arrived: half a list could pick a variant."""
+    vehicles, url, seen = [], WIKI_URL, set()
     while url:
         if url in seen or len(seen) >= MAX_WIKI_PAGES or not url.startswith(WIKI_HOST):
             raise Invalid('wiki: unexpected next page %s' % url)
         seen.add(url)
         page = fetch_json(url, get, sleep)
         try:
-            for vehicle in page['data']:
-                number, name = vehicle.get('id'), vehicle.get('class_name')
-                if type(number) is int and isinstance(name, str) and CLASS_NAME.match(name):
-                    classes.setdefault(number, set()).add(name)
+            vehicles += [v for v in page['data'] if isinstance(v, dict)]
             url = page['links']['next']
-        except (KeyError, TypeError, AttributeError):
+        except (KeyError, TypeError):
             raise Invalid('wiki: unexpected answer') from None
+    # A loaner is named by the wiki's own identifier; the number is the one of that entry.
+    numbers = {v['uuid']: v.get('id') for v in vehicles if isinstance(v.get('uuid'), str)}
+    classes, loaners = {}, {}
+    for vehicle in vehicles:
+        number, name = vehicle.get('id'), vehicle.get('class_name')
+        if type(number) is not int or not isinstance(name, str) or not CLASS_NAME.match(name):
+            continue
+        classes.setdefault(number, set()).add(name)
+        lent = vehicle.get('loaner')
+        if isinstance(lent, list):
+            lent = [numbers.get(e.get('uuid')) if isinstance(e, dict) else None for e in lent]
+            known = [n for n in lent if type(n) is int and n > 0]
+            lent = sorted(set(known)) if len(known) == len(lent) else None
+        else:
+            lent = None
+        loaners.setdefault(number, {})[name] = lent
     if not classes:
         raise Invalid('wiki: no class names')
-    return classes
+    return classes, loaners
+
+
+def choose_loaners(by_class, game_class, old):
+    """The loaners of the ship's own class, else of all its classes if they agree, else what was known."""
+    if game_class in by_class:
+        found = by_class[game_class]
+    else:
+        found = None
+        values = list(by_class.values())
+        if values and all(v == values[0] for v in values):
+            found = values[0]
+    return old if found is None else found
 
 
 def choose_class(number, candidates, old):
@@ -184,21 +302,27 @@ def choose_class(number, candidates, old):
 
 # ---------------------------------------------------------------------------------------------- list
 
-def merge(old, listed, classes, today):
-    """The new list from the old one, the ships RSI lists now and the wiki's class names."""
+def merge(old, listed, classes, loaners, today):
+    """The new list from the old one, the ships RSI lists now and what the wiki says."""
     before = {ship['id']: ship for ship in old}
     vanishing = [s for s in old if not s['removed'] and s['id'] not in listed]
     if len(vanishing) > MAX_VANISHING:
         raise Invalid('%d ships would disappear at once (at most %d): %s'
                       % (len(vanishing), MAX_VANISHING, ', '.join(s['name'] for s in vanishing)))
+    losing = [s for number, s in listed.items() if number in before and any(
+        before[number][key] not in (None, []) and s[key] in (None, []) for key in TECHNICAL)]
+    if len(losing) > MAX_LOSING:
+        raise Invalid('%d ships would lose a technical value at once (at most %d): %s'
+                      % (len(losing), MAX_LOSING, ', '.join(s['name'] for s in losing[:20])))
     ships = []
     for number in sorted(set(before) | set(listed)):
         known = before.get(number, {})
         if number not in listed:
             ship = {**known, 'removed': True}
         else:
-            ship = {**listed[number], 'addedAt': known.get('addedAt', today), 'removed': False,
-                    'gameClass': choose_class(number, sorted(classes.get(number, ())), known.get('gameClass'))}
+            name = choose_class(number, sorted(classes.get(number, ())), known.get('gameClass'))
+            ship = {**listed[number], 'addedAt': known.get('addedAt', today), 'removed': False, 'gameClass': name,
+                    'loaners': choose_loaners(loaners.get(number, {}), name, known.get('loaners', []))}
         ships.append({key: ship[key] for key in KEYS})
     return ships
 
@@ -208,6 +332,29 @@ def render(updated_at, ships):
     lines = ',\n'.join('  ' + json.dumps(ship, ensure_ascii=False) for ship in ships)
     return '{"formatVersion": %d,\n "updatedAt": %s,\n "ships": [\n%s\n ]}\n' % (
         FORMAT_VERSION, json.dumps(updated_at), lines)
+
+
+def check_technical(ship):
+    """The technical fields and loaners of one ship of the file."""
+    def text_or_none(value):
+        return value is None or value == word(value)
+
+    number = ship['id']
+    good = all(text_or_none(ship[key]) for key in ('type', 'role', 'size'))
+    good = good and all(ship[key] is None or (type(ship[key]) is int and ship[key] > 0)
+                        for key in ('crewMin', 'crewMax'))
+    good = good and all(ship[key] is None or (type(ship[key]) in (int, float) and ship[key] == amount(ship[key]))
+                        for key in ('cargoScu', 'scmSpeed'))
+    good = good and ship['scmSpeed'] != 0 and isinstance(ship['components'], list)
+    for part in ship['components'] if good else ():
+        good = good and isinstance(part, dict) and tuple(part) == COMPONENT_KEYS \
+            and part['kind'] in KINDS.values() and text_or_none(part['size']) and text_or_none(part['name']) \
+            and type(part['count']) is int and part['count'] > 0
+    lent = ship['loaners']
+    good = good and isinstance(lent, list) and all(type(n) is int and n > 0 for n in lent) \
+        and lent == sorted(set(lent))
+    if not good:
+        raise Invalid('ship %d: bad technical value or loaner' % number)
 
 
 def check(text):
@@ -240,6 +387,7 @@ def check(text):
         name = ship['gameClass']
         if name is not None and not (isinstance(name, str) and CLASS_NAME.match(name)):
             raise Invalid('ship %d: bad gameClass' % number)
+        check_technical(ship)
         if ship['status'] not in STATUSES or type(ship['removed']) is not bool:
             raise Invalid('ship %d: bad status or removed' % number)
         try:
@@ -290,11 +438,11 @@ def update(path, get=http_get, sleep=time.sleep, now=None, message_file=None):
     old = check(path.read_text(encoding='utf-8'))['ships'] if path.exists() else []
     listed = parse_matrix(fetch_json(MATRIX_URL, get, sleep))
     try:
-        classes = fetch_wiki(get, sleep)
+        classes, loaners = fetch_wiki(get, sleep)
     except Invalid as error:
-        print('::warning::The wiki could not be read, class names stay as they are: %s' % error)
-        classes = {}
-    ships = merge(old, listed, classes, now.strftime('%Y-%m-%d'))
+        print('::warning::The wiki could not be read, class names and loaners stay as they are: %s' % error)
+        classes, loaners = {}, {}
+    ships = merge(old, listed, classes, loaners, now.strftime('%Y-%m-%d'))
     if ships == old:
         print('Unchanged: %d ships.' % len(ships))
         return False
@@ -325,8 +473,16 @@ def selftest():
     def matrix(rows):
         return {'success': 1, 'data': rows}
 
+    def part(mounts, size, name, quantity: 'str | None' = '1'):
+        return {'mounts': mounts, 'size': size, 'name': name, 'quantity': quantity}
+
     def wiki(pairs, following=None):
         return {'data': [{'id': i, 'class_name': c} for i, c in pairs], 'links': {'next': following}}
+
+    def fleet(*vehicles):
+        """A wiki page with loaners: (number or None, identifier, class, identifiers of the loaners)."""
+        return {'data': [{'id': i, 'uuid': u, 'class_name': c, 'loaner': None if lent is None else
+                          [{'uuid': x} for x in lent]} for i, u, c, lent in vehicles], 'links': {'next': None}}
 
     def server(matrix_answer, wiki_answers, calls=None):
         """A stand-in for http_get; an exception as an answer is raised."""
@@ -492,6 +648,86 @@ def selftest():
         expect(fetch_json(MATRIX_URL, twice, lambda _: None)['success'] == 1, 'a second attempt succeeds')
         expect(USER_AGENT == 'VerseKit-Schiffsliste' and '@' not in USER_AGENT and 'http' not in USER_AGENT,
                'the user agent carries no contact data')
+
+        # Technical values: as RSI writes them for a ship with two entries of the same gun mount.
+        compiled = {
+            'RSIPropulsion': {'quantum_drives': [part(1, '1', 'Expedition')], 'jump_modules': [part(1, '1', 'Jump')]},
+            'RSIModular': {'power_plants': [part('1', '1', 'PowerBolt')], 'coolers': [part(2, '1', 'ArcticStorm')],
+                           'shield_generators': [part(2, '1', 'WEB')]},
+            'RSIWeapon': {'weapons': [part(1, '3', 'Gimbal'), part(2, '3', 'Gimbal')],
+                          'missiles': [part(2, '2', 'MSD-212 Missile Rack ')], 'turrets': [part(1, '3', 'Turret')]},
+        }
+        rich = dict(row(1), type='exploration', focus='Luxury Touring', size='small', min_crew='1', max_crew=1,
+                    cargocapacity='8', scm_speed='258', compiled=compiled)
+        ship_one = parse_matrix(matrix([rich]))[1]
+        expect([ship_one[k] for k in TECHNICAL[:-1]] == ['Exploration', 'Luxury Touring', 'Small', 1, 1, 8, 258],
+               'the values of a ship, numbers as numbers')
+        expect([(c['kind'], c['count'], c['size'], c['name']) for c in ship_one['components']] == [
+            ('quantumDrive', 1, '1', 'Expedition'), ('powerPlant', 1, '1', 'PowerBolt'),
+            ('cooler', 2, '1', 'ArcticStorm'), ('shield', 2, '1', 'WEB'), ('weaponMount', 3, '3', 'Gimbal'),
+            ('missileRack', 2, '2', 'MSD-212 Missile Rack')],
+            'listed kinds only, entries of the same size and name added up')
+        guns = parse_components({'a': {'weapons': [part(2, '4', 'S4 Weapon', '2')],
+                                       'missiles': [part(4, '3', 'S2 Missiles', '2')]}})
+        expect([c['count'] for c in guns] == [4, 4], 'guns count per mount, missiles do not count the rack')
+        unknown = parse_components({'a': {'weapons': [part(1, '-', 'TBD'), part(1, '', 'Named', None),
+                                                      part('x', '1', 'No count'), part(1, 'TBD', 'TBD Gun')],
+                                          'coolers': [part(1, 'S', '')], 'radar': [part(1, '1', 'Radar')]}})
+        expect([(c['kind'], c['size'], c['name'], c['count']) for c in unknown]
+               == [('cooler', 'S', None, 1), ('weaponMount', None, 'Named', 1)],
+               'what says nothing is null or left out')
+        bare = parse_matrix(matrix([dict(row(1), size=None, scm_speed='0', cargocapacity='0', min_crew=0,
+                                         focus=' ', compiled={'a': 5})]))[1]
+        expect([bare[k] for k in TECHNICAL] == [None, None, None, None, None, 0, None, []],
+               'unknown values are null or empty, no cargo stays 0')
+        expect(amount('3.4') == 3.4 and amount('lots') is None and amount(True) is None, 'numbers')
+
+        # A changed value is a change; losing values on many ships at once is refused.
+        full = [dict(rich, id=n, name='Ship %d' % n) for n in range(1, 13)]
+        path.unlink()
+        run(full, when=1)
+        note.unlink()
+        run([dict(full[0], cargocapacity='9')] + full[1:], when=2)
+        expect(ship(1)['cargoScu'] == 9 and note.read_text(encoding='utf-8').startswith('Ship list: update 1 ship\n'),
+               'a changed value is written and counted')
+        stripped = [dict(r, compiled={}) for r in full]
+        expect(rejected(rows=stripped[:11] + full[11:]), 'eleven ships losing their components are refused')
+        expect(run(stripped[:10] + full[10:], when=3), 'ten pass')
+        expect(ship(1)['components'] == [] and ship(12)['components'], 'and follow RSI')
+
+        # Loaners.
+        lent = fleet((1, 'a', 'MKR_One', ['c', 'b']), (2, 'b', 'MKR_Two', []), (3, 'c', 'MKR_Three', ['b']),
+                     (None, 'd', 'MKR_Skin', []), (4, 'e', 'MKR_Four', ['b', 'd']), (5, 'f', 'MKR_Five', ['nobody']),
+                     (6, 'g', 'MKR_Six', ['b']), (6, 'h', 'MKR_Six_Gold', ['c']), (7, 'i', 'MKR_A', ['b']),
+                     (7, 'j', 'MKR_B', ['c']))
+        path.unlink()
+        run(full, wiki_answers={WIKI_URL: lent}, when=4)
+        expect((ship(1)['loaners'], ship(2)['loaners'], ship(8)['loaners']) == ([2, 3], [], []),
+               'loaners as sorted numbers')
+        expect(ship(4)['loaners'] == [] and ship(5)['loaners'] == [], 'a loaner without a number: not guessed')
+        expect(ship(6)['loaners'] == [2], 'the own class decides between variants')
+        expect(ship(7)['loaners'] == [], 'variants that disagree and no class: not guessed')
+        before = path.read_bytes()
+        expect(not run(full, wiki_answers={}, when=5) and path.read_bytes() == before, 'wiki down: loaners stay')
+        run(full, wiki_answers={WIKI_URL: fleet((1, 'a', 'MKR_One', None))}, when=5)
+        expect(ship(1)['loaners'] == [2, 3], 'an unreadable loaner field keeps the known value')
+        run(full, wiki_answers={WIKI_URL: fleet((1, 'a', 'MKR_One', []))}, when=5)
+        expect(ship(1)['loaners'] == [], 'an empty list from the wiki is taken')
+
+        document = check(path.read_text(encoding='utf-8'))
+        ships = document['ships']
+        for name, change in {
+            'crew as text': {'crewMin': '1'}, 'speed zero': {'scmSpeed': 0}, 'loaner as text': {'loaners': ['2']},
+            'unknown kind': {'components': [{'kind': 'radar', 'size': '1', 'name': 'x', 'count': 1}]},
+            'count zero': {'components': [{'kind': 'cooler', 'size': '1', 'name': 'x', 'count': 0}]},
+        }.items():
+            try:
+                check(render(document['updatedAt'], [dict(ships[0], **change)] + ships[1:]))
+                expect(False, 'file check refuses: ' + name)
+            except Invalid:
+                expect(True, name)
+        path.unlink()
+        run(rows, when=12)
 
         # A failing replacement leaves the old file and no temporary one.
         before, replace = path.read_bytes(), os.replace
