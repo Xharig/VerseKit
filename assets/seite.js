@@ -355,7 +355,7 @@ function anderesZeigen(){
 /* Das Video in der Sprache der Seite. Es startet nie von selbst: Vorschaubild,
    abgespielt wird erst auf Klick über die Bedienleiste des Browsers. */
 var film = document.getElementById("film");
-var FILM_STAND = "?v=3";
+var FILM_STAND = "?v=5";
 
 function filmSprache(){
   if (!film) return;       // the video is on the start page only
@@ -365,7 +365,7 @@ function filmSprache(){
   film.setAttribute("poster", WURZEL + "assets/video/versekit-" + sprLage + ".jpg" + FILM_STAND);
   film.setAttribute("src", ziel);
   film.setAttribute("aria-label", sprLage === "de"
-    ? "VerseKit in 37 Sekunden" : "VerseKit in 37 seconds");
+    ? "VerseKit in 92 Sekunden" : "VerseKit in 92 seconds");
 }
 knopfRichten();
 
