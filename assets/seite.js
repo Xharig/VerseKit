@@ -462,6 +462,9 @@ function zahlHolen(seite, summe){
           vtZeigen();
         }
         for (var k = 0; k < liste[i].assets.length; k++){
+          /* Every installation fetches aktiv.json once a day, to be counted.
+             That is no download. */
+          if (liste[i].assets[k].name === "aktiv.json") continue;
           summe += liste[i].assets[k].download_count;
         }
       }
