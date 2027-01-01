@@ -600,16 +600,21 @@ pub(super) fn storage_tile(rows: &[stock::Row], lang: Lang, most: usize) -> Glan
 }
 
 /// The tile of the open contracts that give blueprints (`_tile_contracts`): each running title once, with the
-/// blueprints its mission gives and how many of them are missing, found by the title as 4.12 asks
-/// (`contracts.check` without the contract id), the most missing first. `owned` tells a key of the collection.
+/// blueprints it gives and how many of them are missing, the most missing first; the count is the one of the
+/// overlay's line (`ContractBlueprints::check`), by the contract id where `contract` names one, else by the title.
+/// `owned` tells a key of the collection.
 pub(super) fn contracts_tile(
     running: &[String],
+    contract: &dyn Fn(&str) -> Option<String>,
     blueprints: &versekit_core::mission_log::ContractBlueprints,
     owned: &dyn Fn(&str) -> bool,
     lang: Lang,
 ) -> Glance {
     let has = |name: &str| owned(&versekit_core::paths::name_key(name));
-    let check = |title: &str| blueprints.check(title, &has, None).map(|(total, missing)| (total, missing.len()));
+    let check = |title: &str| {
+        let id = contract(title);
+        blueprints.check(title, &has, id.as_deref()).map(|(total, missing)| (total, missing.len()))
+    };
     let open = overview::open_contracts(running, &check);
     if open.is_empty() {
         return glance(t_in(lang, "s_uv_auftraege_leer"), Vec::new());
@@ -802,7 +807,13 @@ impl SamplePage {
                         .filter(|m| m.state.is_empty() || m.state == versekit_core::mission_log::RUNNING)
                         .map(|m| m.name.clone())
                         .collect();
-                    contracts_tile(&running, &lookups.blueprints, &owned, lang)
+                    contracts_tile(
+                        &running,
+                        &|title| self.contracts.contract_of(title),
+                        &lookups.blueprints,
+                        &owned,
+                        lang,
+                    )
                 }
             };
             out.insert("auftraege", tile);
@@ -1466,15 +1477,15 @@ mod tests {
         .map(|(key, names)| (key.to_string(), names.into_iter().map(str::to_string).collect()))
         .collect();
         let known: HashSet<String> = missions.keys().cloned().collect();
-        let blueprints =
-            ContractBlueprints { index: ContractIndex::build(&[ini], &known), missions, definitions: HashMap::new() };
+        let definitions = HashMap::from([("barren".to_string(), Vec::new())]);
+        let blueprints = ContractBlueprints { index: ContractIndex::build(&[ini], &known), missions, definitions };
         let owned_keys = [versekit_core::paths::name_key("Arclight Pistol")];
         let owned = |key: &str| owned_keys.iter().any(|k| k == key);
         let running: Vec<String> =
             ["Halte die Rivalen auf", "Hilf den Bauern", "Bring das Paket", "Unbekannt", "Hilf den Bauern"]
                 .map(str::to_string)
                 .to_vec();
-        let tile = contracts_tile(&running, &blueprints, &owned, DE);
+        let tile = contracts_tile(&running, &|_| None, &blueprints, &owned, DE);
         let missing = |name: &str, missing: usize, total: usize| {
             tf_in(
                 DE,
@@ -1487,16 +1498,20 @@ mod tests {
         assert_eq!(tile.figure.as_deref(), Some("2"));
         assert!(tile.line.starts_with("2"), "the key figure begins the line: {}", tile.line);
         assert_eq!((tile.tone_of(0), tile.tone_of(1)), (Tone::Good, Tone::Good), "what is missing in the accent");
+        // The id the overlay knows counts as in its line: this contract gives none, whatever its title gives.
+        let id = |title: &str| (title == "Hilf den Bauern").then(|| "barren".to_string());
+        let known = contracts_tile(&running, &id, &blueprints, &owned, DE);
+        assert_eq!(known.details, [missing("Halte die Rivalen auf", 1, 1)]);
         // All owned: the title stays, plain, with all it gives.
         let all = |key: &str| key == versekit_core::paths::name_key("P4-AR Rifle");
-        let done = contracts_tile(&["Halte die Rivalen auf".to_string()], &blueprints, &all, DE);
+        let done = contracts_tile(&["Halte die Rivalen auf".to_string()], &|_| None, &blueprints, &all, DE);
         assert_eq!(
             done.details,
             [tf_in(DE, "s_kt_auftrag_alle", &[("0", Arg::from("Halte die Rivalen auf")), ("1", Arg::from(1_i64))])]
         );
         assert_eq!(done.tone_of(0), Tone::Plain);
         // Nothing that gives blueprints runs: the sentence of 4.12.
-        let none = contracts_tile(&["Bring das Paket".to_string()], &blueprints, &owned, DE);
+        let none = contracts_tile(&["Bring das Paket".to_string()], &|_| None, &blueprints, &owned, DE);
         assert_eq!((none.line, none.figure), (t_in(DE, "s_uv_auftraege_leer"), None));
         let _ = std::fs::remove_dir_all(&dir);
     }

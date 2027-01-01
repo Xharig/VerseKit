@@ -148,3 +148,18 @@ fn every_page_says_the_same_number_of_blueprints() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// The blueprint catalogue names the maker the crafting page shows where its own catalog has none.
+#[test]
+fn the_blueprint_catalogue_gets_the_makers_of_the_crafting_page() {
+    let mut page = SamplePage::new();
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    page.page = "hf_liste".to_string();
+    page.list_progress = false;
+    assert!(page.blueprints.makers.is_empty());
+    shown(&ctx, &mut page);
+    let makers = page.crafting.makers();
+    assert_eq!(makers.get(&name_key("Frostline")).map(String::as_str), Some("Aegis Dynamics"));
+    assert_eq!(page.blueprints.makers, makers);
+}

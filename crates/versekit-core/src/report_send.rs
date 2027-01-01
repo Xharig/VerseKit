@@ -29,7 +29,6 @@
 //! never the built-in one.
 
 use crate::basetool::http::{Request, Transport};
-use crate::browser;
 use crate::language::{Lang, t_in};
 use crate::paths::Host;
 use crate::redact::{RELAY, Redactor};
@@ -37,6 +36,19 @@ use crate::text::py_strip;
 
 /// The largest request the relay takes.
 pub const SEND_LIMIT: usize = 8 * 1024 * 1024;
+/// The longest report text that goes out; the relay takes 256 KiB (`MAX_TEXT` in `lib/files.js`). A real report is
+/// some kilobytes, so this cuts nothing that was meant to be read.
+pub const REPORT_MAX: usize = 200 * 1024;
+/// The report text as it goes out: a longer one is cut at a character and says so in its last line. The preview of the
+/// page calls the same function, so it shows what is sent.
+pub fn capped(text: &str, lang: crate::language::Lang) -> std::borrow::Cow<'_, str> {
+    if text.len() <= REPORT_MAX {
+        return text.into();
+    }
+    let mark = format!("\n{}\n", crate::language::t_in(lang, "s_mel_gekuerzt"));
+    let head = &text[..text.floor_char_boundary(REPORT_MAX - mark.len())];
+    format!("{head}{mark}").into()
+}
 /// So many images go along at most, and so many bytes of images in all.
 pub const IMAGE_LIMIT: usize = 4;
 pub const IMAGE_BUDGET: usize = 7 * 1024 * 1024;
@@ -497,11 +509,6 @@ pub fn issue_url(text: &str, title: &str, template: &str, lang: Lang) -> String 
         query.push_str(&format!("&title={}", quote_plus(title)));
     }
     format!("{ISSUE_ADDRESS}?{query}")
-}
-
-/// Opens the prefilled form in the browser; true if it started.
-pub fn open_issue(text: &str, title: &str, lang: Lang) -> bool {
-    browser::open_in_browser(&issue_url(text, title, template_for(lang), lang))
 }
 
 #[cfg(test)]

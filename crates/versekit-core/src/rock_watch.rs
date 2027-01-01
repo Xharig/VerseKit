@@ -192,7 +192,7 @@ pub fn bright_colour(bitmap: &Bitmap, frame: (f64, f64, f64, f64)) -> Option<(f6
             }
         }
     }
-    (count > 0.0).then(|| (sum.0 / count, sum.1 / count, sum.2 / count))
+    (count > 0.0).then_some((sum.0 / count, sum.1 / count, sum.2 / count))
 }
 
 /// The jobs of a search over a picture of `width` × `height`: enlarged to [`SEARCH_HEIGHT`] (at least 1), in as

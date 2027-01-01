@@ -30,6 +30,7 @@ use std::collections::HashMap;
 
 use p4kx_dataforge::{Guid, RecordTree, StructValue, Value, ValueError};
 use p4kx_export::{BlueprintTiers, Cost, CostContext, GameplayProperty, Tier};
+use versekit_core::recipe_position::Position;
 use versekit_core::text::py_strip;
 
 use crate::Localization;
@@ -149,30 +150,75 @@ fn option(
     })
 }
 
+/// The positions the quality of the slot at `at` belongs to: the lines of the slot that carry modifiers, else its
+/// own line.
+fn quality_positions(cost: &Cost<'_>, owner: &Tier<'_>, at: Position) -> Vec<Position> {
+    let carries = |cost: &Cost<'_>| match cost {
+        Cost::Resource(line) => !line.context.modifiers.is_empty(),
+        Cost::Item(line) => !line.context.modifiers.is_empty(),
+        Cost::Select(selection) => !selection.context.modifiers.is_empty(),
+        _ => false,
+    };
+    let mut found = Vec::new();
+    if carries(cost) {
+        found.push(at.clone());
+    }
+    if let Cost::Select(selection) = cost {
+        let options = (0u32..).zip(&selection.options).filter(|(_, line)| owner.cost(**line).is_some_and(carries));
+        found.extend(options.map(|(index, _)| at.child(index)));
+    }
+    if found.is_empty() {
+        found.push(at);
+    }
+    found
+}
+
 /// A slot: a selection with its name, materials and modifiers, or a single
 /// material line.
-fn slot(cost: &Cost<'_>, trees: &mut Trees<'_, '_>, texts: &Localization, properties: &Properties) -> Option<Slot> {
+fn slot(
+    cost: &Cost<'_>,
+    at: Position,
+    owner: &Tier<'_>,
+    trees: &mut Trees<'_, '_>,
+    texts: &Localization,
+    properties: &Properties,
+) -> Option<Slot> {
+    let positions = quality_positions(cost, owner, at);
     let Cost::Select(selection) = cost else {
         let option = option(cost, trees, texts, properties)?;
-        return Some(Slot { name: String::new(), options: vec![option], modifiers: Vec::new() });
+        return Some(Slot { name: String::new(), options: vec![option], modifiers: Vec::new(), positions });
     };
     // A slot without a name of its own (`@LOC_PLACEHOLDER`) is named after
     // its debug name; scmdb shows the placeholder text there.
     let name = english_key(selection.slot_key, texts).or_else(|| selection.slot.map(title)).unwrap_or_default();
-    let options =
-        selection.options.iter().filter_map(|option| self::option(option, trees, texts, properties)).collect();
-    Some(Slot { name, options, modifiers: modifiers(&selection.context, properties) })
+    let options = selection
+        .options
+        .iter()
+        .filter_map(|index| owner.cost(*index))
+        .filter_map(|option| self::option(option, trees, texts, properties))
+        .collect();
+    Some(Slot { name, options, modifiers: modifiers(&selection.context, properties), positions })
 }
 
-fn tier(tier: &Tier<'_>, trees: &mut Trees<'_, '_>, texts: &Localization, properties: &Properties) -> RecipeTier {
+fn tier(
+    index: u32,
+    tier: &Tier<'_>,
+    trees: &mut Trees<'_, '_>,
+    texts: &Localization,
+    properties: &Properties,
+) -> RecipeTier {
     let mut slots = Vec::new();
-    match &tier.mandatory {
+    let root = Position::mandatory(index);
+    match tier.mandatory_cost() {
         Some(Cost::Select(selection)) => {
-            for option in &selection.options {
-                slots.extend(slot(option, trees, texts, properties));
+            // The position counts every option of the selection, also one without a cost.
+            for (option_index, cost_index) in (0u32..).zip(&selection.options) {
+                if let Some(option) = tier.cost(*cost_index) {
+                    slots.extend(slot(option, root.child(option_index), tier, trees, texts, properties));
+                }
             }
         }
-        Some(cost) => slots.extend(slot(cost, trees, texts, properties)),
+        Some(cost) => slots.extend(slot(cost, root, tier, trees, texts, properties)),
         None => {}
     }
     RecipeTier { craft_time_seconds: tier.craft_time_seconds, slots }
@@ -236,7 +282,8 @@ pub(crate) fn read(
         tag: blueprint.class_name.to_string(),
         product: blueprint.produced_item.or(dangling).map(|guid| guid.to_string()),
         product_missing,
-        tiers: blueprint.tiers.iter().map(|value| tier(value, trees, texts, properties)).collect(),
+        manufacturer: None,
+        tiers: (0u32..).zip(&blueprint.tiers).map(|(i, value)| tier(i, value, trees, texts, properties)).collect(),
         corrected: Vec::new(),
     }
 }

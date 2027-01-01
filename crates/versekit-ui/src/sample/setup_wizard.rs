@@ -3067,6 +3067,10 @@ mod tests {
             }
             lines
         };
+        // The look at the game answers beside the window, and the tiles say whether it runs only from then on. It
+        // has to be there before the first drawing of the page behind, or its lines would count as the assistant's.
+        draw(&mut page, 900.0, 900.0, false);
+        assert!(crate::wait_for(|| page.game_state.last().is_some()), "the look at the game never answered");
         for lang in [Choice::De, Choice::En] {
             // The smallest window of the program (880 x 380) is the one where the steps have to scroll.
             // (also two heights between: where the picture stops standing above the area that scrolls)
@@ -3110,12 +3114,10 @@ mod tests {
                         });
                     }
                     let lines = draw(&mut page, width, height, false);
-                    let mine: Vec<&(String, egui::Rect)> = lines
-                        .iter()
-                        .filter(|(text, rect)| {
-                            !behind.iter().any(|(t, r)| t == text && (r.min - rect.min).length() < 1.0)
-                        })
-                        .collect();
+                    let setup = page.setup.take();
+                    let after = draw(&mut page, width, height, false);
+                    page.setup = setup;
+                    let mine = crate::lines_over(&lines, &behind, &after);
                     let at =
                         format!("{lang:?} {scheme_id} {width}x{height} Kurz {short} Schritt {step} fertig {all_done}");
                     if mine.is_empty() {
@@ -3158,12 +3160,7 @@ mod tests {
                     // when all is confirmed, the fault when not).
                     if !short && step + 1 == count {
                         let lines = draw(&mut page, width, height, true);
-                        let mine: Vec<&(String, egui::Rect)> = lines
-                            .iter()
-                            .filter(|(text, rect)| {
-                                !behind.iter().any(|(t, r)| t == text && (r.min - rect.min).length() < 1.0)
-                            })
-                            .collect();
+                        let mine = crate::lines_over(&lines, &behind, &after);
                         let said = page.setup.as_ref().and_then(|w| w.menu_said.clone()).map(|(_, said)| said);
                         let said = said.unwrap_or_default();
                         let starts = |part: &str| {

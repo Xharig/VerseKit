@@ -1780,7 +1780,7 @@ mod tests {
         let (mut with, mut without) = (0, Vec::new());
         for key in new_ones {
             let key: &'static str = key.clone().leak();
-            match game.entry(id(key)).map(&sizes) {
+            match game.entry(id(key)).map(sizes) {
                 Some(counted) if !counted.is_empty() => with += 1,
                 _ => without.push(key),
             }
@@ -1791,7 +1791,7 @@ mod tests {
             .iter()
             .filter(|key| {
                 let key: &'static str = key.as_str().to_string().leak();
-                game.entry(id(key)).map(&sizes) != merged.entry(id(key)).map(&sizes)
+                game.entry(id(key)).map(sizes) != merged.entry(id(key)).map(sizes)
             })
             .collect();
         println!("counts changed by what erkul fills in: {changed:?}");

@@ -96,6 +96,15 @@ CREATE TABLE IF NOT EXISTS download_bestand (
 
 -- Ein Eintrag je Tag: Summen wie in verlauf.csv. `je_gesehen` sinkt nie —
 -- daraus ergeben sich die Downloads je Tag.
+-- Active installations: the download count of `aktiv.json` per version, the last one read on each day. The active
+-- ones of a day are the difference to the count before.
+CREATE TABLE IF NOT EXISTS aktiv_stand (
+  tag     TEXT    NOT NULL,
+  version TEXT    NOT NULL,
+  stand   INTEGER NOT NULL,
+  PRIMARY KEY (tag, version)
+);
+
 CREATE TABLE IF NOT EXISTS download_verlauf (
   tag            TEXT    PRIMARY KEY,
   aktiv          INTEGER NOT NULL,

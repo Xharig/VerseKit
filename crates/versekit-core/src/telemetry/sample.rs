@@ -118,7 +118,8 @@ fn vehicle(of_5_0: bool) -> Writer {
         .flag(1, true)
         .flag(2, true)
         .flag(3, true)
-        .flag(4, true)
+        // The coolers are switched off, their lamp is out.
+        .flag(4, false)
         .flag(5, true)
         .flag(7, true)
         .flag(8, true)

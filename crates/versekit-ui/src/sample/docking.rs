@@ -97,6 +97,7 @@ impl SamplePage {
                 None => self.connect_system(&paths),
             }
         }
+        self.connect_kartell(&paths);
         if let Some(store) = &mut self.store {
             store.paths = paths;
         }

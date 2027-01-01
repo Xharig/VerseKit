@@ -31,6 +31,9 @@ pub const SCOPES_BLUEPRINTS: &[&str] = &["exchange.blueprints.read", "exchange.b
 pub const SCOPES_STOCK: &[&str] = &["exchange.stock.read", "exchange.stock.write"];
 pub const SCOPES_HANGAR: &[&str] = &["exchange.hangar.read", "exchange.hangar.write"];
 pub const SCOPES_DEMAND: &[&str] = &["exchange.demand.read"];
+/// The loadouts of the ships, only together with the hangar.
+pub const SCOPES_LOADOUTS: &[&str] =
+    &["exchange.loadouts.read", "exchange.loadouts.write", "exchange.catalog.loadouts.read"];
 /// ⚠ A right of its own next to the hangar, not in `SCOPES_HANGAR`: else the
 /// hangar sync would stop for everyone who has not granted it. Without it
 /// there is only no unit choice.
@@ -91,6 +94,12 @@ pub const CATALOG_COMMODITIES: &str = "exchange.catalog.commodities.read";
 pub const CATALOG_ITEMS: &str = "exchange.catalog.items.read";
 pub const CATALOG_SHIPS: &str = "exchange.catalog.ships.read";
 pub const CATALOG_STARMAP: &str = "exchange.catalog.starmap.read";
+pub const CATALOG_LOADOUTS: &str = "exchange.catalog.loadouts.read";
+
+/// Whether `scope` is one the loadout sync alone needs.
+pub fn is_loadout(scope: &str) -> bool {
+    SCOPES_LOADOUTS.contains(&scope)
+}
 
 /// The catalog rights the switched-on areas really use.
 pub fn catalog_scopes(switches: &dyn Switches) -> Vec<String> {
@@ -103,6 +112,10 @@ pub fn catalog_scopes(switches: &dyn Switches) -> Vec<String> {
     }
     if switches.on(SETTING_SHIPS) {
         add(&mut out, &[CATALOG_SHIPS]);
+        // The loadouts name parts by the ids of the Basetool.
+        if switches.on(SETTING_LOADOUTS) {
+            add(&mut out, &[CATALOG_ITEMS]);
+        }
     }
     if switches.on(SETTING_REFINERY) {
         add(&mut out, &[CATALOG_COMMODITIES, CATALOG_STARMAP]);
@@ -125,6 +138,8 @@ pub fn default_on(setting: &str) -> bool {
 pub const SETTING_BLUEPRINTS: &str = "basetool_bauplaene";
 pub const SETTING_STOCK: &str = "basetool_lager";
 pub const SETTING_SHIPS: &str = "basetool_hangar";
+/// The loadouts of the ships, only together with the hangar.
+pub const SETTING_LOADOUTS: &str = "basetool_ausstattungen";
 pub const SETTING_DEMAND: &str = "basetool_bedarf";
 pub const SETTING_ORGSTOCK: &str = "basetool_staffellager";
 pub const SETTING_REFINERY: &str = "basetool_raffinerie";
@@ -145,7 +160,8 @@ pub const ROUTE_BLUEPRINTS: &str = "/me/blueprints/changes";
 pub const ROUTE_STOCK: &str = "/me/stock/changes";
 pub const ROUTE_SHIPS: &str = "/me/ships/changes";
 pub const ROUTE_REFINERY: &str = "/me/refinery-orders/changes";
-pub const SEND_ROUTES: [&str; 4] = [ROUTE_BLUEPRINTS, ROUTE_STOCK, ROUTE_SHIPS, ROUTE_REFINERY];
+pub const ROUTE_LOADOUTS: &str = "/me/loadouts/changes";
+pub const SEND_ROUTES: [&str; 5] = [ROUTE_BLUEPRINTS, ROUTE_STOCK, ROUTE_SHIPS, ROUTE_REFINERY, ROUTE_LOADOUTS];
 
 /// The areas in their order: switch and the rights it needs.
 pub const AREAS: [(&str, &[&str]); 7] = [
@@ -232,6 +248,9 @@ pub fn wanted_scopes(switches: &dyn Switches) -> Vec<String> {
     }
     if switches.on(SETTING_JOBORDERS) {
         add(&mut out, SCOPES_JOBORDERS);
+    }
+    if switches.on(SETTING_SHIPS) && switches.on(SETTING_LOADOUTS) {
+        add(&mut out, SCOPES_LOADOUTS);
     }
     for scope in catalog_scopes(switches) {
         add(&mut out, &[scope.as_str()]);

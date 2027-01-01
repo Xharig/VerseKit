@@ -36,8 +36,8 @@ body:
     attributes:
       label: Bericht aus dem Werkzeug
       description: >
-        Einstellungen → Diagnose → „Angaben kopieren". Ohne diesen Block lässt sich
-        fast nichts nachvollziehen.
+        Am einfachsten meldest du direkt aus VerseKit („Fehler melden“ unten rechts), dann kommt alles
+        Nötige von selbst mit. Schreibst du hier, nenn die Version und dein System.
       render: text
     validations:
       required: false

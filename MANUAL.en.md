@@ -2,15 +2,15 @@
 
 [Deutsch](MANUAL.md) · **English** · [Back to the overview](README.en.md)
 
-This is the technical part: how VerseKit spots blueprints, which files it creates and what you can set by hand. You need none of it to use the tool; the wizard and the settings inside the program are enough.
+This is the technical part: how VerseKit spots blueprints, which files it creates and what you can set by hand. You need none of it to use the tool. The wizard and the settings inside the program are enough.
 
 ## How VerseKit works
 
 1. **On start** VerseKit goes through the stored logs of earlier sessions (`logbackups/`) and quietly adds everything it finds to your collection. Nothing is lost if you played without VerseKit running. Those blueprints are **not** reported as new. If the stored logs don't reach far enough back, VerseKit says so as an <img src="assets/symbole/16/hinweiszeile-grau.png" width="16" alt=""> line instead of passing off an incomplete list as complete.
-2. **In the background** the **`Game.log`** is read, every 3 seconds, adjustable. *(The wording of the blueprint message depends on your game language; VerseKit works it out by itself, see below.)* When the game writes `Added notification "Blueprint Received: <name>: "` on unlock, the blueprint is in the list **immediately** (<img src="assets/symbole/16/bestaetigt-gruen.png" width="16" alt="">) and in your collection. There is no intermediate stage: what the `Game.log` says is what the game did. There is nothing to confirm.
+2. **In the background** the **`Game.log`** is read, every 3 seconds, adjustable. *(The wording of the blueprint message depends on your game language. VerseKit works it out by itself, see below.)* When the game writes `Added notification "Blueprint Received: <name>: "` on unlock, the blueprint is in the list **immediately** (<img src="assets/symbole/16/bestaetigt-gruen.png" width="16" alt="">) and in your collection. There is no intermediate stage: what the `Game.log` says is what the game did. There is nothing to confirm.
 3. Every new line is inserted at the top (name · type · `M/1/A` · time) and a short sound plays.
-   - **Once a minute** the craftable catalogue is checked. If it grew, CIG made something **newly craftable** with a patch, and a blue line appears. This has nothing to do with your own unlocks. The comparison state is kept as `catalog-seen.json` in its own folder and survives restarts; on the very first start only the baseline is set.
-4. **Type, size, grade and class** are read from the game data of your own installation and cross-checked against scmdb.net; where the game data cannot be read, scmdb.net steps in. Above all of it are your own corrections from `bp-overrides.json`.
+   - **Once a minute** the craftable catalogue is checked. If it grew, CIG made something **newly craftable** with a patch, and a blue line appears. This has nothing to do with your own unlocks. The comparison state is kept as `catalog-seen.json` in its own folder and survives restarts. On the very first start only the baseline is set.
+4. **Type, size, grade and class** are read from the game data of your own installation and cross-checked against scmdb.net. Where the game data cannot be read, scmdb.net steps in. Above all of it are your own corrections from `bp-overrides.json`.
 5. **Your collection** grows along and stays in `bestand.json`, with a note where each blueprint came from (log, catch-up, import). That is the "which ones do I have" list.
 
 > **Why read the log directly?** Reading it yourself gets you there in seconds, with nobody in between.
@@ -26,7 +26,7 @@ Its own files (collection, settings, cache) live in a folder of their own under 
 
 ### Game language
 
-The blueprint message in the log is translated, and VerseKit **works out by itself** how it reads in your client. It knows over 700 blueprint names; if a log line contains one of them, the text in front of it is the phrase it was looking for. That works for languages nobody planned for: French and Spanish just as well as English.
+The blueprint message in the log is translated, and VerseKit **works out by itself** how it reads in your client. It knows over 700 blueprint names. If a log line contains one of them, the text in front of it is the phrase it was looking for. That works for languages nobody planned for: French and Spanish just as well as English.
 
 German and English are additionally built in, and you can add your own in `phrasen.json` in its own folder:
 
@@ -76,15 +76,15 @@ The same works across **two machines** if both use the same cloud or network fol
 
 If your prefix lies elsewhere, enter the folder of the game in the assistant or in `spiel_ordner` (see above).
 
-**Application menu.** *Settings → General → Entry in the application menu* writes `~/.local/share/applications/versekit.desktop` (or below `$XDG_DATA_HOME`) and the icon next to it in `icons/hicolor/256x256/apps/versekit.png`. It starts the AppImage file itself, not the unpacked temporary folder. An update brings name and icon of an existing entry along; a deleted one is not made again. The entry of the previous version (4.x) is taken over.
+**Application menu.** *Settings → General → Entry in the application menu* writes `~/.local/share/applications/versekit.desktop` (or below `$XDG_DATA_HOME`) and the icon next to it in `icons/hicolor/256x256/apps/versekit.png`. It starts the AppImage file itself, not the unpacked temporary folder. An update brings name and icon of an existing entry along. A deleted one is not made again. The entry of the previous version (4.x) is taken over.
 
 **Start at login** writes `~/.config/autostart/versekit.desktop` (or below `$XDG_CONFIG_HOME`). If you switch the entry off in the settings of your desktop, it counts as off.
 
-**Sound and system message.** The signal sound plays through `canberra-gtk-play`, `paplay` or `pw-play` with the freedesktop sounds, whichever is there; without any of them it stays silent. The system message needs `notify-send` (package `libnotify`); if it is missing, the setting says "not available here".
+**Sound and system message.** The signal sound plays through `canberra-gtk-play`, `paplay` or `pw-play` with the freedesktop sounds, whichever is there. Without any of them it stays silent. The system message needs `notify-send` (package `libnotify`). If it is missing, the setting says "not available here".
 
-**Shortcut.** On X11 it works everywhere. On Wayland no program can claim a key for the whole desktop; VerseKit runs through XWayland there, and the key works while the game is in front. To have it work everywhere, *Settings → Overlay* shows a ready command below the shortcut that you put on a shortcut of your own in the system (KDE Plasma: *System Settings → Keyboard → Shortcuts → Add New → Command or Script*). If VerseKit is already running, the command opens the main window instead of starting VerseKit a second time.
+**Shortcut.** On X11 it works everywhere. On Wayland no program can claim a key for the whole desktop. VerseKit runs through XWayland there, and the key works while the game is in front. To have it work everywhere, *Settings → Overlay* shows a ready command below the shortcut that you put on a shortcut of your own in the system (KDE Plasma: *System Settings → Keyboard → Shortcuts → Add New → Command or Script*). If VerseKit is already running, the command opens the main window instead of starting VerseKit a second time.
 
-**Game keys through `/dev/uinput`.** When VerseKit sends a game key into the game (for example from a Stream Deck key), it goes through `/dev/uinput` like from a real keyboard, under X11 and Wayland, also into Wine and Proton. Under X11 (XWayland too) VerseKit sees whether the game is in front. Your account needs write access to `/dev/uinput` for this; if it is missing, the inspector of the key says so. Set it up once, then log out, log in again and restart VerseKit:
+**Game keys through `/dev/uinput`.** When VerseKit sends a game key into the game (for example from a Stream Deck key), it goes through `/dev/uinput` like from a real keyboard, under X11 and Wayland, also into Wine and Proton. Under X11 (XWayland too) VerseKit sees whether the game is in front. Your account needs write access to `/dev/uinput` for this. If it is missing, the inspector of the key says so. Set it up once, then log out, log in again and restart VerseKit:
 
 ```
 echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-versekit-uinput.rules
@@ -98,7 +98,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 Waiting for one particular blueprint? Click the **star** next to its name in the blueprint catalogue. The search box finds it in seconds, and the **watchlist** filter shows what you're waiting for.
 
-When a watched blueprint appears, VerseKit announces it in gold with a star and its own sound and **ticks it off on the watchlist**. It stays there so the "Watchlist only" progress counts it; the star takes it off again.
+When a watched blueprint appears, VerseKit announces it in gold with a star and its own sound and **ticks it off on the watchlist**. It stays there so the "Watchlist only" progress counts it. The star takes it off again.
 
 <details>
 <summary>For advanced users: patterns instead of names</summary>
@@ -164,7 +164,7 @@ It only affects what VerseKit shows: copy buttons and files keep the plain text,
 
 *Mining → Signature table* lists the scanner value of every raw material for 1 to 4 chunks, by group: ores, asteroid types, vehicle mining (ROC), hand mining (FPS) and salvage. A click on a column head sorts. “–” means there are never that many chunks of it.
 
-The search takes a name or the value seen in the game; a value shows the raw material and the number of chunks, also more than four. It allows a deviation of at most 0.05 % (±4 at 8,540); `~8540` searches with 10 %.
+The search takes a name or the value seen in the game. A value shows the raw material and the number of chunks, also more than four. It allows a deviation of at most 0.05 % (±4 at 8,540). `~8540` searches with 10 %.
 
 The values are those the signature search and the mining scanner use (game data and mining data). For salvage, and for ROC and FPS without game data read, a fixed value built into VerseKit applies.
 
@@ -176,11 +176,11 @@ Before VerseKit changes a game file (bindings, `user.cfg`, `attributes.xml`, `gl
 - once, the state before the very first write as `<file>.versekit-vorher`, which nothing overwrites,
 - a complete backup in the data folder (`auto-…-schreiben-…zip`, at most one every ten minutes, the last five are kept).
 
-If the copy cannot be made or is not as large as the file, VerseKit writes nothing and tells you to check the write permissions of the folder. When VerseKit sees in the process list that Star Citizen has ended, it writes to the game files again 30 seconds after the last write of the `Game.log`; if the process list cannot be read, it is 5 minutes.
+If the copy cannot be made or is not as large as the file, VerseKit writes nothing and tells you to check the write permissions of the folder. When VerseKit sees in the process list that Star Citizen has ended, it writes to the game files again 30 seconds after the last write of the `Game.log`. If the process list cannot be read, it is 5 minutes.
 
 ## Game telemetry
 
-VerseKit reads the official telemetry of Star Citizen 5.0. In the game you turn it on under Esc → Options → tab “Comms, FOIP, VR & Head Tracking” → at the very bottom. VerseKit takes the password (the passphrase) from your game profile first; you only have to paste it if the game runs on another computer. VerseKit takes the port from the `user.cfg` (`grpc.client.server.port`). Under *Settings → Game & data* the button “Turn on telemetry in the game” writes the needed line into the `user.cfg`, only on your click and with the game closed, after a copy of the file.
+VerseKit reads the official telemetry of Star Citizen 5.0. In the game you turn it on under Esc → Options → tab “Comms, FOIP, VR & Head Tracking” → at the very bottom. VerseKit takes the password (the passphrase) from your game profile first. You only have to paste it if the game runs on another computer. VerseKit takes the port from the `user.cfg` (`grpc.client.server.port`). Under *Settings → Game & data* the button “Turn on telemetry in the game” writes the needed line into the `user.cfg`, only on your click and with the game closed, after a copy of the file.
 
 ## Touch Portal
 
@@ -188,16 +188,16 @@ Game actions on buttons of [Touch Portal](https://www.touch-portal.com/) (tablet
 
 Set it up under *Settings › Keys & Stream Deck* on the tab **Touch Portal**. VerseKit and its overlay must be running.
 
-1. Best quit Touch Portal, then press **Set up in Touch Portal**. VerseKit puts the plugin, the icon pack and the pages **VerseKit Ship**, **VerseKit Power**, **VerseKit Doors & lights** and **VerseKit** into Touch Portal and switches the **interface for the plugin** on (the same switch as on the tab *Stream Deck*). Without Touch Portal installed, a button leads to its website instead; if it was never started, start it once. After the setup and the restart of Touch Portal, your start page *(main)* shows the button **VerseKit**. It leads to the **VerseKit start page** (page *VerseKit*), from there you reach every VerseKit page and with **Main** return to *(main)*; every other page has a button **VerseKit** back to the start page. All actions (game actions, VerseKit actions as on the Stream Deck, emotes) are listed under **VerseKit** when you edit a button, so you set things up as you like.
+1. Best quit Touch Portal, then press **Set up in Touch Portal**. VerseKit puts the plugin, the icon pack and the pages **VerseKit Ship**, **VerseKit Power**, **VerseKit Doors & lights** and **VerseKit** into Touch Portal and switches the **interface for the plugin** on (the same switch as on the tab *Stream Deck*). Without Touch Portal installed, a button leads to its website instead. If it was never started, start it once. After the setup and the restart of Touch Portal, your start page *(main)* shows the button **VerseKit**. It leads to the **VerseKit start page** (page *VerseKit*), from there you reach every VerseKit page and with **Main** return to *(main)*. Every other page has a button **VerseKit** back to the start page. All actions (game actions, VerseKit actions as on the Stream Deck, emotes) are listed under **VerseKit** when you edit a button, so you set things up as you like.
 2. Start Touch Portal again and confirm that it may trust the plug-in. **Status** on the tab then says “Connected: the plugin is asking.”
-3. Another click (after an update) replaces the VerseKit files and pages, also your changes to them. Other pages stay as they are. On your start page *(main)* the setup puts a button **VerseKit** into the first free place; places in use stay as they are, and the page as it was lies beside it as `(main).tml.versekit-sicherung`. If no place is free, the tab says so and you add the button yourself. By hand it works too: wrench › *Import plug-in...* (`VerseKit.tpp`), *Import Icon Pack...* (`VerseKit-Icons.tpi`) and the pages from `VerseKit-Seiten-en.tpz2`; all files lie in the program folder (`%LOCALAPPDATA%\Programs\VerseKit`).
+3. Another click (after an update) replaces the VerseKit files and pages, also your changes to them. Other pages stay as they are. On your start page *(main)* the setup puts a button **VerseKit** into the first free place. Places in use stay as they are, and the page as it was lies beside it as `(main).tml.versekit-sicherung`. If no place is free, the tab says so and you add the button yourself. By hand it works too: wrench › *Import plug-in...* (`VerseKit.tpp`), *Import Icon Pack...* (`VerseKit-Icons.tpi`) and the pages from `VerseKit-Seiten-en.tpz2`. All files lie in the program folder (`%LOCALAPPDATA%\Programs\VerseKit`).
 4. When editing a button, the actions are listed under **VerseKit**, sorted into groups. Under *On Hold* the game key stays pressed as long as you hold the button.
-5. Dangerous actions (eject, all power off) exist under *On Hold* only; they reach the game after being held for 1 second.
+5. Dangerous actions (eject, all power off) exist under *On Hold* only. They reach the game after being held for 1 second.
 
 You can put the state **VerseKit connected** (`yes` / `no`) on a button. Without VerseKit running the buttons do nothing. If the game has no key for an action, VerseKit opens its page “Keys & Stream Deck”.
 ### State on the buttons
 
-The buttons of the ready made pages show what is going on in the game through the **On Event** tab of the button: doors, door locks, lights and the power of weapons, shields and engines change title and colour (open/closed, on/off). You build your own buttons the same way: tab *On Event*, block *When VerseKit state is/changes to …*, in it *Change title to* (with `${value:…}` for the value). Every switch has an event (*When VerseKit … is*). The states are in the group **Switches** (words like `open`/`closed`, `on`/`off`, independent of the language) and in the groups of the telemetry. Doors and locks are one value for all doors of the ship; the telemetry knows no single door. The telemetry is the official one of the game (from Star Citizen 5.0); when it is off, the buttons show “–”.
+The buttons of the ready made pages show what is going on in the game through the **On Event** tab of the button: doors, door locks, lights and the power of weapons, shields and engines change title and colour (open/closed, on/off). You build your own buttons the same way: tab *On Event*, block *When VerseKit state is/changes to …*, in it *Change title to* (with `${value:…}` for the value). Every switch has an event (*When VerseKit … is*). The states are in the group **Switches** (words like `open`/`closed`, `on`/`off`, independent of the language) and in the groups of the telemetry. Doors and locks are one value for all doors of the ship. The telemetry knows no single door. The telemetry is the official one of the game (from Star Citizen 5.0). When it is off, the buttons show “–”.
 
 ### Operating VerseKit itself
 
@@ -207,7 +207,7 @@ The group **VerseKit** holds the actions of the Stream Deck keys: overlay, main 
 
 The plugin provides states you can show in the text of a button: ship name, number and title of the contract with its objective and step, and all telemetry values (balance, shields, fuel, quantum, power, warnings and more). Values with a share also come as a percentage. What is not delivered at the moment shows “–”. Telemetry needs a game version that sends it, and telemetry switched on in VerseKit.
 
-**Power:** The game delivers only *on* or *off* per system, no distribution of power between weapons, shields and engines. So you can show what is switched on; switching is done with the game actions of the group **Power**.
+**Power:** The game delivers only *on* or *off* per system, no distribution of power between weapons, shields and engines. So you can show what is switched on. Switching is done with the game actions of the group **Power**.
 
 **Symbols that change:** For doors, door lock and the power systems there are picture states (group *Pictures*). Add the action *Visuals › Change Visuals By Plug-in State* to the button and choose the picture state as its symbol.
 
@@ -233,6 +233,22 @@ a station has a cargo deck for the ship. The setting is remembered, also after
 It is the same switch on the page “Selling”: there it applies to the places to
 sell and buy, the best prices and the selling route. A good that no station takes
 is named by the route as unsold.
+
+## KRT website
+
+For members of Das Kartell: VerseKit syncs My hangar with the hangar on `das-kartell.org`, in both directions. Out of the box this is off.
+
+1. Sign in on the website, make a token under *Mein Hangar* at *Verse-Kit-Datenabgleich* and copy it. It is shown only once.
+2. In VerseKit under *Settings › Connections › Das Kartell › KRT website* paste the token and press **Connect to the website**. Give the token to nobody: whoever has it can change your hangar there.
+3. The preview shows what is missing in VerseKit, what is missing on the website, what is the same and what VerseKit cannot match. Nothing has been changed so far.
+4. Take ships that should not be synced out with **Leave out**. This matters most for ships rented in the game: the website does not tell VerseKit about those, so they look as if they were missing there.
+5. **Start the sync**. From then on VerseKit syncs at the start, about a minute after a change, every 30 minutes and with **Sync now**. Before this changes your hangar for the first time, VerseKit puts a copy into the data folder as `hangar.vor-kartell-<time>.json`.
+
+If a ship is missing on one side later on, it is listed under the questions: you decide whether it is removed on the other side too or kept. With **Remove all** VerseKit first names the number on each side and asks once more. The loadout and purchase data of a ship in VerseKit go with it. So before every such sync VerseKit puts a copy into the data folder as `hangar.vor-entfernen-<time>.json`, and the last five stay. If something changed since the preview, no sync starts and you see the new preview first. What is compared is the count per ship type. If one side does not know how you got a ship, it still counts as the same ship, and a known way is never replaced by "unknown". Insurance, loadout and your own names in My hangar stay as they are. Ships VerseKit knows only from the Basetool and vehicles that come with a ship do not go to the website.
+
+The token does not expire. If you make a new one on the website, the old one stops working at once. VerseKit then tells you, and you paste the new one.
+
+**Disconnect** makes the token invalid on the website and deletes it in VerseKit, the ships stay on both sides. If the website cannot be reached, VerseKit tells you. Then disconnect there too under *Mein Hangar*. If you connect again, it starts with the preview again. What exactly is sent is in the [privacy statement](PRIVACY.en.md#krt-website).
 
 ## Settings
 

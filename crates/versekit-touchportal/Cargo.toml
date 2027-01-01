@@ -20,3 +20,4 @@ base64.workspace = true
 resvg = { version = "0.51", default-features = false }
 serde_json.workspace = true
 versekit-core.workspace = true
+versekit-licences.workspace = true

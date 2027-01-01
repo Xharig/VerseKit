@@ -742,6 +742,7 @@ const TOUCHED: [&str; 5] = [keys::CORNER, keys::BAR, keys::CLICK_THROUGH, keys::
 fn sample_contracts() -> Vec<ContractLine> {
     let line = |title: &str, text: &str, goals: &[&str], grey: bool| ContractLine {
         bounty: None,
+        contract: None,
         title: title.to_string(),
         text: Message::Plain(text.to_string()),
         goals: goals.iter().map(|g| g.to_string()).collect(),

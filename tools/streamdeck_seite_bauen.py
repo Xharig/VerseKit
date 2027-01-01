@@ -57,6 +57,8 @@ REPO = "https://github.com/Xharig/VerseKit"
 # to this page and to #faq.
 ABSCHNITTE = {
     "What you need to know": "ueberblick",
+    "No Stream Deck?": "kein-stream-deck",
+    "Your own layout": "eigene-aufteilung",
     "Which profile for which device?": "geraet",
     "Set up": "einrichten",
     "Change keys and dials yourself": "selbst-aendern",
@@ -70,7 +72,7 @@ ABSCHNITTE = {
 }
 PFLICHT = ("geraet", "faq", "updates", "rueckmeldung")
 # In the list of contents below the page heading.
-INHALT = ("geraet", "einrichten", "selbst-aendern", "im-spiel", "faq", "updates")
+INHALT = ("kein-stream-deck", "eigene-aufteilung", "geraet", "einrichten", "selbst-aendern", "im-spiel", "faq", "updates")
 
 # The page's own heading and introduction (the guide's title names the files).
 H1 = ("VerseKit für Stream Deck", "VerseKit for Stream Deck")
@@ -284,7 +286,10 @@ def link_knopf(de, en):
 
     def ziel(adresse):
         eigene = ADRESSE + "streamdeck/"
-        return adresse[len(eigene):] if adresse.startswith(eigene + "#") else adresse
+        if adresse.startswith(eigene + "#"):
+            return adresse[len(eigene):]
+        # Another page of this website, relative so that each language stays on its own side.
+        return "../" + adresse[len(ADRESSE):] if adresse.startswith(ADRESSE) and "#" not in adresse else adresse
     if ziel(md.group(2)) != ziel(me.group(2)):
         raise Fehler("link button: %s / %s go to different places" % (md.group(2), me.group(2)))
     return ('<p class="knopfreihe"><a class="knopf" href="%s">%s</a></p>'
@@ -449,7 +454,7 @@ def ansichten():
                      "Seiten Flug, Bergbau und Körper (zu Fuß) an. Kleinere Decks haben mehrere Teile je Seite, "
                      "unter jedem Bild steht, welcher gezeigt wird.",
                 "All pictures show example values, not real game data. Pick your device and look at the pages "
-                "Flight, Mining and Body (on foot). Smaller decks have several parts per page; each picture says "
+                "Flight, Mining and Body (on foot). Smaller decks have several parts per page. Each picture says "
                 "which one it shows."),
         uebersicht,
         '<div class="faq sd-geraete">\n%s\n</div>' % "\n".join(geraete_html))
@@ -470,14 +475,14 @@ def telemetrie_abschnitt():
          "**Dials show values:** On the Stream Deck + and + XL the value is on the strip above each dial."),
         ("**Taste Telemetriewert:** Damit legst du einen Wert deiner Wahl auf eine eigene Taste.",
          "**Telemetry value key:** It puts a value of your choice on a key of its own."),
-        ("**Taste und Regler Zahlen:** Zeigt dein Ergebnis (Sitzung, heute, 7 Tage) und deine Baupläne; auf einem "
+        ("**Taste und Regler Zahlen:** Zeigt dein Ergebnis (Sitzung, heute, 7 Tage) und deine Baupläne. Auf einem "
          "Regler blätterst du durch deine Liste.",
-         "**Figures key and dial:** It shows your result (session, today, 7 days) and your blueprints; on a dial "
+         "**Figures key and dial:** It shows your result (session, today, 7 days) and your blueprints. On a dial "
          "you turn through your own list."),
         ("**Farben und Schrift:** Eigene Tastenfarben (bunt, eine Farbe, je Art oder je Taste) und größere Schrift, "
          "lange Namen laufen in zwei Zeilen.",
-         "**Colours and text:** Your own key colours (colourful, one colour, per kind or per key) and larger text; "
-         "long names run on two lines."),
+         "**Colours and text:** Your own key colours (colourful, one colour, per kind or per key) and larger text. "
+         "Long names run on two lines."),
     ]
     liste = "<ul>\n%s\n</ul>" % "\n".join("  " + inhalt("li", a, b) for a, b in punkte)
     knoepfe = (
@@ -488,10 +493,10 @@ def telemetrie_abschnitt():
     return (
         element("h2", "Telemetrie auf dem Stream Deck", "Telemetry on the Stream Deck"),
         "\n".join([
-            element("p", "Das Stream Deck kennt deine Spielwerte. Dafür muss die Spieltelemetrie im Spiel an sein; "
+            element("p", "Das Stream Deck kennt deine Spielwerte. Dafür muss die Spieltelemetrie im Spiel an sein. "
                          "„Einrichten“ in VerseKit fragt das ab und schreibt die Freigabe nach deinem Ja selbst. "
                          "Alles bleibt auf deinem PC.",
-                    "The Stream Deck knows your game values. For this the game telemetry must be on in the game; "
+                    "The Stream Deck knows your game values. For this the game telemetry must be on in the game. "
                     "“Set up” in VerseKit asks for it and writes the consent itself after you said yes. "
                     "Everything stays on your PC."),
             liste, knoepfe]))

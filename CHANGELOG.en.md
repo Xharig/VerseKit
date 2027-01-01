@@ -6,6 +6,57 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.15.0-rc1 - 2027-01-01
+
+> Test version 5.15.0-rc1: You report problems right in VerseKit, see beforehand what
+> goes public, and read the answer under “My reports”. There is also a landing aid,
+> the color scheme “Blue”, Stream Deck profiles for more sizes and pictures of three
+> more devices in the joystick map.
+
+### Added
+
+- **Problem reports through GitHub, with answers in VerseKit:** You choose kind and area, and before sending you see what is public on GitHub and what stays private with the developer. You do not need a GitHub account. Under “My reports” you read answers and write back. Older versions can still send, their reports stay private.
+- **Answers in the overlay:** When there is a new answer to one of your reports, the open overlay shows a line above the tabs, plus a note with the title and a number on the “Notes” tab. A click opens “My reports”. The text of the answer is not shown in the overlay. The same happens when one of your reports is resolved. You can switch this off in the overlay settings.
+- **Overlay, new notes:** What arrives while the overlay is collapsed or hidden still counts as new when you open it again, even without a tab.
+- **Landing aid:** A new tile works out from radar altitude and sink speed how long it takes to the ground. Below 10 seconds it turns yellow, below 5 seconds red. Wide tiles show height and sink speed beside it. Over uneven ground the time is an estimate. Suggestion: HoboKit (Hobo Security).
+- **Tiles only when needed:** On the “Customize” tab you choose for each tile of the dashboard when it appears: always, only on a warning or only while sinking. “Only on a warning” is offered only for tiles that know a warning. This applies on the overview and in the overlay. Out of the box everything is set to “Always”. Suggestion: HoboKit (Hobo Security).
+- **Hand presets on:** Save a preset to a file and open the file of another player. You see what it holds before adding it. It is always added as a new preset, and nothing about you is in the file. Suggestion: HoboKit (Hobo Security).
+- **Behind a contract stands what you need right now:** In the overlay, switch the running contracts between "Blueprints" and "Current objective". With the objective, the words of the game stand right behind the title, further objectives are counted. The overlay settings have the same choice. Out of the box it stays with the blueprints.
+- **Sync loadouts with the KRT Profit Basetool:** A separate switch in the hangar area syncs the loadouts of the linked ships both ways. Before the first time you see a preview. VerseKit asks about conflicts and removals and copies the hangar first. Which loadout is installed in the game stays with you. The Basetool needs three additional permissions for this, otherwise everything stays as before.
+- **“Blue” color scheme:** “Appearance” offers a seventh color scheme in a strong blue. Like the others it applies to the overlay and every window. Requested by MDCommander.
+- **Stream Deck, virtual decks and Stream Deck Mobile in every size:** The virtual Stream Deck now gets a profile of its own, and Stream Deck Mobile gets one for smaller sizes too. They come in 8 × 4, 5 × 3, 3 × 4 and 3 × 2, and the plugin takes the largest that fits. When you change the size, the deck goes to the same page of the profile that fits. For each size the Stream Deck software asks once whether to install the profile. It notices a change of size from version 7.0 on. Your current profile stays as it is.
+- **Joystick map, teach in your stick:** The throttle Virpil MongoosT-50CM3, the Logitech X52 and the Logitech X56 now have a picture. Their button numbers are not reliably known, so you teach them in once: a place blinks in the picture, you press it on the device, and VerseKit remembers the number for that device. You can skip places, go one step back, teach in a single place again or discard everything. If a button already belongs to another place, VerseKit asks. Your bindings stay as they are. What no picture shows stands under “Further inputs”. So far this has only been tested with simulated input. If you own one of these devices, tell us whether everything fits.
+- **Stream Deck, emotes switched off:** Emotes that Star Citizen has switched off carry the note “switched off in the game” in the selection. At the moment these are for example bow, dance, sleep and taunt. Once the game switches them on again, the note goes away by itself. Your keys stay as they are.
+- **Licence texts:** VerseKit now ships the licence texts of all open-source libraries it uses. You find them under “Thanks & Licenses” and as the file “LIZENZEN-Bibliotheken.txt” next to the program, on Linux inside the AppImage under `usr/share/doc/versekit`.
+- **Notes, Markdown:** When you type `**bold**`, `*italic*`, `~~strikethrough~~`, `- ` or `1. `, VerseKit formats the text at once, in the notes over the game too. Markdown text you paste, with lists and tables, also appears formatted right away. Ctrl+Z brings the signs back, and “Copy as Markdown” gives you the note as Markdown text. Idea by Horthy [KRT].
+- **Counting active installations:** Once a day VerseKit fetches the small file `aktiv.json` from the release of its own version on GitHub, so that it can be counted how many installations there are of each version. This applies to everyone, also if you answered "No" to "Count usage". Only the identifier with the version number goes along, as with any request GitHub sees the IP address, and Xharig only sees a total. With `VERSEKIT_NO_NET=1` it does not happen. Details are in the privacy statement.
+
+### Changed
+
+- **Report a problem:** "GitHub form …" and "Copy details" are gone. "Save as ZIP" appears when sending did not work or cannot work right now, and it leaves your text in place.
+- **Stream Deck with 32 keys, choose instead of paging:** On the XL, on Stream Deck Mobile and on the virtual deck in 8 × 4, a press on Flight, Work, On foot or VerseKit now opens a selection with one large key for each page. Every page opens with its key, and there are no follow-up pages any more. Another press on the same area opens its first page and then turns on, and holding the key takes you back to the selection. Dots and a small name on the key show which page is open. No writing and no dot touches the corners of a key any more, and long names stand in two lines. On the English profiles the plus and minus keys read English now too. The Stream Deck software asks once whether to install the new profile.
+- **Stream Deck MK.2, Mini and small sizes, choose instead of paging:** The MK.2, the Mini and the sizes 5 × 3, 3 × 4 and 3 × 2 of Stream Deck Mobile and the virtual decks now open a selection with one large key for each page too. A page that does not fit the keys is split, and the key of the area turns through it. At 5 × 3 and 3 × 4 “Accept” and “Decline” are on every page, at 3 × 2 on a start page, which you reach by holding the area on the selection. No action of the previous profile is missing. The Stream Deck software asks once whether to install the new profile. Neo, + and + XL stay as before.
+- **Ships without cargo data:** Where the game data names no cargo, it now says “unknown” instead of “0 SCU”.
+- **Hangar, name in the RSI store:** VerseKit now knows the RSI store name of more ships, for example “Carrack w/C8X”, “Dragonfly Black” or “600i Explorer”, and matches purchases under that name to the ship.
+
+### Fixed
+
+- **Overlay tooltips:** A tooltip no longer sticks out of a narrow overlay at the right.
+- **Back to top:** The “Back to top” button also works when the list moves at that very moment, for example because the catalog strip appears, and the list no longer jumps on its own afterwards.
+- **Blueprints of contracts:** Contracts without a blueprint reward, many “Verified Bounty” for example, showed the blueprint count of another contract with the same title. Now there is no count for them, in the overlay and on the overview. Sub contracts count their own blueprints. For this VerseKit reads the catalog from the game data once again.
+- **Cooling warning lamp:** The COOL lamp always showed “off”, even with the coolers running. With the coolers switched on it now shows “normal”, and warnings stay as before. Reported by Lord Cyberus [KRT].
+- **First start:** On a fresh computer “Report a problem (1)” appeared because the folder for the Stream Deck game keys did not exist yet. VerseKit now creates it.
+- **Older version:** After going back to an older version, contract titles keep their XP, provided that older version is 5.15.0-rc1 or newer. VerseKit reads the data for this from the game data again, also the levels of the refining methods.
+- **Quality per recipe slot:** The quality of a part you built is now stored at its slot in the recipe. Should a blueprint have two slots of one name, each would get its own slider. There is no such blueprint in the game at the moment.
+- **Battery slot of a ship:** The equipment now shows it as “built in” instead of “size unknown” with a list of all batteries (on the Gladius, for example). Batteries in radars can still be chosen.
+- **Makers of blueprints:** The Novikov and Pembroke helmets now name their maker, Caldera. The blueprint catalogue, “Crafting”, the table of values and the shops name the same maker for every item: the one from the description in the game. The Glacis shield, for example, is now by Basilisk everywhere.
+- **Crafting, mining gadgets:** The craftable mining gadgets such as OptiMax or BoreMax are listed under “Utility · Gadgets” instead of “Miscellaneous”.
+- **Basetool sync:** An answer to a question now counts only for what the card showed: if the storage amounts have changed in the meantime, or the ship or blueprint is here again, VerseKit asks anew.
+- **Stream Deck, pager key:** The arrow on the key that turns pages is now as large as the other symbols.
+- **Stream Deck, dots of the page keys:** With many sub pages the row of dots stays fully on the key.
+- **Biometrics:** In the color schemes with an orange, red or yellow accent the skeleton looked brownish or dull. It is light grey there now. Reported by Lord Cyberus [KRT].
+- **Dismantling time:** Dismantling shows the correct duration again instead of 0 seconds.
+
 ## v5.14.0 - 2026-12-29
 
 > Update 5.14.0 shows the same thing the same way everywhere: blueprints, rewards,
@@ -3442,6 +3493,8 @@ The project follows SemVer: `MAJOR.MINOR.PATCH`.
   leaves only its group expanded in the bar. A click right in the bar works as
   before.
 - **Report a problem: buttons always in view** — "Send error report", "GitHub
+- **Answers in the overlay:** When one of your reports gets a new answer, the open overlay shows a line above the tabs, a note with the title and a number at the tab of the notes. A click opens "My reports". The text of the answer never stands in the overlay. You can switch it off in the settings of the overlay.
+- **Overlay, new notes:** What arrives while the overlay is folded or hidden still counts as new when you open it, also without tabs.
   issue" and "Copy details" sit fixed at the top below the heading and no
   longer scroll away.
 

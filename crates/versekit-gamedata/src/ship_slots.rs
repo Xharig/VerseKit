@@ -56,9 +56,11 @@ pub const SHIPS_FORMAT: i64 = versekit_core::ships::ERKUL_FILE_FORMAT;
 /// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`; 6: the claim times and the
 /// expedite fee, `claim_warten`, `claim_pflicht` and `claim_gebuehr`, and the names of the ship in the RSI store,
 /// `shop`; 7: the career and the role of the ship, `karriere` and `rolle`; 8: the cargo grid of a crafting bench
-/// counts as one of a fabricator, so it does not leave the cargo out). Its format is the one of erkul's file
-/// and stays; a file with another mark is read again once (`values_store`).
-pub const VALUES_MARK: i64 = 8;
+/// counts as one of a fabricator, so it does not leave the cargo out; 9: read with the selective queries of p4kx 0.5,
+/// the ore and the cargo modules stand also where the cargo is unknown; 10: the battery port right on a ship is a
+/// fixed slot). Its format is the one of erkul's file and stays; a file with another mark is read again once
+/// (`values_store`).
+pub const VALUES_MARK: i64 = 10;
 /// The format of [`PARTS_FILE`]: the one of `erkul-teile.json` with the class name and the tags a paint
 /// requires; a file of an older format is read again once (`values_store`).
 pub const PARTS_FORMAT: i64 = versekit_core::erkul_slots::GAME_PARTS_FORMAT;
@@ -183,6 +185,9 @@ pub struct Catalogs {
     pub paints: PaintFacts,
     /// Size and SCM speed of the ships ([`ShipValues::read`]); empty where it was not read.
     pub values: ShipValues,
+    /// The values of the mining equipment by item GUID in lower case, read with the paints and given to the items
+    /// once they are added ([`Catalogs::set_stats`]).
+    pub(crate) pending_stats: HashMap<String, Json>,
 }
 
 impl Catalogs {
@@ -247,6 +252,16 @@ impl Catalogs {
                 crate::tech_values::Ship { guid: guid.to_string(), parts: fitted }
             })
             .collect()
+    }
+
+    /// Gives every item the `stats` of `stats` (by its GUID in lower case, [`crate::mining_stats::read`]); an item
+    /// without any gets none.
+    pub(crate) fn set_stats(&mut self, stats: &HashMap<String, Json>) {
+        for (guid, item) in &mut self.items {
+            if let Json::Object(fields) = item {
+                fields.insert("stats".into(), stats.get(&guid.to_ascii_lowercase()).cloned().unwrap_or(Json::Null));
+            }
+        }
     }
 
     fn item(&self, guid: Option<&str>) -> Option<&Json> {
@@ -362,8 +377,13 @@ fn collect(
         let part = catalogs.item(port["itemGuid"].as_str());
         // A port the game marks `uneditable` is a fixed slot: shown with its factory part, where it has one and
         // the player sees it, and never chosen anew.
-        let fixed = flagged(port, "uneditable");
-        let shown = !fixed || (port["itemGuid"].as_str().is_some() && !flagged(port, "invisible"));
+        // So is the battery port right on a ship: the game data name it without part, kind or size, so there is
+        // nothing to fit there.
+        let bare = ["itemGuid", "minSize", "maxSize"].iter().all(|key| port[*key].is_null())
+            && port["types"].as_array().is_none_or(Vec::is_empty);
+        let built_in = top && bare && kind_of(port, part, top).as_deref() == Some("Battery");
+        let fixed = built_in || flagged(port, "uneditable");
+        let shown = built_in || !fixed || (port["itemGuid"].as_str().is_some() && !flagged(port, "invisible"));
         if shown
             && !port["dockedVehicle"].as_bool().unwrap_or(false)
             && let Some(kind) = kind_of(port, part, top)
@@ -602,7 +622,8 @@ pub fn ships_file(catalogs: &Catalogs) -> Value {
             ("plaetze".to_string(), Value::Array(counts(&sizes))),
             ("slots".to_string(), Value::Array(slots)),
         ];
-        let outside = cargo_outside_grids(catalogs, &ports);
+        // Without a loadout (its record could not be read) nothing says what the ship holds beyond its grids.
+        let outside = catalogs.loadouts.contains_key(guid).then(|| cargo_outside_grids(catalogs, &ports)).flatten();
         let fabricators = fabricator_grids(catalogs, &ports);
         let mut values = catalogs.values.of(ship, flight_controller(catalogs, &ports), outside, fabricators);
         if let Some(kind) = shield_kind(catalogs, &ports) {
@@ -932,6 +953,34 @@ mod tests {
         file
     }
 
+    /// The battery port right on a ship carries nothing to fit it by: it is a fixed slot. A battery port that
+    /// names its kind and size (the one in a radar), and other bare ports, stay choosable.
+    #[test]
+    fn the_bare_battery_port_of_a_ship_is_a_fixed_slot() {
+        let mut catalog = catalog();
+        let ports = catalog["loadouts"][0]["ports"].as_array_mut().expect("the ports of the ship");
+        ports.push(serde_json::json!({"name": "Hardpoint_Battery", "types": [], "flags": [], "ports": []}));
+        ports.push(serde_json::json!({"name": "hardpoint_radar", "types": [], "flags": [], "ports": [
+            {"name": "BatteryPort", "types": [{"type": "Battery", "subTypes": []}], "minSize": 1, "maxSize": 2,
+             "flags": ["invisible"], "ports": []}]}));
+        let mut catalogs = Catalogs::default();
+        catalogs.add(&catalog);
+        let ships = ErkulShips::load(&written(&ships_file(&catalogs), "akku-schiffe.json"));
+        let parts = ErkulParts::load(&written(&parts_file(&catalogs), "akku-teile.json"));
+        let id = ShipId {
+            name: "F7C-M Super Hornet Mk II",
+            maker: "Anvil Aerospace",
+            short: "ANVL_Hornet_F7CM_Mk2",
+            maker_short: "",
+        };
+        let slots = hardpoints(&ships, &parts, id, &Map::new());
+        let of = |path: &str| slots.iter().find(|s| s.path == path).unwrap_or_else(|| panic!("{path}"));
+        let battery = of("Hardpoint_Battery");
+        assert_eq!((battery.kind.as_str(), battery.size, battery.fixed), ("Battery", None, true));
+        assert!(!of("hardpoint_radar/BatteryPort").fixed);
+        assert!(!of("hardpoint_radar").fixed, "another bare port is a slot to fit");
+    }
+
     #[test]
     fn the_slots_of_a_ship_come_from_its_loadout_all_the_way_down_in_the_form_of_the_erkul_file() {
         let mut catalogs = Catalogs::default();
@@ -1170,6 +1219,29 @@ mod tests {
         };
         assert_eq!(cargo("testauxilia"), Some(Value::Float(2.0)));
         assert_eq!(cargo("testbroken"), None, "one grid more than the bench's cannot be read");
+    }
+
+    /// A ship whose loadout was not read states no cargo: nothing says what it holds beyond its grids.
+    #[test]
+    fn a_ship_without_a_loadout_has_no_cargo_value() {
+        let ship = |guid: &str, class: &str| {
+            serde_json::json!({"guid": guid, "className": class, "name": {"en": class}, "playability": "player",
+                "cargoScu": 8.0, "cargoGridsWithIssue": 0})
+        };
+        let mut catalogs = Catalogs::default();
+        catalogs.add(&serde_json::json!({
+            "source": {"build": {"branch": "b", "changeNumber": "1"}},
+            "manufacturers": [], "items": [],
+            "ships": [ship("s1", "TEST_Read"), ship("s2", "TEST_Unread")],
+            "loadouts": [{"entityGuid": "s1", "entityKind": "ship", "issues": [], "ports": []}]
+        }));
+        let file = ships_file(&catalogs);
+        let cargo = |key: &str| {
+            let values = file.get("schiffe").and_then(|ships| ships.get(key)).and_then(|ship| ship.get("werte"));
+            values.and_then(|values| values.get("fracht")).cloned()
+        };
+        assert_eq!(cargo("testread"), Some(Value::Float(8.0)), "an empty loadout is read");
+        assert_eq!(cargo("testunread"), None);
     }
 
     /// The kind of shield of a ship comes from the shield controller in its loadout, also deeper in the tree; a ship

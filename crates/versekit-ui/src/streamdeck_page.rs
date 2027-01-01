@@ -65,7 +65,7 @@ pub struct Report {
     pub plugin_version: Option<String>,
     pub shipped_version: Option<String>,
     /// The connected devices with a profile of their own, as the plugin told: id and name.
-    pub devices: Vec<(String, String, Option<u64>)>,
+    pub devices: Vec<streamdeck::DeckDevice>,
 }
 
 impl Report {
@@ -237,11 +237,16 @@ fn ask(paths: &Paths) -> Option<Report> {
                 .iter()
                 .filter_map(|d| {
                     let text = |key: &str| Some(d.get(key)?.as_str()?.to_string());
-                    let kind = match d.get("art") {
-                        Some(Value::Int(number)) => number.parse().ok(),
+                    let number = |key: &str| match d.get(key) {
+                        Some(Value::Int(number)) => number.parse::<u64>().ok(),
                         _ => None,
                     };
-                    Some((text("id")?, text("name")?, kind))
+                    Some(streamdeck::DeckDevice {
+                        id: text("id")?,
+                        name: text("name")?,
+                        kind: number("art"),
+                        size: number("spalten").zip(number("zeilen")),
+                    })
                 })
                 .collect(),
             _ => Vec::new(),
@@ -498,11 +503,9 @@ impl StreamDeckState {
         let mut names = Vec::new();
         for &base in bases {
             let before = names.len();
-            names.extend(
-                devices.iter().filter(|d| d.2.and_then(streamdeck::profile_base) == Some(base)).map(|d| d.1.clone()),
-            );
+            names.extend(devices.iter().filter(|d| d.base() == Some(base)).map(|d| d.name.clone()));
             if names.len() == before {
-                names.push(tf("sd_s_geraet_art", &[("0", Arg::from(streamdeck::device_label(base)))]));
+                names.push(tf("sd_s_geraet_art", &[("0", Arg::from(shown(streamdeck::device_label(base)).as_str()))]));
             }
         }
         names.join(", ")
@@ -540,15 +543,15 @@ impl StreamDeckState {
         Some((blocks.join("\n\n"), self.old.iter().any(|d| d.bound)))
     }
 
-    /// The kinds of the connected devices.
-    fn connected_kinds(&self) -> Vec<u64> {
-        lock(&self.report).devices.iter().filter_map(|d| d.2).collect()
+    /// The profiles the connected devices get.
+    fn connected_bases(&self) -> Vec<&'static str> {
+        lock(&self.report).devices.iter().filter_map(streamdeck::DeckDevice::base).collect()
     }
 
     fn installed_bases(&self) -> Vec<&'static str> {
         let Some(paths) = &self.paths else { return Vec::new() };
         let profiles = streamdeck::elgato_profiles(&streamdeck::elgato_profile_folders(&paths.host));
-        streamdeck::installed_bases(&self.connected_kinds(), &profiles)
+        streamdeck::installed_bases(&self.connected_bases(), &profiles)
     }
 
     /// The profile files of the installed plugin for these kinds of device; `None` while it does not bring them.
@@ -561,12 +564,8 @@ impl StreamDeckState {
     /// The kinds of the connected decks that have no profile of this edition yet.
     fn missing_bases(&self) -> Vec<&'static str> {
         let installed = self.installed_bases();
-        let mut bases: Vec<&'static str> = self
-            .connected_kinds()
-            .into_iter()
-            .filter_map(streamdeck::profile_base)
-            .filter(|base| !installed.contains(base))
-            .collect();
+        let mut bases: Vec<&'static str> =
+            self.connected_bases().into_iter().filter(|base| !installed.contains(base)).collect();
         bases.sort_unstable();
         bases.dedup();
         bases
@@ -1433,25 +1432,40 @@ struct DeviceTile {
 }
 
 /// The connected devices in the order the plugin told them, then every kind without one. The word is the short name
-/// of the kind; of several connected devices of one kind each carries its own name.
-fn device_tiles(devices: &[(String, String, Option<u64>)]) -> Vec<DeviceTile> {
+/// of the profile (with the size where the player sets it); of several connected devices that get the same one each
+/// carries its own name.
+fn device_tiles(devices: &[streamdeck::DeckDevice]) -> Vec<DeviceTile> {
     let connected: Vec<(&'static str, &str)> =
-        devices.iter().filter_map(|d| Some((d.2.and_then(streamdeck::profile_base)?, d.1.as_str()))).collect();
+        devices.iter().filter_map(|d| Some((d.base()?, d.name.as_str()))).collect();
     let mut tiles: Vec<DeviceTile> = connected
         .iter()
         .map(|&(base, name)| {
             let alone = connected.iter().filter(|other| other.0 == base).count() == 1;
-            let word = if alone { streamdeck::device_label(base) } else { name };
-            DeviceTile { base, word: word.to_string(), device: Some(name.to_string()) }
+            let word = if alone { shown(streamdeck::device_label(base)) } else { name.to_string() };
+            DeviceTile { base, word, device: Some(name.to_string()) }
         })
         .collect();
     tiles.extend(
-        streamdeck::PROFILE_DEVICES
-            .iter()
-            .filter(|(_, base, _)| connected.iter().all(|c| c.0 != *base))
-            .map(|&(_, base, _)| DeviceTile { base, word: streamdeck::device_label(base).to_string(), device: None }),
+        streamdeck::profile_kinds()
+            .filter(|(kind, _)| streamdeck::profile_bases(*kind).all(|base| connected.iter().all(|c| c.0 != base)))
+            .map(|(_, base)| DeviceTile { base, word: shown(streamdeck::kind_label(base)), device: None }),
     );
     tiles
+}
+
+/// A label of a kind of device in the language of the page.
+fn shown(label: &str) -> String {
+    streamdeck::shown_label(label, versekit_core::language::current())
+}
+
+/// What to do while no device of the kind of `base` is there: a virtual deck is created, the phone app is
+/// connected, every other device is plugged in.
+fn missing_hint(base: &str) -> &'static str {
+    match streamdeck::profile_kinds().find(|kind| kind.1 == base).map(|kind| kind.0) {
+        Some(11) => "sd_s_virtuell_fehlt_h",
+        Some(3) => "sd_s_mobil_fehlt_h",
+        _ => "sd_s_geraet_fehlt_h",
+    }
 }
 
 /// The area „Profil installieren“: a small field for every device, the ones without a connected device dashed and
@@ -1469,14 +1483,14 @@ fn profile_fields(ui: &mut Ui, scheme: &Scheme, tiles: &[DeviceTile], copy: bool
         for tile in tiles {
             let reason = match (&tile.device, copy) {
                 (_, true) => Some(t("sd_s_kopie")),
-                (None, false) => Some(t("sd_s_geraet_fehlt_h")),
+                (None, false) => Some(t(missing_hint(tile.base))),
                 (Some(_), false) => None,
             };
             let spoken = match &tile.device {
                 Some(device) => tf("sd_s_profil_installieren_auf", &[("0", Arg::from(device.as_str()))]),
                 None => {
-                    let kind = streamdeck::device_label(tile.base);
-                    let name = tf("sd_s_geraet_art", &[("0", Arg::from(kind))]);
+                    let kind = shown(streamdeck::kind_label(tile.base));
+                    let name = tf("sd_s_geraet_art", &[("0", Arg::from(kind.as_str()))]);
                     tf("sd_s_geraet_fehlt", &[("0", Arg::from(name.as_str()))])
                 }
             };
@@ -2721,17 +2735,18 @@ mod tests {
     /// The page with these devices connected, as the plugin tells them.
     fn page_with(tag: &str, devices: &[(&str, u64)], width: f32) -> egui_kittest::Harness<'static, StreamDeckState> {
         let mut harness = page_on(&profile_paths(tag), egui::vec2(width, 900.0));
-        lock(&harness.state().report).devices = devices
-            .iter()
-            .enumerate()
-            .map(|(n, (name, kind))| (n.to_string(), (*name).to_string(), Some(*kind)))
-            .collect();
+        lock(&harness.state().report).devices =
+            devices.iter().enumerate().map(|(n, (name, kind))| device(&n.to_string(), name, *kind, None)).collect();
         harness.run_steps(3);
         harness
     }
 
+    fn device(id: &str, name: &str, kind: u64, size: Option<(u64, u64)>) -> streamdeck::DeckDevice {
+        streamdeck::DeckDevice { id: id.to_string(), name: name.to_string(), kind: Some(kind), size }
+    }
+
     fn absent(base: &str) -> String {
-        let name = tf("sd_s_geraet_art", &[("0", Arg::from(streamdeck::device_label(base)))]);
+        let name = tf("sd_s_geraet_art", &[("0", Arg::from(shown(streamdeck::kind_label(base)).as_str()))]);
         tf("sd_s_geraet_fehlt", &[("0", Arg::from(name.as_str()))])
     }
 
@@ -2748,7 +2763,7 @@ mod tests {
         let _language = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let mut harness = page_with("tiles-none", &[], 1000.0);
-        for (_, base, _) in streamdeck::PROFILE_DEVICES {
+        for (_, base) in streamdeck::profile_kinds() {
             assert!(harness.get_by_label(&absent(base)).accesskit_node().is_disabled(), "{base}");
             harness.get_by_label(&absent(base)).click();
             harness.run_steps(2);
@@ -2756,6 +2771,53 @@ mod tests {
         assert!(harness.state().message.is_none(), "{:?}", harness.state().message);
         assert!(harness.query_by_label_contains(&t("sd_s_gestrichelt")).is_some());
         versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
+    fn a_missing_virtual_or_mobile_deck_says_how_it_comes_there() {
+        use egui_kittest::kittest::Queryable as _;
+        use versekit_core::language::Choice;
+        let _language = crate::language_lock();
+        for (choice, tag, virtual_word, hints) in [
+            (
+                Choice::De,
+                "hint-de",
+                "Stream Deck Virtuell, nicht verbunden",
+                [
+                    ("Virtual8x4", "„Virtuelles Gerät hinzufügen …“"),
+                    ("Mobile", "„Mobilgerät hinzufügen …“"),
+                    ("MK2", "Schließ das Gerät an"),
+                ],
+            ),
+            (
+                Choice::En,
+                "hint-en",
+                "Stream Deck Virtual, not connected",
+                [
+                    ("Virtual8x4", "“Add Virtual Device…”"),
+                    ("Mobile", "“Add Mobile Device…”"),
+                    ("MK2", "Connect the device"),
+                ],
+            ),
+        ] {
+            versekit_core::language::set_thread_language(choice);
+            for (kind, hint) in hints {
+                let base = format!("VerseKit-StreamDeck-{kind}");
+                let base = streamdeck::profile_kinds().find(|k| k.1 == base).expect("kind").1;
+                let mut harness = page_with(&format!("{tag}-{kind}"), &[], 1000.0);
+                harness.get_by_label(&absent(base)).hover();
+                harness.run_steps(8);
+                assert!(harness.query_by_label_contains(hint).is_some(), "{tag} {kind}: {hint}");
+                if kind == "Virtual8x4" {
+                    assert!(harness.query_by_label(virtual_word).is_some(), "{virtual_word}");
+                }
+            }
+            let size = streamdeck::device_label("VerseKit-StreamDeck-Virtual8x4");
+            let wanted = if choice == Choice::De { "Virtuell 8×4" } else { "Virtual 8×4" };
+            let tiles = device_tiles(&[device("V", "Deck", 11, Some((8, 4)))]);
+            assert_eq!(tiles[0].word, wanted, "{size}");
+        }
+        versekit_core::language::set_thread_language(Choice::Auto);
     }
 
     #[test]
@@ -2769,12 +2831,11 @@ mod tests {
             (rect.min.y.round(), rect.min.x.round())
         };
         let free: Vec<(f32, f32)> = THREE.iter().map(|(name, _)| place(install_on(name))).collect();
-        let locked: Vec<(f32, f32)> = streamdeck::PROFILE_DEVICES
-            .iter()
-            .filter(|(kind, _, _)| ![13, 1].contains(kind))
-            .map(|(_, base, _)| place(absent(base)))
+        let locked: Vec<(f32, f32)> = streamdeck::profile_kinds()
+            .filter(|(kind, _)| ![13, 1].contains(kind))
+            .map(|(_, base)| place(absent(base)))
             .collect();
-        assert_eq!(locked.len(), 5);
+        assert_eq!(locked.len(), 6);
         assert!(free.iter().all(|f| locked.iter().all(|l| f.partial_cmp(l) == Some(std::cmp::Ordering::Less))));
         for base in ["VerseKit-StreamDeck-PlusXL", "VerseKit-StreamDeck-Mini"] {
             assert!(harness.query_by_label(&absent(base)).is_none(), "{base} is connected");
@@ -2790,10 +2851,23 @@ mod tests {
     fn the_word_on_a_field_is_the_short_name_or_the_own_name_of_two_alike() {
         let _language = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-        let devices: Vec<(String, String, Option<u64>)> =
-            THREE.iter().map(|(name, kind)| (name.to_string(), name.to_string(), Some(*kind))).collect();
-        let words: Vec<String> = device_tiles(&devices).into_iter().map(|tile| tile.word).collect();
-        assert_eq!(words, ["+ XL", "Mini links", "Mini rechts", "MK.2", "XL", "Mobile", "+", "Neo"]);
+        let words = |devices: &[streamdeck::DeckDevice]| -> Vec<String> {
+            device_tiles(devices).into_iter().map(|tile| tile.word).collect()
+        };
+        let three: Vec<streamdeck::DeckDevice> =
+            THREE.iter().map(|(name, kind)| device(name, name, *kind, None)).collect();
+        assert_eq!(
+            words(&three),
+            ["+ XL", "Mini links", "Mini rechts", "MK.2", "XL", "Mobile", "+", "Neo", "Virtuell"]
+        );
+        // Two decks of one kind in two sizes get two profiles: each field names its size, and the kind stands once.
+        let sizes = [device("a", "Handy", 3, Some((3, 2))), device("b", "Tablet", 3, Some((8, 4)))];
+        assert_eq!(words(&sizes), ["Mobile 3×2", "Mobile", "MK.2", "Mini", "XL", "+", "Neo", "+ XL", "Virtuell"]);
+        // A small one alone: its kind does not stand locked besides.
+        let small = [device("a", "Handy", 3, Some((3, 2)))];
+        assert_eq!(words(&small), ["Mobile 3×2", "MK.2", "Mini", "XL", "+", "Neo", "+ XL", "Virtuell"]);
+        let tiles = device_tiles(&[device("v", "Rand", 11, Some((5, 4)))]);
+        assert_eq!((tiles[0].base, tiles[0].word.as_str()), ("VerseKit-StreamDeck-Virtual5x3", "Virtuell 5×3"));
         versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
     }
 
@@ -2809,10 +2883,9 @@ mod tests {
                 let tiles: Vec<egui::Rect> = [install_on("Deck am Tisch"), install_on("Mini links")]
                     .into_iter()
                     .chain(
-                        streamdeck::PROFILE_DEVICES
-                            .iter()
-                            .filter(|(kind, _, _)| ![13, 1].contains(kind))
-                            .map(|(_, base, _)| absent(base)),
+                        streamdeck::profile_kinds()
+                            .filter(|(kind, _)| ![13, 1].contains(kind))
+                            .map(|(_, base)| absent(base)),
                     )
                     .map(|label| harness.get_by_label(&label).rect())
                     .collect();

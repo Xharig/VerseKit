@@ -38,11 +38,9 @@ pub const CONTRACTS_FILE: &str = "contracts.json";
 /// search.
 pub const LOCATIONS_FILE: &str = "locations.json";
 
-/// The files of an extract with the p4kx catalogs of the faction reputation records and of the reputation records.
-pub const REPUTATION_FILES: [(&str, &str); 2] = [
-    ("factions.json", "libs/foundry/records/factions/factionreputation/"),
-    ("reputation.json", "libs/foundry/records/reputation/"),
-];
+/// The files of an extract the readers of the faction reputations and of the scales take. Both get the one catalog
+/// that holds them.
+pub const REPUTATION_FILES: [&str; 2] = ["factions.json", "reputation.json"];
 
 /// The keys every contract entry of the extract in `folder` shows ([`versekit_gamedata::Catalog::shown_keys`]),
 /// read from its DataForge with its English texts.
@@ -112,9 +110,9 @@ pub fn run(channel: &str, out: &str) -> Result<(), String> {
     std::fs::write(out.join(CONTRACTS_FILE), &contracts).map_err(|e| e.to_string())?;
     let locations = game.location_catalog().map_err(|e| e.to_string())?;
     std::fs::write(out.join(LOCATIONS_FILE), &locations).map_err(|e| e.to_string())?;
-    for (file, filter) in REPUTATION_FILES {
-        let bytes = game.catalog_of(filter).map_err(|e| e.to_string())?;
-        std::fs::write(out.join(file), &bytes).map_err(|e| e.to_string())?;
+    let reputation = game.reputation_catalog().map_err(|e| e.to_string())?;
+    for file in REPUTATION_FILES {
+        std::fs::write(out.join(file), &reputation).map_err(|e| e.to_string())?;
     }
     let build = game.scmdb_build().unwrap_or_default();
     std::fs::write(out.join("build.txt"), format!("{build}\n{}\n", game.version().unwrap_or_default()))

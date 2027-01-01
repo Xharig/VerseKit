@@ -34,18 +34,19 @@ pub const CACHE_FILE: &str = "auftragsruf.json";
 /// tiers of every title (`stufen`), from 5 with the ranks nobody can reach any more (`rang_weg`), from 6 with the
 /// enemies of every title (`gegner`), from 7 with the reputation scales (`leitern`) and the contracts without a personal
 /// cooldown (`ohne_warte`), from 8 with the names of the scales (`leiternamen`), from 9 with the places the contracts
-/// are taken at (`annahme`); a table of format 1 counts as empty, one of format 2 to 8 counts until the catalog is
-/// built anew ([`behind_file`]).
+/// are taken at (`annahme`); a table of format 1 or of a higher format than this one counts as empty, one of format 2
+/// to 8 counts until the catalog is built anew ([`behind_file`]).
 pub const FORMAT: i64 = 9;
 /// The oldest format that is still read.
 const OLDEST_FORMAT: i64 = 2;
 
-/// Whether the table at `file` is one this version still reads but an older one wrote ([`FORMAT`]): the catalog that
-/// writes it is built anew. False for a missing or unreadable file and for one counted as empty.
+/// Whether the table at `file` was written in another format than [`FORMAT`], by an older version whose table is still
+/// read or by a newer one whose table is not: the catalog that writes it is built anew. False for a missing or
+/// unreadable file and for one of a format older than the oldest read.
 pub fn behind_file(file: &str) -> bool {
     let Ok(data) = jsonio::read_json(file) else { return false };
     match data.get("format") {
-        Some(Value::Int(text)) => text.parse::<i64>().is_ok_and(|format| (OLDEST_FORMAT..FORMAT).contains(&format)),
+        Some(Value::Int(text)) => text.parse::<i64>().is_ok_and(|format| format >= OLDEST_FORMAT && format != FORMAT),
         _ => false,
     }
 }
@@ -607,10 +608,10 @@ mod tests {
         assert_eq!(tiers_text(&table, "none"), "");
     }
 
-    /// A table of format 2 or 3 is read but counts as behind; one of this format, a missing one, one counted as
-    /// empty and a broken one do not.
+    /// A table of an older format that is still read and one of a newer format count as behind; one of this format, a
+    /// missing one, one older than the oldest read and a broken one do not.
     #[test]
-    fn a_table_of_an_older_format_counts_as_behind() {
+    fn a_table_of_another_format_counts_as_behind() {
         let dir = std::env::temp_dir().join(format!("versekit-ruf-format-{}", crate::testdir::run_tag()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(CACHE_FILE);
@@ -620,6 +621,7 @@ mod tests {
             behind_file(&file_text)
         };
         assert!(with("2") && with("3") && with("4") && with("5") && with("6") && with("7") && with("8"));
+        assert!(with(&(FORMAT + 1).to_string()), "written by a newer version");
         assert!(!with(&FORMAT.to_string()));
         assert!(!with("1"), "counted as empty");
         std::fs::write(&file, "{kaputt").unwrap();

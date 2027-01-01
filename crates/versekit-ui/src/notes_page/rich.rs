@@ -19,18 +19,20 @@
 //! above the field (bold, italic, underlined, struck through, bulleted and
 //! numbered list, table) that act on the marked text, Ctrl+B / Ctrl+I /
 //! Ctrl+U, and the text drawn in its look at once. The field holds the plain
-//! text only; no sign of the look is ever typed into it (the cells of a table
-//! are parted by tabs, which show as room between its columns).
+//! text only (the cells of a table are parted by tabs, which show as room
+//! between its columns). Signs of Markdown that are typed or pasted turn into
+//! the look ([`markdown`]); Ctrl+Z right after it brings the signs back.
 
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
 
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use egui::util::undoer::Undoer;
 use egui::{Align2, Color32, CursorIcon, FontId, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::memo::format::{self, BOLD, Formatting, ITALIC, LineKind, STRIKE, UNDERLINE};
-use versekit_core::memo::table;
+use versekit_core::memo::{Memo, markdown, table};
 use versekit_core::theme::{IconTint, Scheme};
 
 use crate::color;
@@ -101,6 +103,31 @@ pub(crate) struct Caret {
     pub selection: Range<usize>,
     /// Styles chosen with nothing marked: the next letters typed get them.
     pub pending: Option<u8>,
+    /// The signs that turned into the look, the latest last, so that Ctrl+Z takes back just that.
+    turned: Vec<Turned>,
+}
+
+/// The undo steps of a field.
+type Steps = Undoer<(CCursorRange, String)>;
+
+/// The most turned signs that are kept to be taken back.
+const MAX_TURNED: usize = 20;
+
+/// Signs that turned into the look: the memo with the signs, and as it stood after it.
+#[derive(Clone)]
+struct Turned {
+    text: String,
+    look: Formatting,
+    cursor: usize,
+    /// The undo steps of the field up to the text with the signs.
+    steps: Steps,
+    after: (String, Formatting),
+}
+
+impl std::fmt::Debug for Turned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Turned").field("text", &self.text).field("after", &self.after).finish_non_exhaustive()
+    }
 }
 
 impl Caret {
@@ -331,6 +358,118 @@ pub(crate) fn restore_selection(ctx: &egui::Context, id: egui::Id, selection: &R
     state.cursor.set_char_range(Some(range));
     state.store(ctx, id);
     ctx.memory_mut(|memory| memory.request_focus(id));
+}
+
+fn cursor_at(at: usize) -> CCursorRange {
+    CCursorRange::one(CCursor::new(at))
+}
+
+/// Turns the memo with its signs (`signs`, the cursor at `cursor`) into `done`. The field `id` gets both as undo
+/// steps of their own, so that Ctrl+Z goes from what is typed later to `done`, and from there to the signs.
+fn turn(
+    ctx: &egui::Context,
+    id: egui::Id,
+    memo: &mut Memo,
+    caret: &mut Caret,
+    signs: (String, Formatting, usize),
+    done: markdown::Converted,
+    now: i64,
+) {
+    let (text, look, cursor) = signs;
+    let state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    let mut steps = state.undoer();
+    steps.add_undo(&(cursor_at(cursor), text.clone()));
+    set_steps(ctx, id, {
+        let mut on = steps.clone();
+        on.add_undo(&(cursor_at(done.cursor), done.text.clone()));
+        on
+    });
+    if caret.turned.len() == MAX_TURNED {
+        caret.turned.remove(0);
+    }
+    caret.turned.push(Turned { text, look, cursor, steps, after: (done.text.clone(), done.look.clone()) });
+    memo.rebuild(done.text, done.look, now);
+    caret.selection = done.cursor..done.cursor;
+    caret.pending = done.typing;
+    restore_selection(ctx, id, &caret.selection);
+    ctx.request_repaint();
+}
+
+fn set_steps(ctx: &egui::Context, id: egui::Id, steps: Steps) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    state.set_undoer(steps);
+    state.store(ctx, id);
+}
+
+/// Ctrl+Z while the memo stands as signs left it that turned into the look: the memo with the signs again. Taken from
+/// the keys before the field sees them; anywhere else the field undoes what was typed.
+pub(crate) fn take_back_signs(ui: &Ui, id: egui::Id, memo: &Memo, caret: &mut Caret) -> Option<Outcome> {
+    let last = caret.turned.last()?;
+    if last.after.0 != memo.text || last.after.1 != memo.look || ui.input(|input| input.modifiers.shift) {
+        return None;
+    }
+    if !ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Z)) {
+        return None;
+    }
+    let turned = caret.turned.pop()?;
+    set_steps(ui.ctx(), id, turned.steps);
+    caret.pending = None;
+    Some(Outcome::Rebuilt(turned.text, turned.look, turned.cursor))
+}
+
+/// Pastes a text with Markdown in its look instead of its signs, taken from the events before the field sees them;
+/// true where it did. Any other text is left to the field.
+pub(crate) fn paste_markdown(ui: &Ui, id: egui::Id, memo: &mut Memo, caret: &mut Caret, now: i64) -> bool {
+    let types = |event: &egui::Event| matches!(event, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. });
+    let pasted = ui.input(|input| {
+        let at = input.events.iter().position(|event| matches!(event, egui::Event::Paste(_)))?;
+        // What is typed in the same frame before it moves the cursor: then the field pastes it.
+        if input.events[..at].iter().any(types) {
+            return None;
+        }
+        match &input.events[at] {
+            egui::Event::Paste(text) => Some((at, text.replace("\r\n", "\n"))),
+            _ => None,
+        }
+    });
+    let Some((at, pasted)) = pasted else { return false };
+    let gone = caret.selection.clone();
+    let Some(done) = markdown::paste(&memo.text, &memo.look, gone.clone(), &pasted) else { return false };
+    ui.input_mut(|input| input.events.remove(at));
+    // The memo as the field would have pasted it, to be brought back by Ctrl+Z.
+    let letters: Vec<char> = memo.text.chars().collect();
+    let text: String = letters[..gone.start]
+        .iter()
+        .copied()
+        .chain(pasted.chars())
+        .chain(letters[gone.end..].iter().copied())
+        .collect();
+    let cursor = gone.start + pasted.chars().count();
+    let mut look = memo.look.clone();
+    look.follow_edit(&memo.text, &text, Some(cursor), None);
+    let mut steps = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default().undoer();
+    let marked = CCursorRange::two(CCursor::new(gone.start), CCursor::new(gone.end));
+    steps.add_undo(&(marked, memo.text.clone()));
+    set_steps(ui.ctx(), id, steps);
+    turn(ui.ctx(), id, memo, caret, (text, look, cursor), done, now);
+    true
+}
+
+/// Turns the signs into the look that the letters typed in this frame finished; true where it did. `cursor` is where
+/// the cursor stands after them.
+pub(crate) fn turn_typed(ui: &Ui, id: egui::Id, memo: &mut Memo, caret: &mut Caret, cursor: usize, now: i64) -> bool {
+    let typed: usize = ui.input(|input| {
+        let letters = |event: &egui::Event| match event {
+            egui::Event::Text(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => text.chars().count(),
+            egui::Event::Key { key: Key::Enter, pressed: true, .. } => 1,
+            _ => 0,
+        };
+        input.events.iter().map(letters).sum()
+    });
+    let Some(done) = markdown::typed(&memo.text, &memo.look, cursor, typed) else { return false };
+    let signs = (memo.text.clone(), memo.look.clone(), cursor);
+    turn(ui.ctx(), id, memo, caret, signs, done, now);
+    true
 }
 
 /// The fonts and colours of the field.

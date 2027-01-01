@@ -107,10 +107,14 @@ const PAGES: [([&str; 2], &str); 3] =
     [(["Flug", "Flight"], "flug"), (["Bergbau", "Mining"], "bergbau"), (["Körper", "Body"], "koerper")];
 
 /// The name of the page drawn for `device`. Decks of up to eight keys have the mining keys on the second part of the
-/// mining page; its first part holds the same readings as the flight page.
+/// mining page (the Mini, which chooses its pages, writes its number in brackets); its first part holds the readings.
 fn page_name(device: &Device, names: [&str; 2], word: &str, lang: Lang) -> String {
     let name = names[usize::from(lang == Lang::En)];
-    if word == "bergbau" && device.columns * device.rows <= 8 { format!("{name} 2") } else { name.to_string() }
+    match (word == "bergbau" && device.columns * device.rows <= 8, device.short) {
+        (true, "mini") => format!("{name} (2)"),
+        (true, _) => format!("{name} 2"),
+        _ => name.to_string(),
+    }
 }
 
 fn size_words(device: &Device, lang: Lang) -> String {
@@ -540,6 +544,119 @@ fn deck_pictures() {
     }
 }
 
+/// Every page of the profile `bytes` of a deck of `columns` by `rows` keys, sixteen to a sheet, each with its number
+/// and name.
+fn page_sheets(lang: Lang, bytes: &[u8], columns: u32, rows: u32) -> Vec<Pixmap> {
+    let device = Device { file: "", short: "", name: ["", ""], columns, rows, dials: 0 };
+    let (side, space, label) = (112, 40, 44);
+    let (_, _, width, height, _) = measures(&device, side);
+    let mut plugin = plugin_for(lang, bytes);
+    let pages = pages_of(bytes);
+    let mut sheets = Vec::new();
+    for (part, shown) in pages.chunks(16).enumerate() {
+        let lines = shown.len().div_ceil(4) as u32;
+        let mut sheet =
+            Pixmap::new(4 * (width + space) + space, lines * (height + label + space) + space).expect("sheet");
+        sheet.fill(tiny_skia::Color::from_rgba8(0x0f, 0x11, 0x15, 255));
+        for (at, page) in shown.iter().enumerate() {
+            let x = space + (at as u32 % 4) * (width + space);
+            let y = space + (at as u32 / 4) * (height + label + space);
+            let title = format!("{} · {}", part * 16 + at, page.name);
+            paint::line_at(&mut sheet, &title, 30.0, (x + width / 2) as f32, (y + 22) as f32, colour("#9ce430"));
+            draw_deck(&mut sheet, &mut plugin, bytes, &device, page, (x, y + label), side);
+        }
+        sheets.push(sheet);
+    }
+    sheets
+}
+
+/// `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck choosing_pictures -- --ignored` writes
+/// `wahl-<number>-<page>-<de|en>.png`, every page of the XL in both languages, and `bogen-<size>-<part>-<de|en>.png`,
+/// every page of the smaller decks.
+#[test]
+#[ignore = "writes pictures into the folder of VERSEKIT_DECK_BILDER"]
+fn choosing_pictures() {
+    let Ok(target) = std::env::var("VERSEKIT_DECK_BILDER") else { return };
+    let target = std::path::PathBuf::from(target);
+    std::fs::create_dir_all(&target).expect("folder");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let device = DEVICES.iter().find(|d| d.file == "VerseKit-StreamDeck-XL").expect("XL");
+    for (lang, word) in [(Lang::De, "de"), (Lang::En, "en")] {
+        let name = format!("VerseKit-StreamDeck-XL-{}.streamDeckProfile", word.to_uppercase());
+        let bytes = std::fs::read(folder.join(name)).expect("profile");
+        for (number, page) in pages_of(&bytes).iter().enumerate() {
+            let picture = deck_picture(device, lang, &page.name, &bytes).unwrap_or_else(|| panic!("{}", page.name));
+            let slug: String = page.name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+            save_wide(&picture, &target.join(format!("wahl-{:02}-{slug}-{word}.png", number + 1)));
+        }
+        for (end, columns, rows) in [("MK2", 5, 3), ("Mobile3x4", 3, 4), ("Mini", 3, 2)] {
+            let name = format!("VerseKit-StreamDeck-{end}-{}.streamDeckProfile", word.to_uppercase());
+            let bytes = std::fs::read(folder.join(name)).expect("profile");
+            for (part, sheet) in page_sheets(lang, &bytes, columns, rows).iter().enumerate() {
+                sheet.save_png(target.join(format!("bogen-{end}-{}-{word}.png", part + 1))).expect("write");
+            }
+        }
+    }
+}
+
+/// The sizes the player sets on the virtual deck and in the app Stream Deck Mobile: columns and rows.
+const SIZES: [(u32, u32); 4] = [(8, 4), (5, 3), (3, 4), (3, 2)];
+
+/// The flight page of the virtual deck in every size, keys of one size, two decks in a row, each named with its size.
+/// The profiles of the app Mobile carry the same flight page.
+fn sizes_sheet(lang: Lang, folder: &std::path::Path) -> Pixmap {
+    let side = 112;
+    let (space, label) = (56, 76);
+    let devices: Vec<(Device, Vec<u8>)> = SIZES
+        .iter()
+        .map(|&(columns, rows)| {
+            let word = if lang == Lang::En { "EN" } else { "DE" };
+            let name = format!("VerseKit-StreamDeck-Virtual{columns}x{rows}-{word}.streamDeckProfile");
+            let bytes = std::fs::read(folder.join(name)).expect("profile");
+            (Device { file: "", short: "", name: ["", ""], columns, rows, dials: 0 }, bytes)
+        })
+        .collect();
+    let line_width = |line: &[(Device, Vec<u8>)]| {
+        line.iter().map(|(d, _)| measures(d, side).2).sum::<u32>() + space * (line.len() as u32 - 1)
+    };
+    let line_height = |line: &[(Device, Vec<u8>)]| line.iter().map(|(d, _)| measures(d, side).3).max().unwrap_or(0);
+    let width = devices.chunks(2).map(line_width).max().unwrap_or(0) + 2 * space;
+    let height = devices.chunks(2).map(|l| line_height(l) + label + space).sum::<u32>() + space;
+    let mut sheet = Pixmap::new(width, height).expect("sheet");
+    sheet.fill(tiny_skia::Color::from_rgba8(0x0f, 0x11, 0x15, 255));
+    let en = usize::from(lang == Lang::En);
+    let mut top = space;
+    for line in devices.chunks(2) {
+        let mut left = (width - line_width(line)) / 2;
+        for (device, bytes) in line {
+            let pages = pages_of(bytes);
+            let page = pages.iter().find(|p| p.name == PAGES[0].0[en]).expect("flight page");
+            let mut plugin = plugin_for(lang, bytes);
+            let (_, _, w, h, _) = measures(device, side);
+            draw_deck(&mut sheet, &mut plugin, bytes, device, page, (left, top), side);
+            let text = format!("{} x {} · {}", device.columns, device.rows, size_words(device, lang));
+            paint::line_at(&mut sheet, &text, 40.0, (left + w / 2) as f32, (top + h + 42) as f32, colour("#9ce430"));
+            left += w + space;
+        }
+        top += line_height(line) + label + space;
+    }
+    sheet
+}
+
+/// `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck deck_sizes_sheet -- --ignored` writes
+/// `deck-groessen-<de|en>.png`.
+#[test]
+#[ignore = "writes a picture into the folder of VERSEKIT_DECK_BILDER"]
+fn deck_sizes_sheet() {
+    let Ok(target) = std::env::var("VERSEKIT_DECK_BILDER") else { return };
+    let target = std::path::PathBuf::from(target);
+    std::fs::create_dir_all(&target).expect("folder");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for (lang, word) in [(Lang::De, "de"), (Lang::En, "en")] {
+        sizes_sheet(lang, &folder).save_png(target.join(format!("deck-groessen-{word}.png"))).expect("write");
+    }
+}
+
 /// `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck plus_xl_sheet -- --ignored` writes
 /// `bogen-plusxl-<de|en>.png`: every page of the profile of the + XL as the plugin draws it, two decks in a row.
 #[test]
@@ -575,11 +692,12 @@ fn plus_xl_sheet() {
     }
 }
 
-/// Every device of the shipped profiles has a picture, and each of them has the pages shown.
+/// Every device of the shipped profiles has a picture, and each of them has the pages shown. The further sizes of a
+/// deck whose size the player sets are the pages of these devices and have none.
 #[test]
 fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
-    for (kind, base, _) in PROFILE_DEVICES {
+    for (kind, base) in streamdeck::profile_kinds().filter(|(kind, _)| *kind != 11) {
         let device = DEVICES.iter().find(|d| d.file == base).unwrap_or_else(|| panic!("no picture for {kind} {base}"));
         for word in ["DE", "EN"] {
             let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
@@ -687,4 +805,197 @@ fn the_four_dials_with_tabs_stand_on_a_page_of_the_plus_xl_reached_from_info_and
             "{word}: the model of the Stream Deck +"
         );
     }
+}
+
+/// The text and the dots of a drawing, without everything else.
+fn writing_of(svg: &str) -> String {
+    let mut plain = svg.to_string();
+    while let Some(at) = plain.find("<g ") {
+        let end = at + plain[at..].find("</g>").expect("closed") + 4;
+        plain.replace_range(at..end, "");
+    }
+    let svg = plain.as_str();
+    let mut out = String::from(r#"<svg viewBox="0 0 144 144">"#);
+    for (open, close) in [("<text", "</text>"), ("<circle", "/>")] {
+        for (at, _) in svg.match_indices(open) {
+            let end = svg[at..].find(close).expect("closed") + close.len();
+            out.push_str(&svg[at..at + end]);
+        }
+    }
+    out + "</svg>"
+}
+
+/// Names a key writes the same in both languages: terms of the game, names and words common to both.
+const SAME_IN_BOTH: &str = "3rd Person|ATC|ATC Cargo|Advanced HUD|Aim Mode|Alt Reload|Atmo|Boost|Brake Boost|Command|\
+    Commlink|Cooler|Cooler +|Cooler −|CrimeStat|Cruise|Decoupled|Disintegrate|Docking|ESP|Eject|Emotes|Emotes 2|\
+    Exec-Hangar|Exit Seat|FOIP|FOIP Cam|FPS|Flares|Flares +|Flight Ready|Fracture|Freelook|G-Safe|Gadget|Gimbal|\
+    GitHub|Grav Comp|Guns|Gyro|Hail|Handle|Hangar|Headtracking|Hunger|IFCS|IFCS Core|Jetpack|Jettison|Jump|\
+    Landing Assist|Laser|Laser +|Laser −|Lead/Lag|Limiter|Lock Rotation|Magnify|Modifier|No Assist|Noise|Op-Mode|\
+    Overlay|Pilot|Ping|Pip Fade|Pips|Power|Power Thruster|Prox|Prox Assist|Proximity|Q-Drive|Quantum|Radar|Recenter|\
+    Refuel|Remote Turret|Remote Turret +|Remote Turret −|Repool|Scan!|Scanner|Screenshot|Self-Destruct|Server|\
+    Sidearm|Single Pip|Spacing|Stability|Staggered|Temp|Thruster|Thruster +|Thruster −|Transform|V/H +|V/H −|VR|\
+    VR Recenter|VR Theater|VTOL|VerseKit|Version|Vitals|Wind Comp|mobiGlas";
+
+/// On the English profiles with selection pages no key writes a German name.
+#[test]
+fn the_keys_of_the_english_profiles_write_english_names() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let allowed: std::collections::HashSet<&str> = SAME_IN_BOTH.split('|').map(str::trim).collect();
+    let names = |base: &str, word: &str, english: bool| {
+        let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
+        crate::draft::set_english(english);
+        let mut all = std::collections::BTreeSet::new();
+        for page in pages_of(&bytes) {
+            for (_, action) in &page.keys {
+                for field in ["name", "unter"] {
+                    if let Some(name) = action["Settings"][field].as_str() {
+                        all.insert(crate::draft::nm(name));
+                    }
+                }
+            }
+        }
+        crate::draft::set_english(false);
+        all
+    };
+    for end in ["XL", "Mobile", "Virtual8x4", "MK2", "Mini", "Virtual3x4"] {
+        let base = &format!("VerseKit-StreamDeck-{end}");
+        let (german, english) = (names(base, "DE", false), names(base, "EN", true));
+        assert!(english.len() > 100, "{}", english.len());
+        let left: Vec<&String> = german.intersection(&english).filter(|n| !allowed.contains(n.as_str())).collect();
+        assert!(left.is_empty(), "{base}: {left:?}");
+    }
+}
+
+/// Whether two lines of writing of a key touch: a pixel inked by both, with one pixel of room around each.
+fn lines_touch(writing: &str) -> bool {
+    let inks: Vec<Vec<bool>> = writing
+        .match_indices("<text")
+        .map(|(at, _)| {
+            let end = at + writing[at..].find("</text>").expect("closed") + 7;
+            let line = format!(r#"<svg viewBox="0 0 144 144">{}</svg>"#, &writing[at..end]);
+            let picture = crate::draft::render(&line, 144, 144).expect("picture");
+            let ink: Vec<bool> = picture.pixels().iter().map(|p| p.alpha() > 90).collect();
+            (0..ink.len())
+                .map(|n| {
+                    let (x, y) = (n % 144, n / 144);
+                    (y.saturating_sub(1)..=(y + 1).min(143))
+                        .any(|b| (x.saturating_sub(1)..=(x + 1).min(143)).any(|a| ink[b * 144 + a]))
+                })
+                .collect()
+        })
+        .collect();
+    inks.iter().enumerate().any(|(i, a)| inks[i + 1..].iter().any(|b| a.iter().zip(b).any(|(a, b)| *a && *b)))
+}
+
+#[test]
+fn writing_on_writing_is_seen_as_touching() {
+    let two = |y: u32| {
+        format!(
+            r##"<svg viewBox="0 0 144 144"><text x="72" y="80" font-size="40" fill="#fff" text-anchor="middle" font-family="LatoB">1.013</text><text x="72" y="{y}" font-size="19" fill="#fff" text-anchor="middle" font-family="LatoB">hPa</text></svg>"##
+        )
+    };
+    assert!(lines_touch(&two(90)));
+    assert!(!lines_touch(&two(112)));
+}
+
+/// Whether writing or dots reach past the frame of a key, where they are cut off.
+fn cut_off(writing: &str) -> bool {
+    // Drawn on a wider ground, so that ink past the key shows as well.
+    let wide = writing.replacen(r#"viewBox="0 0 144 144""#, r#"viewBox="-72 0 288 144""#, 1);
+    let picture = crate::draft::render(&wide, 288, 144).expect("picture");
+    picture.pixels().iter().enumerate().any(|(n, pixel)| {
+        let (x, y) = (n % 288, n / 288);
+        pixel.alpha() > 40 && !((81..207).contains(&x) && (9..135).contains(&y))
+    })
+}
+
+#[test]
+fn writing_past_the_frame_is_seen_as_cut_off() {
+    let text = |x: u32, word: &str| {
+        format!(
+            r##"<svg viewBox="0 0 144 144"><text x="{x}" y="80" font-size="23" fill="#fff" text-anchor="middle" font-family="LatoB">{word}</text></svg>"##
+        )
+    };
+    assert!(!cut_off(&text(72, "Fahrwerk")));
+    assert!(cut_off(&text(72, "Fahrwerk und Landestützen")));
+    assert!(cut_off(&text(20, "Fahrwerk")));
+}
+
+/// On every key of every page of the profiles with selection pages, in both languages, no writing and no dot reaches
+/// into the two corners where the brackets stand or past the frame of the key, none is shortened, and no writing is
+/// smaller than [`crate::draft::SMALLEST`].
+#[test]
+fn writing_and_dots_stay_clear_of_the_brackets_and_stay_large() {
+    use crate::paint::value_key as draw;
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let ctx = crate::draft::Ctx::default();
+    let mut bad = std::collections::BTreeSet::new();
+    let mut seen = 0;
+    let bases = [
+        "XL",
+        "Mobile",
+        "Virtual8x4",
+        "MK2",
+        "Mini",
+        "Mobile5x3",
+        "Mobile3x4",
+        "Mobile3x2",
+        "Virtual5x3",
+        "Virtual3x4",
+        "Virtual3x2",
+    ];
+    for base in bases.map(|end| format!("VerseKit-StreamDeck-{end}")) {
+        for (lang, word) in [(Lang::De, "DE"), (Lang::En, "EN")] {
+            let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
+            let mut plugin = plugin_for(lang, &bytes);
+            for page in pages_of(&bytes) {
+                for (place, action) in &page.keys {
+                    let context = "K";
+                    plugin.on_event(
+                        &json!({"event": "willAppear", "action": action["UUID"], "context": context, "device": "D",
+                                "payload": {"settings": action["Settings"], "controller": "Keypad"}}),
+                        &mut super::tests::FakeVerse::new(),
+                    );
+                    plugin.prepare_drawing(context);
+                    let svg = plugin.face_of(context).map(|face| match face {
+                        new_keys::KeyFace::Value(look) => draw::value_svg(&look, &ctx),
+                        new_keys::KeyFace::Lamp(look) => draw::lamp_svg(&look, &ctx),
+                        new_keys::KeyFace::Switch(look) => draw::switch_svg(&look, &ctx),
+                        new_keys::KeyFace::Side(look) => draw::side_svg(&look, &ctx),
+                        new_keys::KeyFace::Action(look) => draw::action_svg(&look, &ctx),
+                        new_keys::KeyFace::Quantum(look) => draw::quantum_svg(&look, &ctx),
+                    });
+                    plugin.keys.remove(context);
+                    let Some(svg) = svg else { continue };
+                    seen += 1;
+                    let writing = writing_of(&svg);
+                    if lines_touch(&writing) {
+                        bad.insert(format!("{word} {} {place:?}: lines touch {writing}", page.name));
+                    }
+                    if writing.contains('…') || cut_off(&writing) {
+                        bad.insert(format!("{word} {} {place:?}: cut off {writing}", page.name));
+                    }
+                    for (at, _) in writing.match_indices(r#"font-size=""#) {
+                        let size: f64 = writing[at + 11..].split('"').next().expect("size").parse().expect("number");
+                        if size < crate::draft::SMALLEST - 0.05 {
+                            bad.insert(format!("{word} {} {place:?}: size {size:.1} {writing}", page.name));
+                        }
+                    }
+                    if !svg.contains("M8 30V20") {
+                        continue;
+                    }
+                    let picture = crate::draft::render(&writing, 144, 144).expect("picture");
+                    let inked = picture.pixels().iter().enumerate().any(|(n, pixel)| {
+                        let (x, y) = (n % 144, n / 144);
+                        pixel.alpha() > 40 && ((x >= 111 && y >= 111) || (x < 19 && y < 23))
+                    });
+                    if inked {
+                        bad.insert(format!("{word} {} {place:?}: in a corner {writing}", page.name));
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 2000, "{seen}");
+    assert!(bad.is_empty(), "{} keys: {:#?}", bad.len(), bad.iter().take(25).collect::<Vec<_>>());
 }

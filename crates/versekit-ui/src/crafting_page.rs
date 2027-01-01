@@ -43,6 +43,7 @@ use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::accesskit::Role;
 use egui::{RichText, Ui, WidgetInfo};
+use versekit_core::blueprints;
 use versekit_core::catalog_cache::CatalogCache;
 use versekit_core::erkul_slots::{self, ErkulData, FitAnswer};
 use versekit_core::fabricator::{self, Names, Place};
@@ -320,6 +321,8 @@ pub struct CraftingState {
     prices_job: Option<std::sync::mpsc::Receiver<bool>>,
     /// The keys of the blueprints that have a recipe here, for the blueprint list.
     craftable: Arc<HashSet<String>>,
+    /// The makers of the craftable items ([`CraftBook::makers`]).
+    makers: Arc<HashMap<String, String>>,
     /// How far the content of the scrolling parts sticks out of them to the right (0 = nothing cut off).
     list_overflow: f32,
     /// The cheapest shop of the chosen item.
@@ -383,6 +386,7 @@ fn sample_values() -> GameValues {
             ..SlotOption::default()
         }],
         modifiers,
+        positions: Vec::new(),
     };
     for (guid, name, maker, kind, tag, material) in [
         ("a", "Frostline", "Aegis Dynamics", "Cooler", "BP_CRAFT_COOL_AEGS_S02_Frostline", "Iron"),
@@ -469,6 +473,7 @@ impl CraftingState {
             scroll_to: None,
             prices_job: None,
             craftable: Arc::default(),
+            makers: Arc::default(),
             list_overflow: 0.0,
             shop: crate::crafting_shop::ShopLine::new(None),
             retry: None,
@@ -484,6 +489,11 @@ impl CraftingState {
     /// The keys of the blueprints that have a recipe here.
     pub fn craftable(&self) -> Arc<HashSet<String>> {
         self.craftable.clone()
+    }
+
+    /// The makers of the craftable items by the key of their blueprint.
+    pub fn makers(&self) -> Arc<HashMap<String, String>> {
+        self.makers.clone()
     }
 
     /// With own data: the values read last, the stock, the notes and the
@@ -680,7 +690,7 @@ impl CraftingState {
                     .filter_map(|(index, item)| {
                         let blueprint = by_key.get(name_key(&item.basis).as_str())?;
                         let slots = table.takes(&blueprint.kind, blueprint.size);
-                        let maker = blueprint.maker.as_deref();
+                        let maker = blueprints::maker(blueprint, &self.makers);
                         let allowed = erkul_slots::maker_allows(&blueprint.kind, maker, &blueprint.name, entry);
                         (slots > 0 && allowed).then_some((index, slots))
                     })
@@ -704,6 +714,7 @@ impl CraftingState {
         (self.specs, self.sizes) =
             self.paths.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |paths| spec_lines(&self.book, paths));
         self.craftable = Arc::new(self.book.items.iter().map(|item| name_key(&item.basis)).collect());
+        self.makers = Arc::new(self.book.makers());
         let mut data = StockData::default();
         data.add_recipe_materials(craft_book::material_lines(&values));
         self.data = data;
@@ -1593,7 +1604,7 @@ fn item_head(
 fn fits_block(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, catalog: &CatalogCache, item: &CraftItem) {
     let Some(blueprint) = catalog.blueprints.iter().find(|b| b.key == name_key(&item.basis)) else { return };
     let ships = hangar::ships(&state.notes);
-    let part = (blueprint.maker.as_deref(), blueprint.name.as_str());
+    let part = (blueprints::maker(blueprint, &state.makers), blueprint.name.as_str());
     let slots = &state.erkul.ships;
     // The entry of the ship `name` as the sentence says it: marked where its slots are erkul's alone.
     let marked = |name: &str, entry_said: String| {
@@ -3949,7 +3960,7 @@ mod tests {
             let ShipFit::Parts(parts) = &page.ship_fit.0 else { panic!("the ship has slots") };
             for (index, item) in page.book.items.iter().enumerate() {
                 let blueprint = catalog.blueprints.iter().find(|b| b.key == name_key(&item.basis)).unwrap();
-                let part = (blueprint.maker.as_deref(), blueprint.name.as_str());
+                let part = (blueprints::maker(blueprint, &page.makers), blueprint.name.as_str());
                 let answer = erkul_slots::fit_answer(&page.erkul.ships, &blueprint.kind, blueprint.size, part, &[ship]);
                 assert_eq!(
                     parts.contains_key(&index),

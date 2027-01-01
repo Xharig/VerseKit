@@ -25,6 +25,7 @@ rfd.workspace = true
 serde_json.workspace = true
 versekit-core.workspace = true
 versekit-gamedata.workspace = true
+versekit-licences.workspace = true
 
 # The hidden window and the message box of the choice of the DX12 stage, and the error lines of wgpu
 # (`renderer`): the version eframe already brings in.

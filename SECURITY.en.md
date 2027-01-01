@@ -18,7 +18,11 @@ Service, or `secret-tool` is missing or does not answer, are they kept in a
 file that you alone can read, and VerseKit shows you that it does. If the
 Secret Service refuses, VerseKit does not quietly fall back to the file. They
 never appear in your VerseKit data, a backup, the error log or a problem
-report; anything shaped like a token is redacted there.
+report. Anything shaped like a token is redacted there.
+
+The same goes for the connection to the KRT website (`das-kartell.org`): the
+token you make there is kept only in your system's key store, and VerseKit never
+shows it again.
 
 A reported flaw in how these credentials are handled is fixed in a published
 release **within seven days**.
@@ -29,7 +33,7 @@ Every published binary is built by a **public GitHub Actions workflow**
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)),
 triggered by a git tag. Local builds are never published. This means each
 released file can be traced back to one commit and one workflow run, and
-the build log is public. Every release carries a `SHA256SUMS.txt`; VerseKit
+the build log is public. Every release carries a `SHA256SUMS.txt`. VerseKit
 only accepts it from GitHub in this repository and installs no update whose
 checksum does not match: the file is then deleted and nothing is installed.
 Right before installing, VerseKit checks the sum once more.
@@ -48,11 +52,11 @@ provenance** (GitHub Artifact Attestation, signed through Sigstore and entered
 into the public transparency log). It proves that exactly this file was built
 by `.github/workflows/release.yml` in this repository. On the usual way,
 pushing a tag, it names the tag of the release. When `geplant.yml` starts the
-build, it names the branch that run started from; VerseKit accepts that too, as
+build, it names the branch that run started from. VerseKit accepts that too, as
 long as repository and workflow file match (for a beta only its tag). Whoever
 can have a branch of this repository built can also set a tag. A provenance for
 another tag is never accepted, so that an older file cannot pass as a newer
-version; a file built through `geplant.yml` is bound to no tag. GitHub keeps it
+version. A file built through `geplant.yml` is bound to no tag. GitHub keeps it
 apart from the release files: whoever only swaps the
 attachments of a release cannot forge it along with them.
 
@@ -68,7 +72,7 @@ VerseKit asks GitHub for the provenance itself after every update download
 bundle comes from GitHub's storage at Microsoft Azure) and checks signature,
 certificate, the transparency log entry, repository, workflow and tag or
 branch. The
-result is written to the update log `update-helfer.txt`; the problem report
+result is written to the update log `update-helfer.txt`. The problem report
 shows its last eight lines under “Last update attempt”.
 
 If a provenance exists but does not hold up, VerseKit does not install the
@@ -87,7 +91,7 @@ always has to match.
 ## Dependencies
 
 The program is written in Rust. Every dependency is pinned with its version and
-checksum in `Cargo.lock`; the build runs with `--locked`, and `deny.toml` states
+checksum in `Cargo.lock`. The build runs with `--locked`, and `deny.toml` states
 which licences and sources are allowed.
 
 Three third-party parts are shipped, each with its licence:
@@ -106,6 +110,6 @@ See the [privacy statement](PRIVACY.en.md).
 
 Self-built, unsigned executables are occasionally flagged by machine-learning
 detections such as `Trojan:Win32/Wacatac.C!ml`. These are false
-positives; the full source is in this repository and the build is
+positives. The full source is in this repository and the build is
 public. If you encounter one, please report it to your vendor — and feel
 free to open an issue so other users can find the information.

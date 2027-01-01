@@ -143,6 +143,9 @@ pub struct SellingState {
     live: String,
     /// How far the list sticks out at the right (the edge check reads it).
     list_overflow: f32,
+    /// The time the page counts with in place of the clock, for checks.
+    #[cfg(test)]
+    clock: Option<f64>,
 }
 
 impl Default for SellingState {
@@ -176,6 +179,8 @@ impl Default for SellingState {
             wait_checked: f64::NEG_INFINITY,
             live: String::new(),
             list_overflow: 0.0,
+            #[cfg(test)]
+            clock: None,
         }
     }
 }
@@ -409,6 +414,10 @@ impl SellingState {
     }
 
     fn now(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(time) = self.clock {
+            return time;
+        }
         trade::now()
     }
 
@@ -1370,7 +1379,10 @@ mod tests {
         let ctx = egui::Context::default();
         crate::install(&ctx);
         let scheme = versekit_core::theme::current();
-        let mut state = SellingState { wait_value: seconds, wait_checked: trade::now(), ..SellingState::default() };
+        // A fixed time: a slow frame must not make the page ask the clock a second later and find the lock gone.
+        let time = 1_000_000.0;
+        let mut state =
+            SellingState { wait_value: seconds, wait_checked: time, clock: Some(time), ..SellingState::default() };
         let wanted = trade::countdown(seconds);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| head(ui, scheme, &mut state));
         output.textures_delta.clear();

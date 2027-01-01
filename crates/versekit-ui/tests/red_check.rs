@@ -198,7 +198,7 @@ fn the_red_check_finds_the_old_reds_a_pale_pink_and_an_orange() {
 fn krt_has_the_loud_red_of_the_others_and_it_reads_on_its_dark_boxes() {
     let loud = theme::by_id("original").expect("original").red;
     assert_eq!(loud.to_hex(), "#fe3d51");
-    for id in ["eis", "nebel"] {
+    for id in ["eis", "blau", "nebel"] {
         assert_eq!(theme::by_id(id).expect(id).red, loud, "{id}");
     }
     let krt = theme::by_id("krt").expect("krt");

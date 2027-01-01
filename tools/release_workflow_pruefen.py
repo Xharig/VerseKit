@@ -11,7 +11,12 @@ Geprüft wird, ohne YAML-Bibliothek (nur die Schreibweise dieser Datei), im Job 
    (`files:`) und in der Liste beim Nachprüfen (`files="…"`); ein Profil-ZIP gibt es nicht mehr (das Plugin bringt
    seine Profile selbst mit);
 3. der Herkunftsnachweis läuft ohne `continue-on-error`, und kein Schritt fängt sein Scheitern ab
-   (`steps.herkunft.outcome`): ab 5.3.0 installiert das Programm kein Update ohne ihn.
+   (`steps.herkunft.outcome`): ab 5.3.0 installiert das Programm kein Update ohne ihn;
+4. `aktiv.json` (zählt die aktiven Installationen) wird geschrieben und nur hochgeladen, wenn sie fehlt: nie mit
+   `--clobber` (ein neues Hochladen setzt den Zähler auf null), nie zurückgeladen (das zählt mit), nicht in
+   SHA256SUMS.txt, Herkunft oder `files:`;
+5. beide Schritte `Build the program` setzen `VERSEKIT_RELEASE`, sonst zählt sich das Release nicht, und kein
+   anderer Schritt setzt es (Prüfläufe dürfen nichts abrufen).
 """
 import re
 import sys
@@ -70,7 +75,26 @@ def pruefe(text):
         funde.append('der Herkunftsnachweis hat continue-on-error (ohne ihn installiert das Programm kein Update)')
     if 'steps.herkunft.outcome' in job:
         funde.append('ein Schritt fängt das Scheitern des Herkunftsnachweises ab')
+    if not re.search(r"^\s*run: printf .*> aktiv\.json$", job, re.M):
+        funde.append('aktiv.json wird nicht geschrieben')
+    if 'gh release upload "$TAG" aktiv.json || true' not in job:
+        funde.append('aktiv.json wird nicht (ohne --clobber) hochgeladen')
+    verboten = [*block(job, 'subject-path'), *block(job, 'files'), *(nach.group(1).split() if nach else [])]
+    verboten += [z for z in re.findall(r'^.*aktiv\.json.*$', job, re.M)
+                 if re.search('sha256sum|--clobber|release download', z) and not z.strip().startswith('#')]
+    if any('aktiv.json' in z for z in verboten):
+        funde.append('aktiv.json steht in Prüfsummen, Herkunft, Anhängen oder wird zurückgeladen oder ersetzt')
+    bauen = re.findall(r'^\s*- name: Build the program\n(.*?)(?=^\s*- (?:name|uses):|\Z)', text, re.M | re.S)
+    marke = re.compile(r'^\s*VERSEKIT_RELEASE: ', re.M)
+    if len(bauen) != 2 or not all(marke.search(b) for b in bauen):
+        funde.append('nicht beide Schritte „Build the program“ setzen VERSEKIT_RELEASE')
+    if len(marke.findall(text)) != 2:
+        funde.append('VERSEKIT_RELEASE steht nicht genau bei den zwei Bauschritten')
     return funde
+
+
+# The line that marks a published build, as it stands in front of the build of the program.
+MARKE = "          VERSEKIT_RELEASE: ${{ (inputs.tag != '' || github.ref_type == 'tag') && '1' || '' }}\n"
 
 
 def selbsttest(text):
@@ -98,6 +122,14 @@ def selbsttest(text):
         'AppImage nicht angehängt': ('            dateien/linux/VerseKit-x86_64.AppImage\n            SHA256SUMS.txt\n\n      # Every attachment',
                                      '            SHA256SUMS.txt\n\n      # Every attachment'),
         'AppImage nicht nachgeprüft': (' dateien/linux/VerseKit-x86_64.AppImage SHA256SUMS.txt"', ' SHA256SUMS.txt"'),
+        'aktiv.json nicht geschrieben': ('"${TAG#v}" > aktiv.json', '"${TAG#v}" > anderes.json'),
+        'aktiv.json nicht hochgeladen': ('gh release upload "$TAG" aktiv.json || true', 'true'),
+        'aktiv.json ersetzt': ('gh release upload "$TAG" aktiv.json || true',
+                               'gh release upload "$TAG" aktiv.json || true\n            gh release upload "$TAG" aktiv.json --clobber'),
+        'aktiv.json angehängt': ('            SHA256SUMS.txt\n\n      # Every attachment',
+                                 '            SHA256SUMS.txt\n            aktiv.json\n\n      # Every attachment'),
+        'Linux ohne Kennzeichen': (MARKE + '        run: bash packaging/appimage.sh --build',
+                                   '        run: bash packaging/appimage.sh --build'),
     }
     for name, (alt, neu) in fehler.items():
         if text.count(alt) != 1:

@@ -45,6 +45,8 @@ Constellation Andromeda
 Cutlass Black
 Cutlass Red
 Drake Interplanetary
+Gatac Manufacture
+Origin Jumpworks
 Freelancer MAX
 Hornet Ghost
 Mercury Star Runner
@@ -118,9 +120,10 @@ Surface: {text}
 
 # Technical names: file types, libraries, screen sizes, the program with a number.
 GET {} HTTP/1.1rnHost: 127.0.0.1:{}rnAuthorization: Bearer {}rnConnection: closernrn
-HTTP/1.1 200 OKrnContent-Length: 0rnConnection: closernrn
+HTTP/1.1 200 OKrnContent-Length: {}rnConnection: closernrn{answer}
+VerseKit {}nn{}n
 PNG / JPG
-Rust · egui 0.37
+Rust · egui 0.38
 S{size} · {grade}
 UHD 125 %
 UHD 150 %
@@ -212,6 +215,8 @@ Please stow your vehicles.
 We are investigating reports of login failures.
 
 # Ships and weapons of the sample of the changed game values, as the game names them.
+Argo MPUV Cargo
+MPUV Cargo
 Drake Cutter
 Drake Interplanetary Cutter
 Example Pistol

@@ -1,6 +1,10 @@
 # Labels that draw a name without a link (tests/standards.rs reads this file).
 # Every group starts with the reason. An entry the code no longer has must go.
 
+# No name of the game: the number behind a ship whose name is a link, and the word in front of a value.
+kartell_page.rs	&ship.count
+org_connect_page.rs	RichText::new(name).color(color(scheme.sub))
+
 # The name of an action of the game (a binding line): an action has no page of its own to lead to.
 joysticks_carry.rs	&name
 

@@ -263,6 +263,11 @@ impl LogData {
         self.watch.looked = None;
     }
 
+    /// The contract of the catalog behind a running title, as the overlay knows it.
+    pub fn contract_of(&self, title: &str) -> Option<String> {
+        self.open.as_deref()?.iter().find(|o| o.title == title).and_then(|o| o.contract.clone())
+    }
+
     /// The number of running contracts, the one the overlay says; `None` while not yet known.
     pub fn running_count(&self) -> Option<usize> {
         self.open.as_deref().map(live_contracts::count)

@@ -68,7 +68,7 @@ const tage = (n) => Array.from({ length: n }, (_, i) => vor(n - 1 - i));
 function zahlen() {
   const d = { tage: [], tage_summe: [], merkmale: [], alter: [], kurzlinks: [], kanaele: [], besuche: [], funktionen_nutzer: [],
     meldungen_gruppe: [], meldungen_pause: [], rueckkehr: [], seiten: [], seiten_wege: [], seiten_klicks: [], seiten_fehlgriffe: [],
-    seiten_handlungen: [], ereignisse: [], fenster: [], einrichtung: [], verlauf: [], bestand: [], downloads: [],
+    seiten_handlungen: [], ereignisse: [], fenster: [], einrichtung: [], verlauf: [], bestand: [], downloads: [], aktive: [],
     github: { schluessel: true, tage: [], herkunft: [], zuletzt: HEUTE, fehler: null } };
   const versionen = [['v5.10.0', 3], ['v5.9.0', 8], ['v5.8.1', 15], ['v5.8.0', 18], ['v5.7.0', 25], ['v5.6.0', 33], ['v4.9.0', 90]];
   for (const [tag, alt] of versionen) d.downloads.push({ tag, am: vor(alt), windows: 100 + alt, linux: 10, vorab: false });
@@ -169,7 +169,7 @@ async function seite({ daten = zahlen(), hash = '', speicher = {}, antwort } = {
 const AUFBAU = [
   ['start', ['start', 'start-active', 'start-downloads']],
   ['wachstum-nutzer', ['running']],
-  ['wachstum-aktiv', ['active']],
+  ['wachstum-aktiv', ['active', 'counted']],
   ['wachstum-bleiben', ['staying']],
   ['wachstum-herkunft', ['origin', 'countries']],
   ['wachstum-github', ['github']],
@@ -266,6 +266,9 @@ test('Auf einen Blick: zwei Fragen, dann die Kurve je Woche mit Zahlen, dann die
   daten.downloads.find((r) => r.tag === 'v5.9.0').windows = 999;
   const doppelt = (await auf('start', { daten })).finde((n) => n.attrs.class === 'liste versionen')[0].kids.map((z) => z.textContent);
   assert.ok(doppelt[2].startsWith('Vergleich, stärkste bisher: v5.9.0'), doppelt[2]);
+  // Darunter die stärkste, die vor ihr erschienen ist.
+  assert.equal(doppelt.length, 4, doppelt.join(' | '));
+  assert.ok(doppelt[3].startsWith('Vergleich, stärkste davor: v4.9.0'), doppelt[3]);
 });
 
 test('Plugins: Kachel und Karte zeigen Anteil und Fassungen, ohne die Angabe steht „unbekannt“ statt „nein“', async () => {
@@ -648,4 +651,12 @@ test('GitHub-Besucher: ohne Schlüssel ein ehrlicher Hinweis, mit Fehler die Ant
   const a = await seite({ daten: alt });
   a.zu('wachstum-github');
   assert.ok(a.text().includes('Kein GitHub-Schlüssel hinterlegt'));
+});
+
+test('a version with a pre-release part stays on one line in the card of the counted installations', async () => {
+  const daten = { ...zahlen(), aktive: [{ tag: HEUTE, version: '5.15.0-rc1', n: 7, hinweis: '', laeuft: true }] };
+  const s = await seite({ daten, hash: '#wachstum-aktiv' });
+  const cell = [...s.main.all()].find((n) => n.tag === 'td' && n.textContent === '5.15.0-rc1');
+  assert.equal(cell.attrs.class, 'ganz');
+  assert.match(HTML, /\.tab td\.ganz\{white-space:nowrap\}/);
 });

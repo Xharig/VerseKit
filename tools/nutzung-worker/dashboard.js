@@ -205,6 +205,7 @@ button.bar.zeile:hover .nm{color:var(--neon)}
 .spalten dd{margin:0;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
 .spalten dd.leise{font-weight:400}
 .tab td.leise{color:var(--leise)}
+.tab td.ganz{white-space:nowrap}
 .tab.klein{font-size:14px}
 .sortier{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:32px;cursor:pointer}
 .sortier:hover{color:var(--neon)}

@@ -742,6 +742,312 @@ fn the_text_scan_finds_a_dash() {
     assert_eq!(texts_with_dash(json, &sources), vec!["s_x: Gelöscht — sofort".to_string()]);
 }
 
+/// The version from whose changelog section on no semicolon stands.
+const FIRST_VERSION_WITHOUT_SEMICOLON: (u32, u32, u32) = (5, 15, 0);
+
+/// `text` without its HTML entities (`&amp;`, `&#10;`), whose end is no semicolon a reader sees.
+fn without_entities(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let name = rest[1..].find(|c: char| !c.is_ascii_alphanumeric() && c != '#').unwrap_or(rest.len() - 1);
+        if name > 0 && rest[1 + name..].starts_with(';') {
+            rest = &rest[name + 2..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn shows_semicolon(text: &str) -> bool {
+    without_entities(text).contains(';')
+}
+
+/// The values of a language file with a semicolon, on every level, as `key: value`.
+fn language_semicolons(json: &str) -> Vec<String> {
+    fn walk(value: &serde_json::Value, key: &str, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) if shows_semicolon(text) => out.push(format!("{key}: {text}")),
+            serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, key, out)),
+            serde_json::Value::Object(map) => map.iter().for_each(|(k, v)| walk(v, k, out)),
+            _ => {}
+        }
+    }
+    let mut findings = Vec::new();
+    walk(&serde_json::from_str(json).expect("Sprachdatei"), "", &mut findings);
+    findings
+}
+
+/// The end of the tag that opens at the start of `text`, past quoted `>`.
+fn tag_end(text: &str) -> usize {
+    let mut quote = None;
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return i + 1,
+            None => {}
+        }
+    }
+    text.len()
+}
+
+/// The shown attributes of a tag with a semicolon.
+fn attribute_semicolons(tag: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut rest = tag;
+    while let Some(at) = rest.find("=\"") {
+        let name = rest[..at].rsplit(char::is_whitespace).next().unwrap_or_default();
+        let value = &rest[at + 2..];
+        let end = value.find('"').unwrap_or(value.len());
+        let shown = name.starts_with("data-de")
+            || name.starts_with("data-en")
+            || ["alt", "title", "aria-label", "placeholder"].contains(&name)
+            // the settings of a viewport are no text
+            || (name == "content" && !value[..end].contains("width="));
+        if shown && shows_semicolon(&value[..end]) {
+            findings.push(format!("{name}: {}", &value[..end]));
+        }
+        rest = &value[end..];
+    }
+    findings
+}
+
+/// What a reader of an HTML page sees with a semicolon: text and shown
+/// attributes, without scripts, styles, code and comments.
+fn page_semicolons(html: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut rest = html;
+    while !rest.is_empty() {
+        let open = rest.find('<').unwrap_or(rest.len());
+        if shows_semicolon(&rest[..open]) {
+            findings.push(format!("Text: {}", rest[..open].trim()));
+        }
+        rest = &rest[open..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.find("-->").map_or("", |at| &comment[at + 3..]);
+            continue;
+        }
+        let end = tag_end(rest);
+        let tag = &rest[..end];
+        findings.extend(attribute_semicolons(tag));
+        rest = &rest[end..];
+        for hidden in ["script", "style", "code", "pre"] {
+            let opens = tag.strip_prefix('<').and_then(|t| t.strip_prefix(hidden));
+            if opens.is_some_and(|t| t.starts_with(['>', ' ', '\n', '\r'])) {
+                let close = format!("</{hidden}");
+                rest = rest.find(&close).map_or("", |at| &rest[at..]);
+                break;
+            }
+        }
+    }
+    findings
+}
+
+/// The texts in quotes of a script with a semicolon; comments are no texts.
+fn script_semicolons(code: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut chars = code.chars().peekable();
+    // The last sign outside texts and blanks tells a regular expression from a division.
+    let mut before = '\0';
+    while let Some(c) = chars.next() {
+        match c {
+            '/' if chars.peek() == Some(&'/') => while chars.next().is_some_and(|c| c != '\n') {},
+            '/' if chars.peek() == Some(&'*') => {
+                let mut last = '\0';
+                chars.next();
+                while chars.next().is_some_and(|c| {
+                    !(last == '*' && c == '/') && {
+                        last = c;
+                        true
+                    }
+                }) {}
+            }
+            '/' if "(=,:[!&|?{;\0".contains(before) => {
+                let mut in_class = false;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => _ = chars.next(),
+                        '[' => in_class = true,
+                        ']' => in_class = false,
+                        '/' if !in_class => break,
+                        '\n' => break,
+                        _ => {}
+                    }
+                }
+                before = '/';
+            }
+            '"' | '\'' | '`' => {
+                let mut text = String::new();
+                while let Some(next) = chars.next() {
+                    match next {
+                        '\\' => text.extend(chars.next()),
+                        _ if next == c => break,
+                        _ => text.push(next),
+                    }
+                }
+                // markup in a text: only what it shows counts
+                let shown = if text.contains('<') { page_semicolons(&text) } else { Vec::new() };
+                if !shown.is_empty() || (!text.contains('<') && shows_semicolon(&text)) {
+                    findings.push(text);
+                }
+                before = '"';
+            }
+            _ if c.is_whitespace() => {}
+            _ => before = c,
+        }
+    }
+    findings
+}
+
+/// The lines of a Markdown text with a semicolon a reader sees: code, link
+/// targets, addresses and HTML tags do not count.
+fn markdown_semicolons(text: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let mut seen = String::new();
+        for (i, part) in line.split('`').enumerate() {
+            if i % 2 == 0 {
+                seen.push_str(part);
+            }
+        }
+        while let Some(at) = seen.find("](").or_else(|| seen.find("http")) {
+            let cut = seen[at..].find([')', ' ']).map_or(seen.len(), |end| at + end + 1);
+            seen.replace_range(at..cut, " ");
+        }
+        while let Some(at) = seen.find('<') {
+            let end = at + tag_end(&seen[at..]);
+            seen.replace_range(at..end, " ");
+        }
+        if shows_semicolon(&seen) {
+            findings.push(line.to_string());
+        }
+    }
+    findings
+}
+
+/// The sections of a changelog that are not released or are of a version
+/// without semicolons.
+fn checked_changelog(text: &str) -> String {
+    text.split("\n## ")
+        .skip(1)
+        .filter(|section| {
+            let title = section.lines().next().unwrap_or_default();
+            let Some(version) = title.strip_prefix('v') else { return true };
+            let mut numbers = version.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse().unwrap_or(0));
+            let mut next = || numbers.next().unwrap_or(0);
+            (next(), next(), next()) >= FIRST_VERSION_WITHOUT_SEMICOLON
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn read_shown(path: &str) -> String {
+    fs::read_to_string(repository().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+#[test]
+fn language_files_have_no_semicolon() {
+    let mut findings = Vec::new();
+    for name in ["de.json", "en.json"] {
+        let json = read_shown(&format!("crates/versekit-core/lang/{name}"));
+        findings.extend(language_semicolons(&json).into_iter().map(|f| format!("{name} {f}")));
+    }
+    assert!(findings.is_empty(), "{} Texte mit Semikolon:\n{}", findings.len(), findings.join("\n"));
+}
+
+/// The pages of the website, German and English, and the scripts that write
+/// texts into them.
+#[test]
+fn website_has_no_semicolon() {
+    let pages = [
+        "",
+        "aenderungen/",
+        "deine-daten/",
+        "fragen/",
+        "herunterladen/",
+        "rundgang/",
+        "streamdeck/",
+        "streamdeck/demo/",
+        "touchportal/",
+    ];
+    let mut findings = Vec::new();
+    for page in pages {
+        for language in ["", "en/"] {
+            let path = format!("{language}{page}index.html");
+            if repository().join(&path).exists() {
+                findings.extend(page_semicolons(&read_shown(&path)).into_iter().map(|f| format!("{path} {f}")));
+            } else {
+                assert!(language == "en/", "{path} fehlt");
+            }
+        }
+    }
+    for path in
+        ["assets/seite.js", "assets/teilen.js", "assets/besuch.js", "assets/deck/demo.js", "assets/deck/daten.js"]
+    {
+        findings.extend(script_semicolons(&read_shown(path)).into_iter().map(|f| format!("{path} {f}")));
+    }
+    assert!(findings.is_empty(), "{} Texte mit Semikolon:\n{}", findings.len(), findings.join("\n"));
+}
+
+#[test]
+fn documents_have_no_semicolon() {
+    let mut findings = Vec::new();
+    let mut check = |path: &str, text: &str| {
+        findings.extend(markdown_semicolons(text).into_iter().map(|f| format!("{path}: {f}")));
+    };
+    for stem in ["README", "PRIVACY", "SECURITY", "MANUAL"] {
+        for path in [format!("{stem}.md"), format!("{stem}.en.md")] {
+            check(&path, &read_shown(&path));
+        }
+    }
+    for path in ["streamdeck-plugin/zip/LIESMICH.md", "streamdeck-plugin/zip/README.md"] {
+        check(path, &read_shown(path));
+    }
+    for path in ["CHANGELOG.md", "CHANGELOG.en.md"] {
+        check(path, &checked_changelog(&read_shown(path)));
+    }
+    assert!(findings.is_empty(), "{} Zeilen mit Semikolon:\n{}", findings.len(), findings.join("\n"));
+}
+
+#[test]
+fn the_semicolon_scans_find_what_a_reader_sees() {
+    let json = r#"{"texte": {"s_a": "one; two", "s_b": "A &amp; B"}, "feldnamen": {"x": {"y": ["c; d"]}}}"#;
+    // keys come back in their sorted order
+    assert_eq!(language_semicolons(json), ["y: c; d", "s_a: one; two"]);
+
+    let page = "<!-- a; b --><meta name=\"viewport\" content=\"width=device-width; x\"><style>p{a:b;}</style>\
+        <p data-de=\"eins; zwei\" data-en=\"one, two\" style=\"a:b;\">A &amp; B</p><code>x;</code><p>drei; vier</p>";
+    assert_eq!(page_semicolons(page), ["data-de: eins; zwei", "Text: drei; vier"]);
+
+    let script = "var a = 1; // no; text\n/* no; text */\nvar r = /[\";]/g;\nvar b = \"yes; text\", c = '<i style=\"a:b;\">ok</i>';";
+    assert_eq!(script_semicolons(script), ["yes; text"]);
+
+    let text = "see `a; b` and [x](y;z) at https://a.b/c;d\n```\nlet x;\n```\none; two\nA &amp; B";
+    assert_eq!(markdown_semicolons(text), ["one; two"]);
+
+    let changelog = "# Log\n\n## Unreleased\n\na; 1\n\n## v5.15.0 - x\n\nb; 2\n\n## v5.14.0 - y\n\nc; 3\n";
+    assert_eq!(markdown_semicolons(&checked_changelog(changelog)), ["a; 1", "b; 2"]);
+}
+
 /// The words a value goes by when it is the name of something a page of its own can open.
 const NAME_WORDS: [&str; 9] =
     ["name", "ship", "good", "shop", "terminal", "material", "contract", "station", "blueprint"];

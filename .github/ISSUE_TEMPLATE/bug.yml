@@ -35,8 +35,8 @@ body:
     attributes:
       label: Report from the tool
       description: >
-        Settings → Diagnostics → "Copy details". Without this block there is very
-        little to go on.
+        The easiest way is to report from within VerseKit (“Report a problem” at the bottom right), then
+        everything needed comes along. If you write here, name the version and your system.
       render: text
     validations:
       required: false

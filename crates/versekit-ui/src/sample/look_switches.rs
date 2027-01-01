@@ -174,6 +174,39 @@ fn the_switches_in_pictures() {
     set_thread_language(Choice::De);
 }
 
+/// The page Overlay has the choice of what stands behind a contract: it shows the setting of the overlay and writes
+/// the same one. The page is kept as a picture where `VERSEKIT_PICTURES` names a folder.
+#[test]
+fn the_page_overlay_holds_what_stands_behind_a_contract() {
+    use crate::test_picture::{frame, keep};
+    use versekit_core::language::{Choice, set_thread_language};
+    use versekit_core::live_contracts::Behind;
+    use versekit_core::overlay::keys::BEHIND_CONTRACT;
+    let _language = crate::language_lock();
+    for (lang, word, width) in [(Choice::De, "de", 1280.0), (Choice::En, "en", 1280.0), (Choice::De, "de", 720.0)] {
+        let stored = "{\n  \"overlay_hinter_auftrag\": \"ziel\"\n}\n";
+        let (mut page, dir) = real_page(&format!("hinter-auftrag-{word}-{width}"), stored, &[]);
+        set_thread_language(lang);
+        assert_eq!(page.overlay_behind, Behind::Objective, "read from the setting of the overlay");
+        page.go_to("hf_overlay");
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let image = frame(&ctx, theme::current(), egui::vec2(width, 1700.0), 1.0, |ui| {
+            page.show(ui);
+        });
+        if let Some(path) = keep(&image, &format!("seite-overlay-{word}-{width}.png")) {
+            eprintln!("picture: {}", path.display());
+        }
+        page.save_changes();
+        page.overlay_behind = Behind::Blueprints;
+        page.save_changes();
+        let paths = &page.store.as_ref().expect("a copy").paths;
+        assert_eq!(paths.setting(BEHIND_CONTRACT).as_deref(), Some("bauplaene"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    set_thread_language(Choice::De);
+}
+
 /// egui's own animations take no time while motion is reduced, and their usual time again afterwards.
 #[test]
 fn egui_animations_follow_the_switch() {

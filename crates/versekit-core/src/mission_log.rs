@@ -753,7 +753,8 @@ pub fn missions_of(data: &Value) -> HashMap<String, Vec<String>> {
 }
 
 /// The contracts of the catalog file with the names of their blueprints
-/// (`vertraege`, id → `bp`); empty for a catalog before that section existed.
+/// (`vertraege`, id → `bp`, an empty list for a contract that gives none);
+/// empty for a catalog before that section existed.
 pub fn contract_definitions(paths: &Paths) -> HashMap<String, Vec<String>> {
     let Ok(data) = jsonio::read_json(&crate::catalog_cache::current_file(paths)) else {
         return HashMap::new();
@@ -807,8 +808,10 @@ impl ContractBlueprints {
     /// `(total, missing names)` (`contracts.check`).
     ///
     /// ⭐ The contract id beats the title: it hits exactly one contract with
-    /// its own list instead of the one summed up over all regions. The title
-    /// stays the fallback, not the replacement.
+    /// its own list instead of the one summed up over all regions. An empty
+    /// list says that this contract gives none, whatever others with its title
+    /// give. The title stays the fallback for an id the catalog does not know
+    /// and for a log without ids.
     pub fn check(
         &self,
         title: &str,
@@ -823,10 +826,13 @@ impl ContractBlueprints {
             let missing = names.iter().filter(|n| !has(n.as_str())).map(|n| (*n).clone()).collect();
             Some((names.len(), missing))
         };
-        if let Some(found) =
-            contract_id.filter(|c| !c.is_empty()).and_then(|id| self.definitions.get(id)).and_then(|n| counted(n))
-        {
-            return Some(found);
+        if let Some(own) = contract_id.filter(|c| !c.is_empty()).and_then(|id| self.definitions.get(id)) {
+            if own.is_empty() {
+                return None;
+            }
+            if let Some(found) = counted(own) {
+                return Some(found);
+            }
         }
         let key = self.index.key_for(title)?;
         counted(self.missions.get(&key)?)
@@ -1150,6 +1156,24 @@ mod tests {
             }
         }
         assert!(matched > 2_000 && missed > 2_000, "the sample holds both kinds: {matched} / {missed}");
+    }
+
+    #[test]
+    fn a_contract_known_to_give_nothing_gets_no_figure_from_its_title() {
+        let catalog = jsonio::loads(r#"{"vertraege": {"with": {"bp": ["Own"]}, "barren": {"bp": []}}}"#).unwrap();
+        let ini = std::env::temp_dir().join(format!("versekit-barren-{}.ini", crate::testdir::run_tag()));
+        std::fs::write(&ini, "bounty_title=Verified Bounty: ~mission(Target)\n").unwrap();
+        let missions = HashMap::from([("bounty_title".to_string(), vec!["One".to_string(), "Two".to_string()])]);
+        let known: HashSet<String> = missions.keys().cloned().collect();
+        let index = ContractIndex::build(std::slice::from_ref(&ini), &known);
+        let blueprints = ContractBlueprints { index, missions, definitions: definitions_of(&catalog) };
+        let asked = |id: Option<&str>| blueprints.check("Verified Bounty: Aban", &|_| false, id).map(|(n, _)| n);
+        assert_eq!(asked(Some("barren")), None, "the game data show that this contract gives none");
+        assert_eq!(asked(Some("with")), Some(1), "its own list");
+        assert_eq!(asked(Some("newer")), Some(2), "a contract the catalog does not know keeps the title");
+        assert_eq!(asked(Some("")), Some(2));
+        assert_eq!(asked(None), Some(2), "an old log without ids keeps the title");
+        let _ = std::fs::remove_file(ini);
     }
 
     #[test]

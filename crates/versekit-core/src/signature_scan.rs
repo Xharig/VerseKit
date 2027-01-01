@@ -2185,17 +2185,57 @@ pub fn reporter_folder(name: &str) -> String {
 }
 
 /// How the archive of the images is named, with the reporter in it when there is one.
-pub fn archive_name(name: &str) -> String {
-    let who = reporter_folder(name);
-    if who.is_empty() { "scan-bilder.zip".to_string() } else { format!("scan-bilder-{who}.zip") }
-}
+pub const ARCHIVE_NAME: &str = "scan-bilder.zip";
 
 /// The taught images, the kept pictures of the refinery scanner (`refinery_folder`, see
 /// `refinery_scan::screen::keep`) and the own templates (the shared file and one for each grey image) as ZIP
 /// (bytes), or `None` when there are no images.
 pub fn sample_archive(name: &str, sample_folder: &str, files: &OwnFiles, refinery_folder: &str) -> Option<Vec<u8>> {
-    let names = samples(sample_folder);
-    let refinery = crate::refinery_scan::screen::kept_in(refinery_folder);
+    sample_archive_within(name, sample_folder, files, refinery_folder, usize::MAX)
+}
+
+/// Like [`sample_archive`], but never longer than about `room` bytes: the newest images go first, what has no place
+/// stays out. `None` when not a single image fits.
+pub fn sample_archive_within(
+    name: &str,
+    sample_folder: &str,
+    files: &OwnFiles,
+    refinery_folder: &str,
+    room: usize,
+) -> Option<Vec<u8>> {
+    let mut names = samples(sample_folder);
+    let mut refinery = crate::refinery_scan::screen::kept_in(refinery_folder);
+    let path_of = |folder: &str, file: &str| format!("{}/{file}", folder.trim_end_matches(['/', '\\']));
+    // What an entry takes: its bytes (an image hardly shrinks) and the two headers of the ZIP with its name.
+    let cost = |path: &str| fs::metadata(path).map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
+    const HEADERS: usize = 256;
+    // Only the template files that are there take room.
+    let mut left = files
+        .all()
+        .iter()
+        .filter(|(_, path)| fs::metadata(path).is_ok())
+        .fold(room, |left, (_, path)| left.saturating_sub(cost(path) + HEADERS));
+    let mut newest: Vec<(std::time::SystemTime, String)> = names
+        .iter()
+        .map(|file| path_of(sample_folder, file))
+        .chain(refinery.iter().map(|file| path_of(refinery_folder, file)))
+        .map(|path| {
+            let time = fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            (time, path)
+        })
+        .collect();
+    newest.sort_by(|a, b| b.cmp(a));
+    let mut kept = std::collections::HashSet::new();
+    for (_, path) in newest {
+        let size = cost(&path).saturating_add(HEADERS);
+        if size > left {
+            break;
+        }
+        left -= size;
+        kept.insert(path);
+    }
+    names.retain(|file| kept.contains(&path_of(sample_folder, file)));
+    refinery.retain(|file| kept.contains(&path_of(refinery_folder, file)));
     if names.is_empty() && refinery.is_empty() {
         return None;
     }

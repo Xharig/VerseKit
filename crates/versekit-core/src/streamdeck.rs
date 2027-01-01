@@ -965,7 +965,7 @@ pub fn contracts_value(lines: &[crate::live_contracts::Line]) -> Value {
             .map(|line| {
                 json!({
                     "titel": line.title,
-                    "schritt": line.goals.first(),
+                    "schritt": line.current_goal(),
                     "erledigt": line.steps.map(|(done, _)| done),
                     "von": line.steps.map(|(_, all)| all),
                 })
@@ -1141,7 +1141,7 @@ pub fn write_game_keys(paths: &Paths, profile: &crate::controls::Profile, mark: 
     }
     let text =
         serde_json::to_string_pretty(&json!({"fassung": 1, "stand": mark, "aktionen": keys})).unwrap_or_default();
-    match crate::jsonio::write_text_atomic(&target, &text, crate::jsonio::Newline::Keep) {
+    match write_beside_key(&target, &text) {
         Ok(()) => true,
         Err(error) => {
             if !crate::writeguard::refused(&error) {
@@ -1167,10 +1167,16 @@ pub fn write_key_file(paths: &Paths, file: &KeyFile) -> io::Result<()> {
 ///
 /// The error of the writing.
 pub fn write_key_file_at(target: &str, file: &KeyFile) -> io::Result<()> {
+    write_beside_key(target, &file.to_text())
+}
+
+/// Writes a file of the folder of the key file (whole or not at all). That folder lies outside the data folder and
+/// is not there before the first write on a computer.
+fn write_beside_key(target: &str, text: &str) -> io::Result<()> {
     if let Some(folder) = std::path::Path::new(target).parent() {
         crate::jsonio::make_dirs(&folder.to_string_lossy())?;
     }
-    crate::jsonio::write_text_atomic(target, &file.to_text(), crate::jsonio::Newline::Keep)
+    crate::jsonio::write_text_atomic(target, text, crate::jsonio::Newline::Keep)
 }
 
 /// Removes the key file, if it is the one of `pid` (another process may have written its own since).
@@ -1390,8 +1396,9 @@ pub struct ElgatoProfile {
 /// The kinds of device with a profile of their own: the kind (as `deviceInfo.type` and the manifest say), the name
 /// of the shipped file without the language, and the model the Stream Deck program writes into such a profile
 /// (`None` while no profile of that kind was exported). The model of the + XL comes from the standard profile of
-/// the Stream Deck program, not yet from a device.
-pub const PROFILE_DEVICES: [(u64, &str, Option<&str>); 7] = [
+/// the Stream Deck program, not yet from a device. A kind whose size the player sets has a line per size
+/// ([`PROFILE_SIZES`]); the first line of a kind is the one a device without a size gets.
+pub const PROFILE_DEVICES: [(u64, &str, Option<&str>); 14] = [
     (0, "VerseKit-StreamDeck-MK2", Some("20GBA9901")),
     (1, "VerseKit-StreamDeck-Mini", Some("20GAI9901")),
     (2, "VerseKit-StreamDeck-XL", Some("20GAT9901")),
@@ -1399,11 +1406,90 @@ pub const PROFILE_DEVICES: [(u64, &str, Option<&str>); 7] = [
     (7, "VerseKit-StreamDeck-Plus", Some("20GBD9901")),
     (9, "VerseKit-StreamDeck-Neo", Some("20GBJ9901")),
     (13, "VerseKit-StreamDeck-PlusXL", Some("20GBX9901")),
+    (3, "VerseKit-StreamDeck-Mobile5x3", Some("VSD2/WiFi")),
+    (3, "VerseKit-StreamDeck-Mobile3x4", Some("VSD2/WiFi")),
+    (3, "VerseKit-StreamDeck-Mobile3x2", Some("VSD2/WiFi")),
+    (11, "VerseKit-StreamDeck-Virtual8x4", Some("UI Stream Deck")),
+    (11, "VerseKit-StreamDeck-Virtual5x3", Some("UI Stream Deck")),
+    (11, "VerseKit-StreamDeck-Virtual3x4", Some("UI Stream Deck")),
+    (11, "VerseKit-StreamDeck-Virtual3x2", Some("UI Stream Deck")),
 ];
 
-/// The name of the profile shipped for a kind of device, without the language; `None` for a kind without one.
+/// The size (columns, rows) of each profile of a kind whose size the player sets: Stream Deck Mobile and the virtual
+/// deck.
+pub const PROFILE_SIZES: [(&str, (u64, u64)); 8] = [
+    ("VerseKit-StreamDeck-Mobile", (8, 4)),
+    ("VerseKit-StreamDeck-Mobile5x3", (5, 3)),
+    ("VerseKit-StreamDeck-Mobile3x4", (3, 4)),
+    ("VerseKit-StreamDeck-Mobile3x2", (3, 2)),
+    ("VerseKit-StreamDeck-Virtual8x4", (8, 4)),
+    ("VerseKit-StreamDeck-Virtual5x3", (5, 3)),
+    ("VerseKit-StreamDeck-Virtual3x4", (3, 4)),
+    ("VerseKit-StreamDeck-Virtual3x2", (3, 2)),
+];
+
+/// The name of the first profile shipped for a kind of device, without the language; `None` for a kind without one.
 pub fn profile_base(kind: u64) -> Option<&'static str> {
-    PROFILE_DEVICES.iter().find(|(k, _, _)| *k == kind).map(|(_, base, _)| *base)
+    profile_bases(kind).next()
+}
+
+/// The names of all profiles shipped for a kind of device: one, or one per size.
+pub fn profile_bases(kind: u64) -> impl Iterator<Item = &'static str> {
+    PROFILE_DEVICES.iter().filter(move |(k, _, _)| *k == kind).map(|(_, base, _)| *base)
+}
+
+/// The kinds of device with a profile, each once in the order of [`PROFILE_DEVICES`], with their first profile.
+pub fn profile_kinds() -> impl Iterator<Item = (u64, &'static str)> {
+    PROFILE_DEVICES.iter().filter(|(kind, base, _)| profile_base(*kind) == Some(*base)).map(|(k, base, _)| (*k, *base))
+}
+
+/// The kind of device of a profile (see [`profile_base`]).
+fn kind_of_base(base: &str) -> Option<u64> {
+    PROFILE_DEVICES.iter().find(|(_, b, _)| *b == base).map(|(kind, _, _)| *kind)
+}
+
+/// Whether the player sets the size of this kind of device.
+pub fn resizable(kind: u64) -> bool {
+    profile_bases(kind).nth(1).is_some()
+}
+
+/// The profile for a device of a kind and a size (columns, rows), without the language: of a kind whose size the
+/// player sets the largest that fits, `None` where even the smallest does not. Without a size it is the first one of
+/// the kind; for every other kind the size does not count.
+pub fn profile_base_for(kind: u64, size: Option<(u64, u64)>) -> Option<&'static str> {
+    let Some((columns, rows)) = size.filter(|_| resizable(kind)) else { return profile_base(kind) };
+    let of_kind: Vec<&str> = profile_bases(kind).collect();
+    PROFILE_SIZES
+        .iter()
+        .filter(|(base, (c, r))| of_kind.contains(base) && *c <= columns && *r <= rows)
+        .max_by_key(|(_, (c, r))| c * r)
+        .map(|(base, _)| *base)
+}
+
+/// A device with a profile of its own as the plugin tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeckDevice {
+    pub id: String,
+    pub name: String,
+    /// The kind (`deviceInfo.type`).
+    pub kind: Option<u64>,
+    /// Columns and rows of its keys, where the Stream Deck program says them.
+    pub size: Option<(u64, u64)>,
+}
+
+impl DeckDevice {
+    /// The profile it gets ([`profile_base_for`]).
+    pub fn base(&self) -> Option<&'static str> {
+        profile_base_for(self.kind?, self.size)
+    }
+
+    /// As the command and the report carry it.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "name": self.name, "art": self.kind,
+            "spalten": self.size.map(|s| s.0), "zeilen": self.size.map(|s| s.1),
+        })
+    }
 }
 
 /// The edition of the shipped profiles. The Stream Deck program never updates an installed profile, and the plugin
@@ -1412,12 +1498,37 @@ pub fn profile_base(kind: u64) -> Option<&'static str> {
 /// [`shipped_profile`] with the edition, the program knows no profile of that name, and the switch the plugin offers
 /// once per device and edition makes it ask whether to install it. The old profile stays until the player removes it.
 /// Every change of a shipped profile raises the number (a test of the plugin's `pack` holds the two together).
-pub const PROFILE_EDITION: u32 = 11;
+pub const PROFILE_EDITION: u32 = 13;
+
+/// The edition of every profile whose content did not change since: its device is not asked again.
+const KEPT_EDITION: u32 = 11;
+
+/// The profiles that changed after [`KEPT_EDITION`]. A profile that changes is listed here with the same change.
+const CHANGED_SINCE: [&str; 11] = [
+    "-XL",
+    "-Mobile",
+    "-Virtual8x4",
+    "-MK2",
+    "-Mini",
+    "-Mobile5x3",
+    "-Mobile3x4",
+    "-Mobile3x2",
+    "-Virtual5x3",
+    "-Virtual3x4",
+    "-Virtual3x2",
+];
+
+/// The edition of the profile of a kind of device (`base`) when the newest one is `edition`: a profile that did not
+/// change keeps its number, so only the devices with a new layout are offered it.
+pub fn edition_for(base: &str, edition: u32) -> u32 {
+    if CHANGED_SINCE.iter().any(|end| base.ends_with(end)) { edition } else { edition.min(KEPT_EDITION) }
+}
 
 /// The file name (without extension) of the profile shipped for a kind of device (`base`, see [`profile_base`]) in
 /// a language and an edition; the first edition has no number.
 pub fn shipped_profile(base: &str, lang: Lang, edition: u32) -> String {
     let lang = if lang == Lang::En { "EN" } else { "DE" };
+    let edition = edition_for(base, edition);
     if edition <= 1 { format!("{base}-{lang}") } else { format!("{base}-{lang}-{edition}") }
 }
 
@@ -1431,13 +1542,18 @@ fn base_of(preconfigured: &str) -> Option<&'static str> {
 }
 
 /// The kinds of device whose installed shipped profiles are all older than `edition`: one name per kind, sorted.
-/// The Stream Deck program never updates an installed profile, so these players still see the old one.
+/// The Stream Deck program never updates an installed profile, so these players still see the old one. A current
+/// profile of another size counts for the device too.
 pub fn outdated_profiles(profiles: &[ElgatoProfile], edition: u32) -> Vec<&'static str> {
     let mut outdated: Vec<&'static str> = profiles
         .iter()
         .filter_map(|p| p.base.map(|base| (p.device.as_str(), base)))
         .filter(|(device, base)| {
-            !profiles.iter().any(|p| p.device == *device && p.base == Some(base) && p.edition >= edition)
+            let kind = kind_of_base(base);
+            !profiles.iter().any(|p| {
+                p.device == *device
+                    && p.base.is_some_and(|b| kind_of_base(b) == kind && p.edition >= edition_for(b, edition))
+            })
         })
         .map(|(_, base)| base)
         .collect();
@@ -1529,15 +1645,22 @@ pub struct OldProfiles {
 /// The old profiles of every device that has some, in the order of [`PROFILE_DEVICES`]. Of the profiles named
 /// VerseKit on a device, the one in use is kept (bound to the game, else of the newest edition, else written last).
 /// Old is another one a plugin brought whose edition is not newer than the kept one's: a newer one and one the player
-/// made are never said to go. VerseKit never removes them itself.
+/// made are never said to go. A device whose size the player sets keeps one profile per size. VerseKit never removes
+/// them itself.
 pub fn old_profiles(profiles: &[ElgatoProfile]) -> Vec<OldProfiles> {
     let ours: Vec<&ElgatoProfile> = profiles.iter().filter(|p| p.name.starts_with("VerseKit")).collect();
-    let mut devices: Vec<&str> = ours.iter().map(|p| p.device.as_str()).collect();
+    let sized = |base: Option<&'static str>| base.filter(|b| kind_of_base(b).is_some_and(resizable));
+    let mut devices: Vec<(&str, Option<&'static str>)> =
+        ours.iter().map(|p| (p.device.as_str(), sized(p.base))).collect();
     devices.sort_unstable();
     devices.dedup();
     let mut found = Vec::new();
-    for device in devices {
-        let here: Vec<&ElgatoProfile> = ours.iter().copied().filter(|p| p.device == device).collect();
+    for (device, size) in devices {
+        let here: Vec<&ElgatoProfile> = ours
+            .iter()
+            .copied()
+            .filter(|p| p.device == device && (sized(p.base) == size || p.base.is_none()))
+            .collect();
         let Some(kept) = here.iter().copied().max_by_key(|p| (bound_to_game(p), p.edition, p.changed)) else {
             continue;
         };
@@ -1734,7 +1857,7 @@ fn profile_asks(paths: &crate::paths::Paths) -> Vec<ProfileAsk> {
 pub fn open_profile_asks(paths: &crate::paths::Paths, app: AppRun, now: u64) -> Vec<ProfileAsk> {
     profile_asks(paths)
         .into_iter()
-        .filter(|ask| ask.edition == PROFILE_EDITION && ask_still_open(ask.at, app, now))
+        .filter(|ask| ask.edition == edition_for(ask.base, PROFILE_EDITION) && ask_still_open(ask.at, app, now))
         .collect()
 }
 
@@ -1743,7 +1866,7 @@ pub fn note_profile_ask(paths: &crate::paths::Paths, base: &str, by: char, now: 
     let mut asks = profile_asks(paths);
     let Some(base) = PROFILE_DEVICES.iter().map(|(_, b, _)| *b).find(|b| *b == base) else { return };
     asks.retain(|ask| ask.base != base);
-    asks.push(ProfileAsk { base, edition: PROFILE_EDITION, at: now, by });
+    asks.push(ProfileAsk { base, edition: edition_for(base, PROFILE_EDITION), at: now, by });
     let text: Vec<String> = asks.iter().map(|a| format!("{}|{}|{}|{}", a.base, a.edition, a.at, a.by)).collect();
     paths.set_setting(SETTING_PROFILE_ASKED, crate::jsonio::Value::Str(text.join(";")));
 }
@@ -1771,9 +1894,31 @@ pub fn device_label(base: &str) -> &str {
         "PlusXL" => "+ XL",
         "Plus" => "+",
         "MK2" => "MK.2",
+        "Mobile5x3" => "Mobile 5×3",
+        "Mobile3x4" => "Mobile 3×4",
+        "Mobile3x2" => "Mobile 3×2",
+        "Virtual8x4" => "Virtual 8×4",
+        "Virtual5x3" => "Virtual 5×3",
+        "Virtual3x4" => "Virtual 3×4",
+        "Virtual3x2" => "Virtual 3×2",
         other => other,
     }
 }
+
+/// The kind of device alone, without the size its profile is for.
+pub fn kind_label(base: &str) -> &str {
+    let label = device_label(base);
+    if label.contains('×') { label.rsplit_once(' ').map_or(label, |(kind, _)| kind) } else { label }
+}
+
+/// [`device_label`] or [`kind_label`] as a page of VerseKit writes it in `lang`. The name of a profile keeps the
+/// label as it is.
+pub fn shown_label(label: &str, lang: Lang) -> String {
+    if lang == Lang::De { label.replacen("Virtual", "Virtuell", 1) } else { label.to_string() }
+}
+
+/// The field of the list of the bindings with the actions the game has switched off ([`crate::emotes`]).
+pub const FIELD_SWITCHED_OFF: &str = "abgeschaltet";
 
 /// What a press that would open the plugin file does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1832,16 +1977,16 @@ pub fn profile_plan(bases: &[&'static str], asked: &[&str], installed: &[&str], 
     plan
 }
 
-/// The kinds of device among `devices` (their kinds as connected) of which every connected one has the profile of
-/// this edition.
-pub fn installed_bases(devices: &[u64], profiles: &[ElgatoProfile]) -> Vec<&'static str> {
+/// The profiles every connected device that gets them has in this edition; `devices` are the profiles of the connected
+/// ones ([`DeckDevice::base`]).
+pub fn installed_bases(devices: &[&str], profiles: &[ElgatoProfile]) -> Vec<&'static str> {
     PROFILE_DEVICES
         .iter()
-        .filter(|(kind, base, _)| {
-            let connected = devices.iter().filter(|d| *d == kind).count();
+        .filter(|(_, base, _)| {
+            let connected = devices.iter().filter(|d| *d == base).count();
             let mut with: Vec<&str> = profiles
                 .iter()
-                .filter(|p| p.base == Some(*base) && p.edition >= PROFILE_EDITION)
+                .filter(|p| p.base == Some(*base) && p.edition >= edition_for(base, PROFILE_EDITION))
                 .map(|p| p.device.as_str())
                 .collect();
             with.sort_unstable();
@@ -2624,8 +2769,8 @@ pub enum Command {
     PluginVersion(String),
     /// The plugin says whether a key or dial "Zahlen" is on a deck: only then VerseKit works the figures out.
     NumbersInUse(bool),
-    /// The plugin says which devices with a profile of their own are connected: id and name.
-    Devices(Vec<(String, String, Option<u64>)>),
+    /// The plugin says which devices with a profile of their own are connected.
+    Devices(Vec<DeckDevice>),
     /// The settings page asks the plugin to offer the profile again, to one device or to all.
     OfferProfile(Option<String>),
     /// The plugin asked the Stream Deck program to install its profile on this device.
@@ -2782,7 +2927,12 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
             for item in list {
                 let id = item["id"].as_str().filter(|t| device_text(t)).ok_or(Refusal::List)?;
                 let name = item["name"].as_str().filter(|t| device_text(t)).ok_or(Refusal::List)?;
-                devices.push((id.to_string(), name.to_string(), item["art"].as_u64()));
+                devices.push(DeckDevice {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    kind: item["art"].as_u64(),
+                    size: item["spalten"].as_u64().zip(item["zeilen"].as_u64()),
+                });
             }
             Command::Devices(devices)
         }
@@ -2822,7 +2972,7 @@ pub fn command_body(command: &Command) -> String {
         Command::NumbersInUse(used) => json!({"id": "zahlen_melden", "in_benutzung": used}),
         Command::Devices(devices) => json!({
             "id": "geraete_melden",
-            "geraete": devices.iter().map(|(id, name, kind)| json!({"id": id, "name": name, "art": kind})).collect::<Vec<_>>(),
+            "geraete": devices.iter().map(DeckDevice::to_json).collect::<Vec<_>>(),
         }),
         Command::OfferProfile(device) => json!({"id": "profil_anbieten", "geraet": device}),
         Command::ProfileAsked(device) => json!({"id": "profil_gefragt", "geraet": device}),
@@ -2898,6 +3048,26 @@ mod tests {
     }
 
     const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_game_keys_are_written_on_a_computer_without_the_configuration_folder() {
+        let dir = crate::testdir::Dir::new("spieltasten-erster-start");
+        let root = dir.path().to_string_lossy().into_owned();
+        let config = dir.path().join("config").to_string_lossy().into_owned();
+        let vars = [("APPDATA", config.as_str()), ("XDG_CONFIG_HOME", config.as_str())];
+        let paths = Paths::new(crate::paths::Host::new(crate::pypath::Flavor::native(), &vars, &root));
+        let actions: String = (0..actions_in(BUILT_IN_GAME_KEYS))
+            .map(|n| format!(r#"<action name="v_test_{n}" UILabel="@a" keyboard="f8"/>"#))
+            .collect();
+        let profile = crate::controls::Profile::from_xml(&format!(
+            r#"<ActionMaps><actionmap name="spaceship_general" UILabel="@g">{actions}</actionmap></ActionMaps>"#
+        ))
+        .expect("profile");
+        assert!(!std::path::Path::new(&config).exists());
+
+        assert!(write_game_keys(&paths, &profile, "stand"));
+        assert_eq!(game_keys_mark(&paths).as_deref(), Some("stand"));
+    }
 
     #[test]
     fn the_last_balance_stays_as_an_older_value_while_the_game_runs() {
@@ -3242,7 +3412,10 @@ mod tests {
             Command::PluginVersion("5.7.0.12345".into()),
             Command::NumbersInUse(true),
             Command::NumbersInUse(false),
-            Command::Devices(vec![("A1".into(), "Stream Deck +".into(), Some(7))]),
+            Command::Devices(vec![
+                DeckDevice { id: "A1".into(), name: "Stream Deck +".into(), kind: Some(7), size: None },
+                DeckDevice { id: "V".into(), name: "Virtual".into(), kind: Some(11), size: Some((5, 3)) },
+            ]),
             Command::Devices(Vec::new()),
             Command::OfferProfile(Some("A1".into())),
             Command::OfferProfile(None),
@@ -3351,10 +3524,62 @@ mod tests {
             base: Some("VerseKit-StreamDeck-XL"),
         };
         let one = [profile("a", PROFILE_EDITION)];
-        assert_eq!(installed_bases(&[2], &one), ["VerseKit-StreamDeck-XL"]);
-        assert!(installed_bases(&[2, 2], &one).is_empty(), "the second one has none");
-        assert!(installed_bases(&[2], &[profile("a", PROFILE_EDITION - 1)]).is_empty());
-        assert!(installed_bases(&[2], &[]).is_empty());
+        let xl = "VerseKit-StreamDeck-XL";
+        assert_eq!(installed_bases(&[xl], &one), ["VerseKit-StreamDeck-XL"]);
+        assert!(installed_bases(&[xl, xl], &one).is_empty(), "the second one has none");
+        assert!(installed_bases(&[xl], &[profile("a", PROFILE_EDITION - 1)]).is_empty());
+        assert!(installed_bases(&[xl], &[]).is_empty());
+    }
+
+    #[test]
+    fn the_size_counts_only_for_a_kind_whose_size_the_player_sets() {
+        for (kind, base) in profile_kinds() {
+            assert_eq!(profile_base_for(kind, None), Some(base), "without a size the first one");
+            let small = profile_base_for(kind, Some((3, 2)));
+            assert_eq!(small == Some(base), !resizable(kind), "kind {kind}");
+        }
+        assert_eq!([3, 11].map(resizable), [true, true]);
+        assert_eq!(profile_base_for(3, Some((8, 4))), Some("VerseKit-StreamDeck-Mobile"), "the name it always had");
+        assert_eq!(profile_base_for(11, Some((2, 2))), None, "too small");
+        // Each size has its profile, and each profile of such a kind its size.
+        let sized: Vec<&str> =
+            PROFILE_DEVICES.iter().filter(|(kind, ..)| resizable(*kind)).map(|(_, base, _)| *base).collect();
+        assert_eq!(sized.len(), PROFILE_SIZES.len());
+        for (base, size) in PROFILE_SIZES {
+            assert!(sized.contains(&base));
+            assert_eq!(profile_base_for(kind_of_base(base).expect("kind"), Some(size)), Some(base));
+            let label = format!("{}×{}", size.0, size.1);
+            assert!(device_label(base).ends_with(&label) || base == "VerseKit-StreamDeck-Mobile", "{base}");
+            assert!(!kind_label(base).contains('×'));
+        }
+    }
+
+    /// The profiles of two sizes on one deck stay side by side: neither is an old one of the other.
+    #[test]
+    fn the_profiles_of_two_sizes_are_no_old_ones_of_each_other() {
+        let installed = |base: &str, edition: u32| {
+            let from = format!("profiles/{base}-DE-{edition}");
+            ElgatoProfile {
+                name: format!("VerseKit {base} {edition}"),
+                device: "m".into(),
+                app: String::new(),
+                changed: u128::from(edition),
+                edition,
+                base: base_of(&from),
+            }
+        };
+        let (large, small) = ("VerseKit-StreamDeck-Mobile", "VerseKit-StreamDeck-Mobile5x3");
+        assert_eq!(base_of("profiles/VerseKit-StreamDeck-Mobile5x3-DE-11"), Some(small));
+        let both = [installed(large, 11), installed(small, 11)];
+        assert_eq!(old_profiles(&both), []);
+        assert!(outdated_profiles(&both, 11).is_empty());
+        // An old one of a size is told beside the current one of that size.
+        let found = old_profiles(&[installed(large, 11), installed(small, 11), installed(large, 9)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].old, ["VerseKit VerseKit-StreamDeck-Mobile 9"]);
+        // The player has the current profile of the size in use: the old one of another size is nothing to say.
+        assert!(outdated_profiles(&[installed(large, 9), installed(small, 11)], 11).is_empty());
+        assert_eq!(outdated_profiles(&[installed(large, 9), installed(small, 9)], 11), [large, small]);
     }
 
     #[test]
@@ -3807,6 +4032,7 @@ mod tests {
             count: 1,
             complete: false,
             bounty: None,
+            contract: None,
         };
         let value = contracts_value(&[
             line("Fracht", &["Fracht abholen bei Everus Harbour", "Abliefern"], Some((1, 3))),

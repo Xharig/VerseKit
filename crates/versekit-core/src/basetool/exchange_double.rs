@@ -40,6 +40,8 @@ use crate::basetool::secrets::{MemorySecrets, REFRESH_SECRET, SecretStore};
 use crate::basetool::trade_double::{self, TradeDouble};
 use crate::jsonio::{self, Map, Value};
 
+mod loadouts;
+
 /// The address of the made-up issuer and API (the `invalid` domain exists
 /// nowhere).
 pub const ISSUER: &str = "https://beispiel.profit-base.invalid/auth/realms/iri";
@@ -186,6 +188,7 @@ struct Log {
 }
 
 struct World {
+    loadouts: loadouts::Loadouts,
     rights: Vec<String>,
     trade: TradeDouble,
     revision: u64,
@@ -345,6 +348,7 @@ impl ExchangeDouble {
                 concepts: Vec::new(),
                 loaners: Vec::new(),
                 loaner_log: Vec::new(),
+                loadouts: loadouts::Loadouts::default(),
                 job_orders: Vec::new(),
                 units: Vec::new(),
                 next: 100,
@@ -1183,6 +1187,13 @@ impl ExchangeDouble {
                 let (log, revision) = (world.loaner_log.clone(), world.revision);
                 feed(&arg("cursor"), &world.loaners.clone(), &log, revision, false)
             }
+            ("GET", "/me/loadouts") => {
+                let expire = std::mem::take(&mut world.expire_cursor);
+                world.loadouts.feed(&arg("cursor"), expire)
+            }
+            ("GET", domain) if world.loadouts.catalog(domain).is_some() => {
+                world.loadouts.catalog(domain).unwrap_or_else(|| problem(404, "NOT_FOUND"))
+            }
             ("GET", "/job-orders") => feed(&arg("cursor"), &world.job_orders.clone(), &[], world.revision, false),
             ("GET", "/loaner-matrix") => {
                 let named = |bt: &str| {
@@ -1254,6 +1265,12 @@ impl ExchangeDouble {
                         world.change_stock(body)
                     }
                     "/me/ships/changes" => world.change_ships(body),
+                    "/me/loadouts/changes" => {
+                        let types: Vec<(String, String)> =
+                            world.ships.iter().map(|s| (s.id.clone(), s.type_bt.clone())).collect();
+                        let type_of = |id: &str| types.iter().find(|(i, _)| i == id).map(|(_, t)| t.clone());
+                        world.loadouts.change(body, &type_of)
+                    }
                     "/me/loaners/changes" => world.change_loaners(body),
                     "/me/refinery-orders/changes" => world.change_refinery(body),
                     _ => problem(404, "NOT_FOUND"),
@@ -2372,7 +2389,10 @@ impl Transport for ExchangeDouble {
             }
         }
         let mut response = self.respond(&request.method, &request.url, request.body.as_deref(), ISSUER, API);
-        if request.method == "GET" && response.status == 200 && trade_double::tagged(route) {
+        if request.method == "GET"
+            && response.status == 200
+            && (trade_double::tagged(route) || route == "/catalog/items" || route == "/catalog/loadouts")
+        {
             let body = std::str::from_utf8(&response.body).ok().and_then(|t| jsonio::loads(t).ok());
             let tag = trade_double::etag(&body.unwrap_or(Value::Null));
             if crate::basetool::proof::header(&request.headers, "If-None-Match") == Some(tag.as_str()) {

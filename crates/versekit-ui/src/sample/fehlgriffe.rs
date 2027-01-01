@@ -166,6 +166,17 @@ fn the_button_on_the_blueprint_list_builds_the_catalog_again_and_tells_how_it_we
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The catalog build of another test of the process must not move a window of the sample under a click.
+#[test]
+fn a_window_of_the_sample_keeps_the_catalog_builds_of_other_tests_out() {
+    let _language = crate::language_lock();
+    let mut page = super::SamplePage::preview();
+    page.go_to("hf_liste");
+    let bench = Bench::new(page);
+    assert!(bench.page.catalog_watch.is_held(), "the foot bar");
+    assert!(bench.page.blueprints.build_progress_is_held(), "the strip over the list");
+}
+
 #[test]
 fn the_blueprint_list_and_its_progress_are_two_tabs_of_one_page() {
     let _language = crate::language_lock();

@@ -209,7 +209,8 @@ fn a_reading_of_a_missing_generator_is_empty() {
 #[test]
 #[ignore = "needs an extract of the game data (Game2.dcb, global.ini)"]
 fn real_game_data_give_the_offers() {
-    let folder = std::path::PathBuf::from(std::env::var("VERSEKIT_WIKELO_EXTRACT").expect("folder of the extract"));
+    let Some(folder) = crate::test_needs::var("VERSEKIT_WIKELO_EXTRACT") else { return };
+    let folder = std::path::PathBuf::from(folder);
     let bytes = std::fs::read(folder.join("Game2.dcb")).expect("Game2.dcb");
     let ini = std::fs::read(folder.join("global.ini")).expect("global.ini");
     let english = Localization::from_files(Language::English, &ini, None).expect("english");

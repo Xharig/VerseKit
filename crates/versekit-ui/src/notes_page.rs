@@ -101,6 +101,8 @@ pub struct NotesState {
     drag_at: Option<egui::Pos2>,
     /// When a memo was put over the game, for the notice that says so.
     put_out_at: Option<f64>,
+    /// When the open memo was copied as Markdown, for the notice that says so.
+    copied_at: Option<f64>,
 }
 
 impl Default for NotesState {
@@ -149,6 +151,7 @@ impl NotesState {
             button_down: versekit_core::screen::primary_button_down,
             drag_at: None,
             put_out_at: None,
+            copied_at: None,
         }
     }
 
@@ -398,6 +401,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState) {
         }
         kind_button(row, scheme, state, now);
         over_game_button(row, scheme, state, now);
+        markdown_button(row, scheme, state, now);
         widgets::saved_hint(row, scheme, state.saved_at, &t("s_nz_gespeichert"));
     });
     hidden_hint(ui, scheme, state, now);
@@ -436,6 +440,13 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState) {
         let shown = widgets::notice(ui.ctx(), scheme, since, "pin", &t("s_nz_liegt_draussen"), None);
         if !shown.shown {
             state.put_out_at = None;
+        }
+    }
+
+    if let Some(since) = state.copied_at {
+        let shown = widgets::notice(ui.ctx(), scheme, since, "copy", &t("s_nz_markdown_kopiert"), None);
+        if !shown.shown {
+            state.copied_at = None;
         }
     }
 
@@ -523,6 +534,18 @@ fn kind_button(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
         state.touch_selected();
         state.epoch += 1;
         state.write(Some(now));
+    }
+}
+
+/// The button that copies what the open memo shows as Markdown.
+fn markdown_button(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
+    let copied = state.memos.items.get(state.selected).map(memo::markdown::export_memo).unwrap_or_default();
+    let word = t("s_nz_markdown");
+    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("copy").wrapping();
+    let response = ui.add_enabled(!copied.trim().is_empty(), button).on_hover_text(t("s_nz_markdown_h"));
+    if response.clicked() {
+        ui.ctx().copy_text(copied);
+        state.copied_at = Some(now);
     }
 }
 
@@ -844,7 +867,8 @@ impl FieldState {
 }
 
 /// The field of the text of `memo` in its look (the first line as the heading, styles, lists and tables), and the
-/// keys that change the look (Ctrl+B and the others, Enter and Backspace in a list, Tab in a table). What is typed
+/// keys that change the look (Ctrl+B and the others, Enter and Backspace in a list, Tab in a table). Signs of
+/// Markdown turn into the look as they are typed or pasted, and Ctrl+Z brings them back. What is typed
 /// changes the memo at once. The page draws it under its bar; the window of a memo over the game draws it alone.
 pub(crate) fn memo_field(
     ui: &mut Ui,
@@ -857,11 +881,16 @@ pub(crate) fn memo_field(
     let id = field.id;
     let now = versekit_core::export::now_unix();
     let mut changed = false;
-    let (before, look_before) = (memo.text.clone(), memo.look.clone());
     let mut action = field.action;
     let mut outcome = None;
-    if field.interactive && ui.memory(|memory| memory.has_focus(id)) {
+    let focused = field.interactive && ui.memory(|memory| memory.has_focus(id));
+    if focused && action.is_none() {
+        changed |= rich::paste_markdown(ui, id, memo, caret, now);
+    }
+    let (before, look_before) = (memo.text.clone(), memo.look.clone());
+    if focused {
         action = action.or_else(|| rich::shortcut(ui));
+        outcome = rich::take_back_signs(ui, id, memo, caret);
         if let Some(look) = rich::backspace_leaves_list(ui, &before, &look_before, caret) {
             outcome = Some(rich::Outcome::Look(look));
         }
@@ -955,6 +984,9 @@ pub(crate) fn memo_field(
             None => {
                 let typing = caret.pending.take();
                 changed |= memo.edit(&text, cursor, typing, now);
+                if let Some(cursor) = cursor {
+                    rich::turn_typed(ui, id, memo, caret, cursor, now);
+                }
             }
         }
     }
@@ -2360,6 +2392,169 @@ mod tests {
         assert!(!state.memos().by_id(one).unwrap().over_game);
         drop(state);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Types `text` letter by letter into the field, one frame each; the time after it.
+    fn type_letters(ctx: &egui::Context, state: &mut NotesState, text: &str, mut time: f64) -> f64 {
+        for letter in text.chars() {
+            time += 0.05;
+            let event = if letter == '\n' {
+                key(egui::Key::Enter, egui::Modifiers::NONE)
+            } else {
+                Event::Text(letter.to_string())
+            };
+            frame(ctx, state, 900.0, time, vec![event]);
+        }
+        time
+    }
+
+    #[test]
+    fn typed_markdown_turns_into_the_look_and_ctrl_z_brings_just_the_signs_back() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (ctx, mut state) = page_with("");
+        let undo = || vec![key(egui::Key::Z, egui::Modifiers::COMMAND)];
+        let mut time = type_letters(&ctx, &mut state, "Titel\n2*3*4 **fett**", 1.0);
+        let memo = &state.memos().items[0];
+        assert_eq!(memo.text, "Titel\n2*3*4 fett", "the signs are gone, the product stays");
+        assert_eq!(memo.look.runs(16), [(0..12, 0), (12..16, BOLD)]);
+        // What follows is not bold.
+        time = type_letters(&ctx, &mut state, " x", time);
+        assert_eq!(state.memos().items[0].text, "Titel\n2*3*4 fett x");
+        assert_eq!(state.memos().items[0].look.runs(18), [(0..12, 0), (12..16, BOLD), (16..18, 0)]);
+        // The first Ctrl+Z takes back what was typed after it, the second the signs, the third what was typed before.
+        frame(&ctx, &mut state, 900.0, time + 0.1, undo());
+        assert_eq!(state.memos().items[0].text, "Titel\n2*3*4 fett");
+        frame(&ctx, &mut state, 900.0, time + 0.2, undo());
+        let memo = &state.memos().items[0];
+        assert_eq!((memo.text.as_str(), memo.look.is_plain()), ("Titel\n2*3*4 **fett**", true));
+        // Typing on leaves the signs that were brought back.
+        time = type_letters(&ctx, &mut state, " y", time + 0.3);
+        assert_eq!(state.memos().items[0].text, "Titel\n2*3*4 **fett** y");
+        frame(&ctx, &mut state, 900.0, time + 0.1, undo());
+        assert_eq!(state.memos().items[0].text, "Titel\n2*3*4 **fett**");
+        frame(&ctx, &mut state, 900.0, time + 0.2, undo());
+        assert!(!state.memos().items[0].text.contains("fett"), "{}", state.memos().items[0].text);
+
+        // A list, long after typing: the undo step is not lost.
+        let (ctx, mut state) = page_with("Titel");
+        mark(&ctx, &mut state, 5..5, 1.0);
+        let time = type_letters(&ctx, &mut state, "\n- ", 1.0);
+        let memo = &state.memos().items[0];
+        assert_eq!((memo.text.as_str(), memo.look.line_kind(1)), ("Titel\n", LineKind::Bullet));
+        for later in 1..5 {
+            frame(&ctx, &mut state, 900.0, time + f64::from(later), Vec::new());
+        }
+        frame(&ctx, &mut state, 900.0, time + 6.0, undo());
+        let memo = &state.memos().items[0];
+        assert_eq!((memo.text.as_str(), memo.look.is_plain()), ("Titel\n- ", true));
+        assert_eq!(state.caret.selection, 8..8);
+    }
+
+    #[test]
+    fn pasted_markdown_gets_its_look_and_its_table_and_is_copied_as_markdown() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (ctx, mut state) = page_with("Einkauf\nalt");
+        mark(&ctx, &mut state, 8..11, 1.0);
+        let pasted = "- **Gold** 3\n- *Erz*\n\n| Ort | Menge |\n| --- | --- |\n| Orison | 5 |";
+        frame(&ctx, &mut state, 900.0, 1.1, vec![Event::Paste(pasted.into())]);
+        let memo = &state.memos().items[0];
+        assert_eq!(memo.text, "Einkauf\nGold 3\nErz\n\nOrt\tMenge\nOrison\t5");
+        assert_eq!(memo.look.line_kind(1), LineKind::Bullet);
+        assert_eq!(memo.look.line_kind(5), LineKind::Table);
+        assert!(memo.look.all_have(8..12, BOLD) && memo.look.all_have(15..18, ITALIC));
+
+        // The button copies the memo with its signs.
+        let scheme = versekit_core::theme::current();
+        let copy = |state: &mut NotesState, time: f64| {
+            let mut found = Vec::new();
+            let mut at = egui::Pos2::ZERO;
+            for step in 0..4 {
+                let press = |pressed| Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let events = match step {
+                    0 => Vec::new(),
+                    1 => vec![Event::PointerMoved(at)],
+                    2 => vec![press(true)],
+                    _ => vec![press(false)],
+                };
+                let input = egui::RawInput {
+                    time: Some(time + f64::from(step) * 0.05),
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0))),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    layout::page(ui, scheme, "notes-test", |ui| show_page(ui, scheme, state));
+                });
+                output.textures_delta.clear();
+                for clipped in &output.shapes {
+                    if let egui::epaint::Shape::Text(text) = &clipped.shape
+                        && text.galley.text() == t("s_nz_markdown")
+                    {
+                        at = text.visual_bounding_rect().center();
+                    }
+                }
+                found.extend(output.platform_output.commands.into_iter().filter_map(|command| match command {
+                    egui::OutputCommand::CopyText(text) => Some(text),
+                    _ => None,
+                }));
+            }
+            found
+        };
+        assert_eq!(copy(&mut state, 2.0), [format!("Einkauf\n{pasted}")]);
+        assert!(texts_of(&ctx, &mut state, 2.5).contains(&t("s_nz_markdown_kopiert")));
+
+        // Ctrl+Z brings the pasted signs back, once more what stood there before.
+        rich::restore_selection(&ctx, text_id(state.epoch), &state.caret.selection.clone());
+        frame(&ctx, &mut state, 900.0, 3.0, Vec::new());
+        frame(&ctx, &mut state, 900.0, 3.1, vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+        assert_eq!(state.memos().items[0].text, format!("Einkauf\n{pasted}"));
+        assert!(state.memos().items[0].look.is_plain());
+        frame(&ctx, &mut state, 900.0, 3.2, vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+        assert_eq!(state.memos().items[0].text, "Einkauf\nalt");
+
+        // Text without Markdown goes in as it is.
+        mark(&ctx, &mut state, 11..11, 4.0);
+        frame(&ctx, &mut state, 900.0, 4.1, vec![Event::Paste(" 2*3*4 C:\\*.*".into())]);
+        assert_eq!(state.memos().items[0].text, "Einkauf\nalt 2*3*4 C:\\*.*");
+        assert!(state.memos().items[0].look.is_plain());
+    }
+
+    fn texts_of(ctx: &egui::Context, state: &mut NotesState, time: f64) -> Vec<String> {
+        frame(ctx, state, 900.0, time, Vec::new()).0
+    }
+
+    /// Pictures of a page with pasted Markdown, in the darkest and the lightest scheme; with `VERSEKIT_PICTURES` set
+    /// they are kept in that folder, to be looked at.
+    #[test]
+    fn a_pasted_note_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame as picture, keep};
+        let _language = crate::language_lock();
+        for language in [Choice::De, Choice::En] {
+            set_thread_language(language);
+            for scheme in dark_and_light() {
+                let ctx = context();
+                crate::apply(&ctx, scheme);
+                let mut state = NotesState::default();
+                state.add(0.0);
+                let pasted = "Einkauf\n- **Gold** 3 SCU\n- *Erz* und ~~Gas~~\n\n1. Orison\n2. Area18\n\n| Ort | Menge |\n|---|---|\n| **Orison** | 5 |\n| Area18 | 12 |";
+                let done =
+                    versekit_core::memo::markdown::paste("", &Default::default(), 0..0, pasted).expect("Markdown");
+                state.memos.items[0].rebuild(done.text, done.look, 1);
+                let image = picture(&ctx, scheme, vec2(1000.0, 640.0), 1.0, |ui| {
+                    layout::page(ui, scheme, "notes-test", |ui| show_page(ui, scheme, &mut state));
+                });
+                if let Some(path) = keep(&image, &format!("notiz-markdown-{language:?}-{}.png", scheme.id)) {
+                    eprintln!("picture: {}", path.display());
+                }
+            }
+        }
     }
 
     #[test]

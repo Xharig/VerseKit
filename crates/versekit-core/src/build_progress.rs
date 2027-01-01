@@ -104,16 +104,17 @@ impl Step {
         }
     }
 
-    /// Its share of the whole build, by the time it takes; the shares add up to one.
+    /// Its share of the whole build, by the time it takes; the shares add up to one. The step of the contracts reads
+    /// the places and the reputation as well, side by side: those two steps then only take what was read.
     fn weight(self) -> f64 {
         match self {
             Step::Archive => 0.05,
             Step::Corrections => 0.02,
             Step::Texts => 0.03,
-            Step::Contracts => 0.09,
-            Step::Places => 0.09,
-            Step::Blueprints => 0.42,
-            Step::Reputation => 0.24,
+            Step::Contracts => 0.52,
+            Step::Places => 0.01,
+            Step::Blueprints => 0.30,
+            Step::Reputation => 0.01,
             Step::Scmdb => 0.05,
             Step::Save => 0.01,
         }
@@ -123,10 +124,10 @@ impl Step {
     /// does not count.
     fn readings(self) -> usize {
         match self {
-            Step::Contracts | Step::Places => 1,
+            // The contracts, the places and the reputation, read side by side.
+            Step::Contracts => 1,
             // The contracts of the generators, the blueprints, the items with values.
             Step::Blueprints => 3,
-            Step::Reputation => 2,
             _ => 0,
         }
     }

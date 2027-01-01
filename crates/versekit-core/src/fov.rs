@@ -170,7 +170,7 @@ pub fn rating(actual_mm: f64, target_mm: f64) -> (Grade, f64) {
 /// From the card as measured, the size of a pixel: `measured_px` is the width to which the player has drawn the
 /// rectangle until it matched the card.
 pub fn mm_per_pixel(measured_px: f64) -> Option<f64> {
-    (measured_px > 0.0).then(|| CARD_WIDTH_MM / measured_px)
+    (measured_px > 0.0).then_some(CARD_WIDTH_MM / measured_px)
 }
 
 /// The width of the screen in millimetres.

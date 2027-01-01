@@ -6,6 +6,57 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.15.0-rc1 - 2027-01-01
+
+> Testversion 5.15.0-rc1: Du meldest Fehler direkt in VerseKit, siehst vorher, was
+> öffentlich wird, und liest die Antwort unter „Meine Meldungen“. Dazu kommen eine
+> Landehilfe, das Farbschema „Blau“, Stream-Deck-Profile für weitere Größen und
+> Bilder für drei weitere Geräte in der Joystick-Karte.
+
+### Neu
+
+- **Fehler melden über GitHub, mit Antworten in VerseKit:** Du wählst Art und Bereich und siehst vor dem Senden, was öffentlich auf GitHub steht und was privat beim Entwickler bleibt. Ein GitHub-Konto brauchst du nicht. Unter „Meine Meldungen“ liest du Antworten und schreibst zurück. Ältere Fassungen senden weiter, ihre Berichte bleiben privat.
+- **Antworten im Overlay:** Gibt es auf eine deiner Meldungen eine neue Antwort, steht im offenen Overlay eine Zeile über den Reitern, dazu ein Hinweis mit dem Titel und eine Zahl am Reiter „Hinweise“. Ein Klick öffnet „Meine Meldungen“. Der Text der Antwort steht nicht im Overlay. Dasselbe passiert, wenn eine deiner Meldungen erledigt ist. Abschalten kannst du es in den Einstellungen des Overlays.
+- **Overlay, neue Hinweise:** Was kommt, während das Overlay eingeklappt oder versteckt ist, zählt beim Aufklappen noch als neu, auch ohne Reiter.
+- **Landehilfe:** Eine neue Kachel rechnet aus Radarhöhe und Sinkrate, wie lange es bis zum Boden dauert. Unter 10 Sekunden wird sie gelb, unter 5 Sekunden rot. Auf breiten Kacheln stehen Abstand und Sinkrate daneben. Über unebenem Boden ist die Zeit eine Schätzung. Anregung: HoboKit (Hobo Security).
+- **Kacheln nur bei Bedarf:** Im Reiter „Anpassen“ wählst du für jede Kachel des Dashboards, wann sie erscheint: immer, nur bei einer Warnung oder nur beim Sinken. „Nur bei einer Warnung“ steht nur bei Kacheln zur Wahl, die eine Warnung kennen. Das gilt in der Übersicht und im Overlay. Ab Werk steht alles auf „Immer“. Anregung: HoboKit (Hobo Security).
+- **Presets weitergeben:** Du speicherst ein Preset als Datei und öffnest die Datei eines anderen Spielers. Vor dem Hinzufügen siehst du, was drinsteht. Es kommt immer als neues Preset dazu, und in der Datei steht nichts über dich. Anregung: HoboKit (Hobo Security).
+- **Hinter dem Auftrag steht, was du gerade brauchst:** Im Overlay schaltest du bei den laufenden Aufträgen zwischen „Baupläne“ und „Aktuelles Ziel“ um. Mit dem Ziel steht der Wortlaut des Spiels direkt hinter dem Titel, weitere Ziele werden gezählt. Dieselbe Wahl gibt es in den Einstellungen des Overlays. Ab Werk bleibt es bei den Bauplänen.
+- **Ausstattungen mit dem KRT Profit Basetool abgleichen:** Ein eigener Schalter im Hangar-Bereich gleicht die Ausstattungen der verknüpften Schiffe in beide Richtungen ab. Vor dem ersten Mal siehst du eine Vorschau. Konflikte und Löschungen fragt VerseKit nach, vorher sichert es den Hangar. Welche Ausstattung im Spiel eingebaut ist, bleibt bei dir. Dafür braucht es im Basetool drei zusätzliche Erlaubnisse, sonst bleibt alles wie bisher.
+- **Farbschema „Blau“:** Unter „Darstellung“ gibt es ein siebtes Farbschema in kräftigem Blau. Es gilt wie die anderen für das Overlay und alle Fenster. Wunsch von MDCommander.
+- **Stream Deck, virtuelle Decks und Stream Deck Mobile in jeder Größe:** Das virtuelle Stream Deck bekommt jetzt ein eigenes Profil, und Stream Deck Mobile auch in kleineren Größen. Es gibt sie in 8 × 4, 5 × 3, 3 × 4 und 3 × 2, das Plugin nimmt die größte, die passt. Änderst du die Größe, wechselt das Deck auf dieselbe Seite im passenden Profil. Je Größe fragt die Stream-Deck-Software einmal, ob sie das Profil installieren soll. Größenwechsel erkennt sie ab Version 7.0. Dein bisheriges Profil bleibt, wie es ist.
+- **Joystick-Karte, Stick anlernen:** Der Schubhebel Virpil MongoosT-50CM3, der Logitech X52 und der Logitech X56 haben jetzt ein Bild. Ihre Knopfnummern sind nicht verlässlich bekannt, deshalb lernst du sie einmal an: Im Bild blinkt eine Stelle, du drückst sie am Gerät, und VerseKit merkt sich die Nummer für dieses Gerät. Du kannst Stellen überspringen, einen Schritt zurückgehen, eine einzelne Stelle neu anlernen oder alles verwerfen. Liegt ein Knopf schon an einer anderen Stelle, fragt VerseKit nach. An deiner Belegung ändert sich nichts. Was in keinem Bild zu sehen ist, steht unter „Weitere Eingaben“. Geprüft ist das bisher nur mit nachgestellten Eingaben. Hast du eines der Geräte, sag gern Bescheid, ob alles passt.
+- **Stream Deck, abgeschaltete Emotes:** Emotes, die Star Citizen gerade abgeschaltet hat, tragen in der Auswahl den Hinweis „im Spiel abgeschaltet“. Zurzeit sind das zum Beispiel Verbeugen, Tanzen, Schlafen und Verspotten. Schaltet das Spiel sie wieder ein, verschwindet der Hinweis von selbst. Deine Tasten bleiben, wie sie sind.
+- **Lizenztexte:** VerseKit liefert jetzt die Lizenztexte aller verwendeten freien Bibliotheken mit. Du findest sie unter „Danke & Lizenzen“ und als Datei „LIZENZEN-Bibliotheken.txt“ neben dem Programm, unter Linux im AppImage unter `usr/share/doc/versekit`.
+- **Notizen, Markdown:** Schreibst du `**fett**`, `*kursiv*`, `~~durchgestrichen~~`, `- ` oder `1. `, formatiert VerseKit den Text sofort, auch in den Notizen über dem Spiel. Auch eingefügter Markdown-Text mit Listen und Tabellen erscheint gleich formatiert. Strg+Z holt die Zeichen zurück, und „Als Markdown kopieren“ gibt dir die Notiz als Markdown-Text. Idee von Horthy [KRT].
+- **Aktive Installationen zählen:** VerseKit holt einmal am Tag die kleine Datei `aktiv.json` aus dem Release seiner eigenen Version bei GitHub, damit sich zählen lässt, wie viele Installationen es je Version gibt. Das gilt für alle, auch wenn du bei „Nutzung zählen lassen“ mit „Nein“ geantwortet hast. Mit geht nur die Kennung mit der Versionsnummer, GitHub sieht wie bei jedem Abruf die IP-Adresse, und Xharig sieht nur eine Summe. Mit `VERSEKIT_NO_NET=1` unterbleibt es. Einzelheiten stehen in der Datenschutz-Erklärung.
+
+### Geändert
+
+- **Fehler melden:** „GitHub-Formular …“ und „Angaben kopieren“ gibt es nicht mehr. „Als ZIP speichern“ erscheint, wenn das Senden nicht geklappt hat oder gerade nicht geht, und lässt deinen Text stehen.
+- **Stream Deck mit 32 Tasten, Auswahl statt Blättern:** Auf dem XL, auf Stream Deck Mobile und auf dem virtuellen Deck in 8 × 4 öffnet ein Druck auf Flug, Arbeit, Zu Fuß oder VerseKit jetzt eine Auswahl mit einer großen Taste je Seite. Jede Seite geht über ihre Taste auf, Folgeblätter gibt es nicht mehr. Ein weiterer Druck auf denselben Bereich öffnet seine erste Seite und blättert dann weiter, lang gedrückt kommst du zur Auswahl zurück. Punkte und ein kleiner Name auf der Taste zeigen, welche Seite offen ist. Kein Text und kein Punkt berührt mehr die Ecken der Taste, lange Namen stehen zweizeilig. Auf den englischen Profilen stehen jetzt auch die Plus- und Minus-Tasten auf Englisch. Die Stream-Deck-Software fragt einmal, ob sie das neue Profil installieren soll.
+- **Stream Deck MK.2, Mini und kleine Größen, Auswahl statt Blättern:** Auch der MK.2, der Mini und die Größen 5 × 3, 3 × 4 und 3 × 2 von Stream Deck Mobile und den virtuellen Decks öffnen jetzt eine Auswahl mit einer großen Taste je Seite. Passt eine Seite nicht auf die Tasten, ist sie geteilt, und die Taste des Bereichs blättert hindurch. Bei 5 × 3 und 3 × 4 liegen „Annehmen“ und „Ablehnen“ auf jeder Seite, bei 3 × 2 auf einer Startseite, die du erreichst, wenn du auf der Auswahl den Bereich lang drückst. Keine Aktion des bisherigen Profils fehlt. Die Stream-Deck-Software fragt einmal, ob sie das neue Profil installieren soll. Neo, + und + XL bleiben wie bisher.
+- **Schiffe ohne Frachtangabe:** Wo die Spieldaten keine Fracht nennen, steht jetzt „unbekannt“ statt „0 SCU“.
+- **Hangar, Name im RSI-Store:** Für weitere Schiffe kennt VerseKit den Namen aus dem RSI-Store, zum Beispiel „Carrack w/C8X“, „Dragonfly Black“ oder „600i Explorer“, und ordnet Käufe unter diesem Namen dem Schiff zu.
+
+### Behoben
+
+- **Overlay, Hilfetexte:** Ein Hilfetext ragt nicht mehr rechts aus einem schmalen Overlay.
+- **Nach oben:** Der Knopf „Nach oben“ wirkt auch dann, wenn sich die Liste im selben Moment verschiebt, zum Beispiel weil der Streifen zum Katalog erscheint, und die Liste springt danach nicht mehr von selbst.
+- **Baupläne bei Aufträgen:** Aufträge ohne Bauplan-Belohnung, etwa viele „Verified Bounty“, zeigten den Bauplan-Stand eines anderen Auftrags mit gleichem Titel. Jetzt steht dort kein Stand mehr, im Overlay und auf der Übersicht. Unteraufträge zählen ihre eigenen Baupläne. Dafür liest VerseKit den Katalog einmal neu aus den Spieldaten.
+- **Warnlampe Kühlung:** Die Lampe COOL stand immer auf „aus“, auch mit laufenden Kühlern. Sind die Kühler eingeschaltet, zeigt sie jetzt „In Ordnung“, Warnungen bleiben wie bisher. Gemeldet von Lord Cyberus [KRT].
+- **Erster Start:** Auf einem frischen Rechner erschien „Fehler melden (1)“, weil der Ordner für die Spieltasten des Stream Decks noch fehlte. VerseKit legt ihn jetzt selbst an.
+- **Ältere Version:** Nach dem Zurückgehen auf eine ältere Version bleiben die XP in den Auftragstiteln erhalten, sofern diese ältere Version 5.15.0-rc1 oder neuer ist. VerseKit liest die Daten dafür neu aus den Spieldaten, auch die Stufen der Raffinerie-Verfahren.
+- **Qualität je Rezeptplatz:** Die Qualität eines selbst gebauten Teils wird jetzt am Platz im Rezept gespeichert. Hätte ein Bauplan zwei gleich benannte Plätze, bekäme jeder seinen eigenen Regler. Derzeit gibt es im Spiel keinen solchen Bauplan.
+- **Batterieplatz des Schiffs:** In der Ausstattung steht er jetzt als „fest verbaut“, statt „Größe unbekannt“ und eine Liste aller Batterien zu zeigen (zum Beispiel bei der Gladius). Die Batterien in Radaren bleiben wählbar.
+- **Hersteller bei Bauplänen:** Die Helme Novikov und Pembroke nennen jetzt ihren Hersteller Caldera. Bauplan-Katalog, „Herstellung“, Wertetabelle und Shops zeigen bei jedem Gegenstand denselben Hersteller, und zwar den aus der Beschreibung im Spiel. Der Schild Glacis kommt jetzt zum Beispiel überall von Basilisk.
+- **Fertigung, Bergbau-Gadgets:** Die herstellbaren Bergbau-Gadgets wie OptiMax oder BoreMax stehen unter „Utility · Gadgets“ statt unter „Sonstiges“.
+- **Basetool-Abgleich:** Eine Antwort auf eine Rückfrage gilt nur noch für das, was auf der Karte stand: Haben sich die Mengen im Lager inzwischen geändert oder ist das Schiff oder der Bauplan wieder hier, fragt VerseKit neu.
+- **Stream Deck, Blättertaste:** Der Pfeil auf der Taste zum Blättern ist jetzt so groß wie die anderen Symbole.
+- **Stream Deck, Punkte der Seitentasten:** Bei vielen Unterseiten bleibt die Punktreihe ganz auf der Taste.
+- **Biometrie:** Das Skelett war in den Farbschemata mit orangem, rotem und gelbem Akzent bräunlich oder trüb. Jetzt ist es dort hellgrau. Gemeldet von Lord Cyberus [KRT].
+- **Zerlegen, Dauer:** Zerlegen zeigt wieder die richtige Dauer statt 0 Sekunden.
+
 ## v5.14.0 - 2026-12-29
 
 > Update 5.14.0 zeigt gleiche Angaben überall gleich: Baupläne, Belohnungen, Finanzen,

@@ -216,6 +216,7 @@ pub struct Pass<'a> {
     /// Who the own game account is (blueprints of other accounts do not go out).
     pub own_account: &'a OwnAccount,
     applying: &'a AtomicBool,
+    store: &'a dyn Fn(&mut Map) -> Result<(), ApiError>,
 }
 
 impl Pass<'_> {
@@ -228,6 +229,12 @@ impl Pass<'_> {
     /// that would ask for another sync.
     pub fn apply_local<R>(&self, work: impl FnOnce() -> R) -> R {
         raised(self.applying, work)
+    }
+
+    /// Writes `state` to disk in the middle of an area, with the decisions made meanwhile: for what has to be
+    /// known again should the program end during the next step.
+    pub fn store(&self, state: &mut Map) -> Result<(), ApiError> {
+        (self.store)(state)
     }
 }
 
@@ -533,6 +540,7 @@ impl Engine {
                     locations: &mut locations,
                     own_account: &self.own_account,
                     applying: &self.applying,
+                    store: &|state| self.save(state),
                 };
                 match area.run(&mut pass) {
                     Ok(result) => {
@@ -1324,6 +1332,15 @@ impl SyncHandle {
         let engine = self.engine.clone();
         let login = self.login.clone();
         self.job(move |conn| {
+            // Without a pass since the start the identifier is not known yet, and with it which state file goes:
+            // the Basetool says it as long as the connection stands.
+            let known = engine.status.get().1.and_then(|s| s.installation_id.clone());
+            let asked = match known {
+                None if conn.connected() && !conn.paused() => conn.service_document().ok(),
+                _ => None,
+            };
+            let asked = asked.as_ref().and_then(|doc| get_str(doc, "installationId")).map(crate::text::py_strip);
+            let asked = asked.filter(|id| !id.is_empty()).map(str::to_string);
             conn.disconnect();
             // A running pass ends first (its requests now fail); otherwise it
             // would write the state file again after it was deleted.
@@ -1332,7 +1349,7 @@ impl SyncHandle {
                 area.forget();
             }
             let id = engine.status.get().1.and_then(|s| s.installation_id.clone());
-            if let Some(id) = id {
+            if let Some(id) = id.or(asked) {
                 state::forget_installation(&engine.paths, &id);
             }
             if engine.paths.settings_value(scopes::SETTING_ROUTES_OPEN).is_some() {

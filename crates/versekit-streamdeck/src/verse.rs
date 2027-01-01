@@ -31,6 +31,10 @@ use versekit_core::streamdeck::{self, Command, KeyFile, State};
 /// The most bytes of an answer of VerseKit.
 pub const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a check waits for an answer: it waits for the answer itself, however slow the computer is; only a
+/// VerseKit that never answers ends the wait.
+#[cfg(test)]
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Why VerseKit gave no answer to use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +89,8 @@ pub struct Http {
     test: Option<String>,
     /// What the plugin calls itself in [`streamdeck::PLUGIN_HEADER`]; the Stream Deck plugin names nothing.
     name: Option<&'static str>,
+    /// How long one request waits for the connection; the answer may take twice as long ([`TIMEOUT`]).
+    patience: Duration,
 }
 
 /// The key file the plugin works with now: the one of the real data while it answers, else the one of a run on a copy
@@ -111,13 +117,13 @@ impl Http {
                 std::thread::sleep(WATCH_EVERY);
             }
         });
-        Http { paths, key: None, reachable: started.is_ok().then_some(reachable), test, name: None }
+        Http { paths, key: None, reachable: started.is_ok().then_some(reachable), test, name: None, patience: TIMEOUT }
     }
 
     /// An [`Http`] that holds `key` already and whose watch says `reachable`, for a check (no key file is read).
     #[cfg(test)]
     pub fn with_reachable(paths: Paths, key: KeyFile, reachable: Arc<AtomicBool>) -> Http {
-        Http { paths, key: Some(key), reachable: Some(reachable), test: None, name: None }
+        Http { paths, key: Some(key), reachable: Some(reachable), test: None, name: None, patience: PATIENCE }
     }
 
     /// Names the plugin in every request. Used by the Touch Portal plugin, which includes this file.
@@ -154,7 +160,7 @@ impl Http {
         if self.reachable.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
             return Err(Missing::Unreachable);
         }
-        let result = exchange_as(self.name, &key, method, path, body);
+        let result = exchange_as(self.name, self.patience, &key, method, path, body);
         if matches!(result, Err(Missing::Unreachable) | Ok((401 | 429, _))) {
             self.key = None;
         }
@@ -176,22 +182,23 @@ fn answers(key: Option<&KeyFile>) -> bool {
 /// [`Missing::Unreachable`] or [`Missing::Broken`].
 #[cfg(test)]
 pub fn exchange(key: &KeyFile, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), Missing> {
-    exchange_as(None, key, method, path, body)
+    exchange_as(None, TIMEOUT, key, method, path, body)
 }
 
 /// [`exchange`] of a plugin that names itself.
 fn exchange_as(
     name: Option<&str>,
+    patience: Duration,
     key: &KeyFile,
     method: &str,
     path: &str,
     body: Option<&str>,
 ) -> Result<(u16, String), Missing> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, key.port));
-    let mut stream = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|_| Missing::Unreachable)?;
+    let mut stream = TcpStream::connect_timeout(&address, patience).map_err(|_| Missing::Unreachable)?;
     // VerseKit may still be waiting for the game: it has to be able to answer before this gives up.
-    let _ = stream.set_read_timeout(Some(TIMEOUT * 2));
-    let _ = stream.set_write_timeout(Some(TIMEOUT));
+    let _ = stream.set_read_timeout(Some(patience * 2));
+    let _ = stream.set_write_timeout(Some(patience));
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
         key.port, key.key
@@ -388,6 +395,7 @@ mod tests {
             reachable: None,
             test: Some(apart.clone()),
             name: None,
+            patience: PATIENCE,
         };
         assert_eq!(new_plugin().state(None), Err(Missing::NoKeyFile), "no run at all");
         streamdeck::write_key_file_at(&apart, &real_server()).expect("file of the copy");

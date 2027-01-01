@@ -41,6 +41,9 @@
 //! | `overview` | the lines and decision cards of the connection page |
 //! | `decisions` | what the player decides when the two sides differ |
 //! | `ship_sync` | the hangar against the ships over there: identifiers, plan and change sets, without the net |
+//! | `loadout_sync` | the equipments of the hangar against the loadouts over there: plan, without the net |
+//! | `loadout_area` | the area loadouts: feed, preview, questions, change sets |
+//! | `loadout_catalog` | the parts and ports of the catalog the loadouts need, kept in a file |
 //! | `orgstock` | the storage of the own units: reading, booking, looking up goods |
 //! | `demand` | what the open orders of the own units still need, in memory only |
 //! | `refinery_sync` | the refinery jobs against the own refinery orders: plan and taking over, without the net |
@@ -73,6 +76,9 @@ pub mod http;
 pub mod joborders;
 pub mod jose;
 pub mod key;
+pub mod loadout_area;
+pub mod loadout_catalog;
+pub mod loadout_sync;
 pub mod loaners;
 pub mod orgstock;
 pub mod orgunits;

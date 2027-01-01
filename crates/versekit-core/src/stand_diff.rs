@@ -369,6 +369,19 @@ fn added_by_reader(area: &str, path: &str) -> bool {
         .any(|(begins, field)| area.starts_with(begins) && path.split(['.', '[']).any(|part| part == *field))
 }
 
+/// What a later reader writes differently from the same data, seen on the ships: more names of the RSI store, and no
+/// cargo value where an older reader wrote 0.
+fn read_differently(area: &str, diff: &FieldDiff) -> bool {
+    if !area.starts_with("schiffe.") {
+        return false;
+    }
+    let more_names = diff.old.is_none() && (diff.path == "shop" || diff.path.starts_with("shop["));
+    let no_cargo = diff.path == "werte.fracht"
+        && diff.new.is_none()
+        && diff.old.as_ref().is_some_and(|old| old.same_as(&Leaf::Int(0)));
+    more_names || no_cargo
+}
+
 /// Two texts that differ only in their writing, as a raw name and a readable one of the same thing do
 /// (`RSI_Ursa_CargoGrid_Rear` and `RSI Ursa CargoGrid Rear`): case, underscores and spacing.
 fn respelled(old: Option<&Leaf>, new: Option<&Leaf>) -> bool {
@@ -397,7 +410,7 @@ fn diff_entry(old: &Entry, new: &Entry, common: Option<&Common>, notes: &mut Vec
             let shape = shape_of(&d.path);
             let only_old = d.new.is_none() && !common.new.contains(&shape);
             let only_new = d.old.is_none() && !common.old.contains(&shape);
-            if only_new && added_by_reader(common.area, &d.path) {
+            if (only_new && added_by_reader(common.area, &d.path)) || read_differently(common.area, d) {
                 return false;
             }
             if only_old || only_new {

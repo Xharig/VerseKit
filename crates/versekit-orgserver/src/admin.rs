@@ -441,8 +441,8 @@ fn login_form(server: &Server, de: bool, note: Option<(Tone, &str)>, status: u16
          </form><p class=\"hinweis\">{expiry} {brake}</p>{portal}</section>",
         expiry = pick(
             de,
-            "Das Formular gilt 10 Minuten; danach zeigt die Seite ein frisches.",
-            "The form is valid for 10 minutes; after that the page shows a fresh one.",
+            "Das Formular gilt 10 Minuten. Danach zeigt die Seite ein frisches.",
+            "The form is valid for 10 minutes. After that the page shows a fresh one.",
         ),
         intro = pick(
             de,

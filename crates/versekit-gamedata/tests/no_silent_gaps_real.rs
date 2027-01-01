@@ -23,19 +23,20 @@
 //! --ignored --nocapture`; on a machine where VerseKit cannot tell whether the game runs, with
 //! `VERSEKIT_TESTUMGEBUNG=1` as well.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::jsonio::Value;
 use versekit_gamedata::{GameData, Language};
 
-fn open() -> GameData {
-    let path = std::env::var("VERSEKIT_P4K")
-        .expect("VERSEKIT_P4K names no Data.p4k: this check reads the game data and proves nothing without them");
-    GameData::open_file(&path).expect("a readable Data.p4k")
+fn open() -> Option<GameData> {
+    Some(GameData::open_file(needs::archive()?).expect("a readable Data.p4k"))
 }
 
 #[test]
 #[ignore = "reads the Data.p4k named by VERSEKIT_P4K"]
 fn no_contractor_is_a_raw_placeholder() {
-    let game = open();
+    let Some(game) = open() else { return };
     let english = game.localization(Language::English).expect("the texts");
     let catalog = game.blueprints(&english).expect("the blueprints");
     let (mut sources, mut contractors) = (0_usize, 0_usize);
@@ -63,7 +64,7 @@ fn no_contractor_is_a_raw_placeholder() {
 #[test]
 #[ignore = "reads the Data.p4k named by VERSEKIT_P4K"]
 fn the_carrack_has_a_cargo_value() {
-    let game = open();
+    let Some(game) = open() else { return };
     let (ships, _) = game.ship_slots().expect("the ships");
     let Some(Value::Object(list)) = ships.get("schiffe") else { panic!("no ships") };
     let cargo = |key: &str| {

@@ -447,6 +447,8 @@ pub struct SamplePage {
     mining_refineries: bool,
     /// The tab each page of [`TABBED_PAGES`] shows, by its number there.
     tab_of: [usize; TABBED_PAGES.len()],
+    /// The connection that stands open in the tab [`KARTELL_TAB`]: its number in [`KARTELL_PARTS`].
+    kartell_tab: usize,
     /// The tab the page "Statistik" shows: an index of [`STATS_TABS`], the former pages of the statistics.
     stats_tab: usize,
     /// The page "Handel" shows its tab "Fahrten" (the former page "Routen"), not the goods.
@@ -527,6 +529,8 @@ pub struct SamplePage {
     connection: basetool_page::ConnectionState,
     /// The page "Connect org": the orgs of the open org standard.
     orgs: crate::org_connect_page::OrgConnectState,
+    /// The connection to the KRT website.
+    kartell: crate::kartell_page::KartellState,
     /// The page of the Stream Deck plugin.
     streamdeck: crate::streamdeck_page::StreamDeckState,
     /// The notice of the self-test after a patch.
@@ -779,6 +783,7 @@ pub struct SamplePage {
     overlay_dash_rows: bool,
     /// The most contracts the game allows at a time, for the head of the bar in the overlay (`3/10`).
     overlay_contracts_max: i64,
+    overlay_behind: versekit_core::live_contracts::Behind,
     /// The thresholds of the warnings from the game telemetry and the sound of the health warning.
     overlay_warnings: versekit_core::telemetry::warnings::Limits,
     /// The reminder to put the helmet back on.
@@ -1016,7 +1021,8 @@ impl MainSignals {
             | Signal::OpenMining
             | Signal::OpenSignature
             | Signal::OpenStockScan
-            | Signal::OpenBank => {
+            | Signal::OpenBank
+            | Signal::OpenReports => {
                 self.page.store(signal as u8, Ordering::Relaxed);
                 return;
             }
@@ -1065,6 +1071,7 @@ impl MainSignals {
             code if code == Signal::OpenSignature as u8 => ("hf_signatur", "hf_gruppe_industrie"),
             code if code == Signal::OpenStockScan as u8 => ("hf_meinlager", "hf_gruppe_flotte"),
             code if code == Signal::OpenBank as u8 => ("hf_bank", "hf_gruppe_handelgeld"),
+            code if code == Signal::OpenReports as u8 => ("hf_diagnose", group_of("hf_diagnose").unwrap_or_default()),
             _ => ("", ""),
         };
         // A page of the Stream Deck: any page of the menu, with its group.
@@ -1082,6 +1089,9 @@ impl MainSignals {
             page.open_page(ctx, key, group);
             if let Some(old) = view_of.filter(|old| SamplePage::successor_of(old) == Some(key)) {
                 page.show_view_of(old);
+            }
+            if code == Signal::OpenReports as u8 {
+                page.show_reports();
             }
             // The scanner of the overlay asks for the mining itself, not the refineries.
             if key == "hf_bergbau" {
@@ -1498,10 +1508,7 @@ fn with_hangar_sources<R>(
                     entity: item.entity.clone(),
                     basis: item.basis.clone(),
                     blueprint: recipe.guid.clone(),
-                    slots: recipe
-                        .tiers
-                        .first()
-                        .map_or_else(Vec::new, |tier| tier.slots.iter().map(|slot| slot.name.clone()).collect()),
+                    slots: recipe.tiers.first().map_or_else(Vec::new, |tier| equipment_box::recipe_slots(&tier.slots)),
                     made: values.product(recipe).map(|item| {
                         std::sync::Arc::new(equipment_box::MadeBy { recipe: recipe.clone(), item: item.clone() })
                     }),
@@ -1520,6 +1527,7 @@ fn with_hangar_sources<R>(
                 recipe_subtype: item.subtype.clone(),
             })
             .collect();
+        let makers = book.makers();
         let traits = blueprints
             .catalog
             .blueprints
@@ -1530,7 +1538,7 @@ fn with_hangar_sources<R>(
                     versekit_core::part_choices::Traits {
                         kind: b.kind.clone(),
                         size: b.size,
-                        maker: b.maker.clone().unwrap_or_default(),
+                        maker: versekit_core::blueprints::maker(b, &makers).unwrap_or_default().to_string(),
                         grade: b.grade,
                         class: b.class.clone().unwrap_or_default(),
                     },
@@ -1676,6 +1684,7 @@ impl SamplePage {
             craft_history: false,
             mining_refineries: false,
             tab_of: [0; TABBED_PAGES.len()],
+            kartell_tab: 0,
             stats_tab: 0,
             trade_trips: false,
             overview_customize: false,
@@ -1715,6 +1724,7 @@ impl SamplePage {
             finance: finance_page::FinanceState::sample(),
             connection: basetool_page::ConnectionState::new(None),
             orgs: crate::org_connect_page::OrgConnectState::sample(),
+            kartell: crate::kartell_page::KartellState::sample(),
             streamdeck: crate::streamdeck_page::StreamDeckState::default(),
             selftest: crate::selftest_bar::State::default(),
             org_lots: crate::org_data_stock_page::OrgLotsState::default(),
@@ -1879,6 +1889,7 @@ impl SamplePage {
             overlay_tile_names: false,
             overlay_dash_rows: versekit_core::overlay_tabs::DASH_ROWS_FROM_THE_START,
             overlay_contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT,
+            overlay_behind: Default::default(),
             overlay_warnings: versekit_core::telemetry::warnings::Limits::default(),
             overlay_helmet: versekit_core::helmet::Reminder::default(),
             overlay_fps: false,
@@ -1933,6 +1944,12 @@ impl SamplePage {
     pub fn set_biometrics_card(&mut self, across: u8, down: u8) {
         self.telemetry.card.width_halves = across;
         self.telemetry.card.height_halves = down;
+    }
+
+    /// Puts the body of the biometrics card in the state `state`, for the pictures. Comes after
+    /// [`Self::show_overview`], which starts a new sample.
+    pub fn set_sample_body(&mut self, state: crate::biometrics_card::SampleBody) {
+        self.telemetry.set_sample_body(state);
     }
 
     /// Gives every tile of the first preset of the telemetry `cells` across and down, for the pictures.
@@ -2042,11 +2059,11 @@ impl SamplePage {
         page
     }
 
-    /// [`Self::preview_still`] with patches of the live channel only, up to the current game version: for the picture
-    /// of the page "Geänderte Spielwerte".
+    /// [`Self::preview_still`] with the page "Geänderte Spielwerte" comparing two builds of the live game
+    /// ([`crate::patch_changes_page::PatchChangesState::showcase`]): for the picture of that page.
     pub fn preview_still_patches() -> Self {
         let mut page = Self::preview_still();
-        page.patch_changes = crate::patch_changes_page::PatchChangesState::sample_released();
+        page.patch_changes = crate::patch_changes_page::PatchChangesState::showcase();
         page
     }
 
@@ -2148,6 +2165,12 @@ impl SamplePage {
         };
         let areas = versekit_core::orgstd::areas::Areas::in_settings(Paths::new(paths.host.clone()));
         self.orgs = crate::org_connect_page::OrgConnectState::system(paths, &folder).with_areas(areas);
+    }
+
+    /// Connects the page "KRT website" to the connection of this machine. On a data folder fixed from outside (a
+    /// copy to try things on) the key stays inside it, never beside the one of the real installation.
+    fn connect_kartell(&mut self, paths: &Paths) {
+        self.kartell = crate::kartell_page::KartellState::system(paths);
     }
 
     /// Wires the connection page and the unit storage to a made-up Basetool
@@ -2353,6 +2376,7 @@ impl SamplePage {
         let overlay_tile_names = &mut self.overlay_tile_names;
         let overlay_dash_rows = &mut self.overlay_dash_rows;
         let contracts_max = &mut self.overlay_contracts_max;
+        let behind = &mut self.overlay_behind;
         let warnings = &mut self.overlay_warnings;
         let helmet = &mut self.overlay_helmet;
         let fps = &mut self.overlay_fps;
@@ -3006,8 +3030,24 @@ impl SamplePage {
                                 row.add(widgets::Toggle::new(&mut *overlay_earned_today, scheme));
                             }
                             // The count under a standing bounty contract.
-                            _ => {
+                            7 => {
                                 row.add(widgets::Toggle::new(&mut *overlay_bounty_line, scheme));
+                            }
+                            // What stands behind a running contract: the same switch as in the overlay.
+                            _ => {
+                                row.spacing_mut().item_spacing.x = 2.0;
+                                // A row laid out from the right takes the last choice first.
+                                let mut choices = versekit_core::live_contracts::Behind::ALL;
+                                if row.layout().main_dir() == egui::Direction::RightToLeft {
+                                    choices.reverse();
+                                }
+                                for choice in choices {
+                                    let name = language::t(choice.text_key());
+                                    let on = *behind == choice;
+                                    if crate::channel_switch::segment_shape(row, scheme, &name, on, false).clicked() {
+                                        *behind = choice;
+                                    }
+                                }
                             }
                         }
                     });
@@ -3321,6 +3361,9 @@ impl SamplePage {
                 self.tab_of[which] = shown[index];
             }
             ui.add_space(GAP);
+            if tabs[self.current_tab(which)].1 == KARTELL_TAB {
+                self.kartell_tabs(ui, scheme);
+            }
             return;
         }
         if self.page == STATS_PAGE {
@@ -3392,10 +3435,53 @@ impl SamplePage {
         if shown.contains(&self.tab_of[which]) { self.tab_of[which] } else { shown.first().copied().unwrap_or(0) }
     }
 
+    /// After a step in the history to `page`: the tab and the sub-tab it was left in then.
+    fn restore_tabs(&mut self, page: &str) {
+        if let Some((which, _)) = tabs_of(page) {
+            (self.tab_of[which], self.kartell_tab) = self.history.tabs();
+        }
+    }
+
+    /// The row of tabs in the tab [`KARTELL_TAB`]: one for each connection of the KRT the modules do not hide.
+    fn kartell_tabs(&mut self, ui: &mut egui::Ui, scheme: &Scheme) {
+        let shown = self.shown_kartell_tabs();
+        let names: Vec<String> = shown.iter().map(|tab| t(KARTELL_PARTS[*tab])).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut index = shown.iter().position(|tab| *tab == self.current_kartell_tab()).unwrap_or(0);
+        if widgets::tab_bar(ui, scheme, &names, &mut index) {
+            self.kartell_tab = shown[index];
+        }
+        ui.add_space(GAP);
+    }
+
+    /// The numbers in [`KARTELL_PARTS`] of the connections the modules do not hide.
+    fn shown_kartell_tabs(&self) -> Vec<usize> {
+        (0..KARTELL_PARTS.len()).filter(|tab| !self.page_hidden(KARTELL_PARTS[*tab])).collect()
+    }
+
+    /// The connection the tab [`KARTELL_TAB`] shows: the one chosen, or the first that shows when that one is hidden.
+    fn current_kartell_tab(&self) -> usize {
+        let shown = self.shown_kartell_tabs();
+        if shown.contains(&self.kartell_tab) { self.kartell_tab } else { shown.first().copied().unwrap_or(0) }
+    }
+
+    /// The parts the page `which` of [`TABBED_PAGES`] shows now: those of its open tab, or the one of the open sub-tab.
+    fn current_parts(&self, which: usize) -> &'static [&'static str] {
+        let (_, name, parts) = TABBED_PAGES[which].2[self.current_tab(which)];
+        if name != KARTELL_TAB {
+            return parts;
+        }
+        let at = self.current_kartell_tab();
+        &parts[at..=at]
+    }
+
     /// Opens the tab that shows the part `part`, when it is a part of a page with tabs.
     pub(super) fn open_tab_of(&mut self, part: &str) {
         if let Some((which, tab)) = tab_of_part(part) {
             self.tab_of[which] = tab;
+        }
+        if let Some(tab) = KARTELL_PARTS.iter().position(|own| *own == part) {
+            self.kartell_tab = tab;
         }
     }
 
@@ -3731,6 +3817,7 @@ impl SamplePage {
         // The game values are read in the background whatever page is open: the farm list and the
         // button of the blueprint list need them without a visit to the crafting page.
         self.crafting.tick(ui.ctx());
+        self.blueprints.makers = self.crafting.makers();
         // The self timers run whatever page is open, and tell when one has run out.
         self.contested.tick(ui.ctx());
         if let Some(name) = self.contested.take_ran_out().pop() {
@@ -3836,6 +3923,13 @@ impl SamplePage {
         self.show_usage_question(ui.ctx(), scheme);
         self.show_retired_notice(ui.ctx(), scheme);
         self.show_star_hint(ui.ctx(), scheme);
+        // The own reports: the page before preselects the area, and answers are asked for now and then.
+        if let Some(state) = &mut self.diagnose {
+            if self.page != "hf_diagnose" {
+                state.came_from(&self.page);
+            }
+            state.background(ui.ctx());
+        }
         self.data_folder.dialogs(ui.ctx(), scheme, self.store.as_ref().map(|store| &store.paths));
         if self.dialog_open {
             let (answered, close) = widgets::dialog(ui.ctx(), scheme, "musterdialog", |ui| {
@@ -4002,6 +4096,7 @@ impl SamplePage {
         page.load_page_tabs(&paths);
         page.connect_system(&paths);
         page.connect_orgs(&paths);
+        page.connect_kartell(&paths);
         page.streamdeck = streamdeck_page_state(&paths);
         page.contracts = contract_log::LogData::load(&paths);
         page.stats = statistics_page::StatsState::of(&paths);
@@ -4206,7 +4301,40 @@ impl SamplePage {
         }
     }
 
+    /// The report page on the data folder given, with nothing to send to (pictures of the website).
+    pub fn report_page(
+        &mut self,
+        paths: versekit_core::paths::Paths,
+        version: &str,
+    ) -> &mut diagnose_page::DiagnoseState {
+        let env = versekit_core::report_facts::Environment { version: version.to_string(), ..Default::default() };
+        self.diagnose.insert(diagnose_page::DiagnoseState::new(
+            std::sync::Arc::new(paths),
+            env,
+            versekit_core::report_send::Target::off(),
+            diagnose_page::SendVia::Network,
+        ))
+    }
+
     /// Where the report page sends to; without this call nothing can be sent.
+    /// The own reports while no frame of the page runs (the window hidden or minimised): the answers that came are
+    /// taken, new ones are asked for when that is due, and the window is woken for the next time.
+    pub fn report_background(&mut self, ctx: &egui::Context) {
+        if let Some(state) = &mut self.diagnose {
+            state.background(ctx);
+            if let Some(wait) = state.next_ask_in() {
+                ctx.request_repaint_after(wait);
+            }
+        }
+    }
+
+    /// "Meine Meldungen" at the newest report with an unread answer (the click in the overlay).
+    fn show_reports(&mut self) {
+        if let Some(state) = &mut self.diagnose {
+            state.show_reports();
+        }
+    }
+
     pub fn use_report_target(&mut self, target: versekit_core::report_send::Target) {
         if let Some(state) = &mut self.diagnose {
             state.set_target(target);
@@ -4370,6 +4498,7 @@ impl SamplePage {
             versekit_core::overlay_tabs::DASH_ROWS_FROM_THE_START,
         );
         self.overlay_contracts_max = versekit_core::overlay::Settings::read(paths).contracts_max;
+        self.overlay_behind = versekit_core::overlay::Settings::read(paths).contract_behind;
         self.overlay_warnings = versekit_core::telemetry::warnings::Limits::read(paths);
         self.overlay_helmet = versekit_core::helmet::Reminder::read(paths);
         self.overlay_fps = paths.setting_bool(versekit_core::overlay::keys::FPS_LINE, false);
@@ -4503,6 +4632,8 @@ impl SamplePage {
             let stored = paths.setting(setting);
             self.tab_of[which] = tabs.iter().position(|(word, ..)| stored.as_deref() == Some(*word)).unwrap_or(0);
         }
+        let stored = paths.setting(KARTELL_VIEW_SETTING);
+        self.kartell_tab = KARTELL_WORDS.iter().position(|word| stored.as_deref() == Some(*word)).unwrap_or(0);
         self.trade_trips = paths.setting(TRADE_VIEW_SETTING).as_deref() == Some(TRIPS_VIEW);
         self.overview_customize = paths.setting(OVERVIEW_VIEW_SETTING).as_deref() == Some(CUSTOMIZE_VIEW);
         self.load_page_tabs(paths);
@@ -4611,6 +4742,7 @@ impl SamplePage {
             (TABBED_PAGES[1].1, Value::str(settings_tab_word(1, self.tab_of[1]))),
             (TABBED_PAGES[2].1, Value::str(settings_tab_word(2, self.tab_of[2]))),
             (TABBED_PAGES[3].1, Value::str(settings_tab_word(3, self.tab_of[3]))),
+            (KARTELL_VIEW_SETTING, Value::str(KARTELL_WORDS[self.kartell_tab.min(KARTELL_WORDS.len() - 1)])),
             (TRADE_VIEW_SETTING, Value::str(if self.trade_trips { TRIPS_VIEW } else { GOODS_VIEW })),
             (OVERVIEW_VIEW_SETTING, Value::str(if self.overview_customize { CUSTOMIZE_VIEW } else { "uebersicht" })),
             (STATS_VIEW_SETTING, Value::str(stats_word(self.stats_tab))),
@@ -4629,6 +4761,7 @@ impl SamplePage {
             versekit_core::overlay::Section::ALL.map(|s| (s.key(), Value::Bool(self.overlay_sections.contains(s)))),
         );
         values.push((versekit_core::overlay::keys::CONTRACTS_MAX, Value::int(self.overlay_contracts_max)));
+        values.push((versekit_core::overlay::keys::BEHIND_CONTRACT, Value::str(self.overlay_behind.saved())));
         {
             use versekit_core::telemetry::warnings::keys as warning;
             values.push((warning::NEEDS_BELOW, Value::int(self.overlay_warnings.needs_below)));
@@ -5596,11 +5729,18 @@ impl SamplePage {
         let mut open = None;
         let _ = widgets::foot_bar(ui, scheme, &idle, activity.as_ref(), |bar| {
             // Pale red while nothing is written down, strong red with the count once there is.
-            let (word, alarm) = if self.error_count == 0 {
+            let (mut word, mut alarm) = if self.error_count == 0 {
                 (t("hf_diagnose"), widgets::Alarm::Quiet)
             } else {
                 (format!("{} ({})", t("hf_diagnose"), self.error_count), widgets::Alarm::Loud)
             };
+            // A new answer to one of the own reports: a dot, also without errors.
+            if self.diagnose.as_ref().is_some_and(diagnose_page::DiagnoseState::unread) {
+                word.push_str(" •");
+                if self.error_count == 0 {
+                    alarm = widgets::Alarm::News;
+                }
+            }
             if widgets::bar_action(bar, scheme, "bug", &word, &t("hf_diagnose"), alarm).clicked() {
                 open = Some("hf_diagnose");
             }
@@ -5971,6 +6111,9 @@ impl SamplePage {
             // Pages opened by the navigation or a tile go into the history;
             // the arrows (and Alt+←/→, the mouse side buttons) walk it.
             self.history.visit(&self.page);
+            if let Some((which, _)) = tabs_of(&self.page) {
+                self.history.note_tabs((self.tab_of[which], self.kartell_tab));
+            }
             // The way of the page asked for counts once; a page the program changed by itself counts not.
             let route = self.usage_route.take();
             // A page entered anew starts without the filters it was left with.
@@ -6084,6 +6227,7 @@ impl SamplePage {
                     // A step back when the page came right before, so forward leads to the jump again.
                     if self.history.previous() == Some(from.as_str()) {
                         let _ = self.history.back();
+                        self.restore_tabs(&from);
                     }
                     self.page = from;
                     self.usage_route = Some("sprung");
@@ -6119,6 +6263,7 @@ impl SamplePage {
             page.horizontal(|head| {
                 match widgets::history_buttons_inner(head, scheme, &mut self.history, &texts, inner.as_deref()) {
                     Some(widgets::HistoryStep::Page(target)) => {
+                        self.restore_tabs(&target);
                         self.page = target;
                         self.usage_route = Some("sprung");
                     }
@@ -6278,7 +6423,7 @@ impl SamplePage {
                 let mut drawn = false;
                 // On a page with tabs only the parts of the tab that is open; a tab of one part needs no heading, the
                 // tab names it.
-                let open = tabs_of(&shown_key).map(|(which, tabs)| tabs[self.current_tab(which)].2);
+                let open = tabs_of(&shown_key).map(|(which, _)| self.current_parts(which));
                 for part in &parts {
                     if open.is_some_and(|open| !open.contains(&part.as_str())) {
                         continue;
@@ -6961,6 +7106,7 @@ impl SamplePage {
                             widgets::status_box(page, scheme, scheme.yellow, "shield-alert", &infos[0], &infos[1]);
                         }
                         "s_os_seite" => crate::org_connect_page::show_page(page, scheme, &mut self.orgs),
+                        "s_kw_seite" => crate::kartell_page::show_page(page, scheme, &mut self.kartell),
                         // The other services: the own token of UEX and the bridge to scmdb.net.
                         "s_dienste" => {
                             let table = settings_of("s_dienste");
@@ -7269,7 +7415,7 @@ impl SamplePage {
                         // The page of the real program, on the made-up trading posts of the preview.
                         "hf_routen" => routes_page::show_page(page, scheme, &mut self.routes),
                         "hf_danke" => thanks_page::show(page, scheme, &mut self.thanks),
-                        "hf_diagnose" if self.real() => {
+                        "hf_diagnose" if self.real() || self.diagnose.is_some() => {
                             self.mark_errors_seen();
                             if let Some(state) = &mut self.diagnose {
                                 state.set_basetool(self.connection.wire().map(|wire| wire.sync.clone()));
@@ -8010,6 +8156,7 @@ const OVERLAY_ALL: Groups = &[
             ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
             ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
             ("s_ov_zeige_kanalfrage", "s_ov_zeige_kanalfrage_h", &[]),
+            ("s_ov_zeige_meldungen", "s_ov_zeige_meldungen_h", &[]),
             // After the switches: the most contracts for the count in the head of the bar.
             ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
             // Then the tabs of the overlay and the dashboard of the game telemetry.
@@ -8030,6 +8177,8 @@ const OVERLAY_ALL: Groups = &[
             ("s_ov_zeige_heute_verdient", "s_ov_zeige_heute_verdient_h", &[]),
             // The count of the kills under a standing bounty contract: last, so that no row before it moves.
             ("s_ov_zeige_abschuesse", "s_ov_zeige_abschuesse_h", &[]),
+            // What stands behind a running contract, after every row that stood before it.
+            ("s_ov_hinter_auftrag", "s_ov_hinter_auftrag_h", &[]),
         ],
     ),
     // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
@@ -8092,7 +8241,7 @@ const LOOK_ALL: Groups = &[
             (
                 "s_da_schema",
                 "s_ei_sofort_h",
-                &["s_da_original", "s_da_krt", "s_da_eis", "s_da_nebel", "s_da_glut", "s_da_kontrast"],
+                &["s_da_original", "s_da_krt", "s_da_eis", "s_da_blau", "s_da_nebel", "s_da_glut", "s_da_kontrast"],
             ),
             ("s_ei_groesse", "s_ei_groesse_h", &SIZE_LABELS),
             // Stronger contrast and calm displays, both at once and in the whole program.
@@ -8685,6 +8834,7 @@ const OVERLAY_PAGE: Groups = &[
             ("s_ov_zeige_ort", "s_ov_zeige_ort_h", &[]),
             ("s_ov_zeige_auftraege", "s_ov_zeige_auftraege_h", &[]),
             ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
+            ("s_ov_hinter_auftrag", "s_ov_hinter_auftrag_h", &[]),
             ("s_ov_zeige_abschuesse", "s_ov_zeige_abschuesse_h", &[]),
             ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
             ("s_ov_zeige_raffinerie", "s_ov_zeige_raffinerie_h", &[]),
@@ -8694,6 +8844,7 @@ const OVERLAY_PAGE: Groups = &[
             ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
             ("s_ov_reiter", "s_ov_reiter_h", &[]),
             ("s_ov_zeige_kanalfrage", "s_ov_zeige_kanalfrage_h", &[]),
+            ("s_ov_zeige_meldungen", "s_ov_zeige_meldungen_h", &[]),
         ],
     ),
     // The displays of the telemetry: a card of their own, named for where the values come from.
@@ -8723,8 +8874,17 @@ const SHOWING_PART: &str = "s_reiter_ov_sichtbar";
 
 /// One tab of a page with tabs: (word stored for it, text key of its name, the parts it shows in this order, the part
 /// that is used most first). A part is a key [`SamplePage`] draws as before and the menu filter searches as before;
-/// its hits carry the name of the page. A tab of several parts gives each part after the first its heading.
+/// its hits carry the name of the page. A tab of several parts gives each part its heading, except the page itself.
 type Tab = (&'static str, &'static str, &'static [&'static str]);
+
+/// The tab of the page "Verbindungen" with the connections of the KRT, each on a sub-tab of its own.
+const KARTELL_TAB: &str = "s_kartell_reiter";
+/// The connections of the KRT in the order of their sub-tabs, which carry their names. One more needs its part here,
+/// its word in [`KARTELL_WORDS`] and its drawing.
+const KARTELL_PARTS: &[&str] = &["k_basetool_verbindung", "s_kw_seite"];
+/// The setting that keeps the sub-tab the tab was left in, and its word for each of [`KARTELL_PARTS`].
+const KARTELL_VIEW_SETTING: &str = "kartell_ansicht";
+const KARTELL_WORDS: [&str; KARTELL_PARTS.len()] = ["basetool", "webseite"];
 
 /// The pages of the settings with tabs: (page, setting that keeps the tab it was left in, its tabs). Old page keys of
 /// the parts open their page at their tab with the card or the heading of the part framed.
@@ -8751,7 +8911,9 @@ const TABBED_PAGES: [(&str, &str, &[Tab]); 4] = [
         "hf_verbindungen",
         "verbindungen_ansicht",
         &[
-            ("basetool", "k_basetool_verbindung", &["k_basetool_verbindung"]),
+            // Every connection of the KRT has a sub-tab in this tab. The stored word "basetool" of a former tab opens
+            // it, too.
+            ("kartell", KARTELL_TAB, KARTELL_PARTS),
             ("orga", "s_os_seite", &["s_os_seite"]),
             ("dienste", "s_dienste", &["s_dienste"]),
         ],
@@ -9414,8 +9576,10 @@ fn search_form(text: &str) -> String {
 /// the Basetool connection answer to "basetool".
 fn search_words(page: &str) -> &'static [&'static str] {
     match page {
-        "k_basetool_verbindung" | "hf_staffellager" | "hf_bedarf" | "hf_auftraege_bt" => &["basetool"],
+        "k_basetool_verbindung" => &["basetool", "das kartell", "krt"],
+        "hf_staffellager" | "hf_bedarf" | "hf_auftraege_bt" => &["basetool"],
         "s_os_seite" => &["orga", "org", "panel", "webpanel", "standard"],
+        "s_kw_seite" => &["das kartell", "krt", "website", "webseite", "hangar"],
         "hf_streamdeck" => &[
             "stream deck",
             "streamdeck",
@@ -10540,6 +10704,7 @@ mod tests {
             (Signal::OpenSignature, "hf_signatur"),
             (Signal::OpenStockScan, "hf_meinlager"),
             (Signal::OpenBank, "hf_bank"),
+            (Signal::OpenReports, "hf_diagnose"),
         ] {
             signals.note(signal);
             apply(&signals, &mut page);
@@ -12503,9 +12668,11 @@ mod tests {
         // shell the check runs in, nor a game installed on this computer, counts.
         let mut page = SamplePage::with_settings(Paths::new(super::real_data::host_apart(&dir)));
         page.use_test_receiver();
-        // A sentence of the player before the report is made, so that one click sends: without one the first
-        // click only asks for it, and a sentence typed after the report was shown makes the click refresh it.
-        page.diagnose.as_mut().expect("the page has a data folder").set_message("Probe");
+        // A title and a sentence of the player before the report is made, so that one click sends; a sentence typed
+        // after the report was shown would make the click refresh it.
+        let state = page.diagnose.as_mut().expect("the page has a data folder");
+        state.set_title("Probe");
+        state.set_message("Probe");
         page.page = "hf_diagnose".to_string();
         let ctx = egui::Context::default();
         crate::install(&ctx);
@@ -12536,15 +12703,15 @@ mod tests {
         assert!(worst <= 0.5, "{worst:.0} zu breit");
         let state = page.diagnose.as_mut().expect("the page has a data folder");
         assert!(state.shown_text().is_some_and(|t| t.starts_with("VerseKit ")), "the report is there");
-        state.set_consent_for_test();
-        state.send(&ctx);
+        state.send(&ctx, false);
         crate::wait_for(|| {
             frame(&mut page, &ctx);
             page.diagnose.as_ref().is_some_and(|s| !s.is_sending())
         });
         let state = page.diagnose.as_ref().expect("page");
         assert_eq!(state.test_receiver_count(), 1, "one report reached the test receiver: {:?}", state.notice());
-        assert_eq!(state.notice().map(|n| n.0.clone()), Some(language::t("s_di_ab_ok")));
+        let said = language::tf("s_mel_ok_privat", &[("0", language::Arg::from("VK-TEST000000"))]);
+        assert_eq!(state.notice().map(|n| n.0.clone()), Some(said));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

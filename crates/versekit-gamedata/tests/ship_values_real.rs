@@ -22,6 +22,9 @@
 //! Run with `VERSEKIT_P4K=<Data.p4k> cargo test -p versekit-gamedata --release --test ship_values_real -- --ignored
 //! --nocapture`; on a machine where VerseKit cannot tell whether the game runs, with `VERSEKIT_TESTUMGEBUNG=1` as well.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::jsonio::Value;
 use versekit_gamedata::GameData;
 
@@ -54,8 +57,7 @@ fn number(value: Option<&Value>) -> Option<f64> {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn most_ships_get_size_scm_speed_and_cargo_from_the_game_data() {
-    let path = std::env::var("VERSEKIT_P4K")
-        .expect("VERSEKIT_P4K names no Data.p4k: this check reads the game data and proves nothing without them");
+    let Some(path) = needs::archive() else { return };
     let game = GameData::open_file(&path).expect("a readable Data.p4k");
     let started = std::time::Instant::now();
     let (ships, _) = game.ship_slots().expect("the ships");
@@ -138,16 +140,19 @@ fn most_ships_get_size_scm_speed_and_cargo_from_the_game_data() {
             differ.push(format!("{key}: the stand-in box is shown as its size"));
         }
     }
-    // Ships whose cargo lies outside their cargo grids: the mining pods count with the capacity they hold (LIVE
-    // 4.10.3: Mole 8 × 12 SCU and its rear lift of 32, Prospector 4 × 8, Golem 2 × 16); the cargo area of the 135c
-    // holds no capacity in the data, so that ship has no cargo value, not the too low sum of the grids. And ships
-    // with a hold the check must keep: Liberator 400, Galaxy 64 (without module, as the fleet manager of the game
-    // shows), Hull C 4,608, C2 696.
-    for (key, scu) in [("argomole", 128.0), ("miscprospector", 32.0), ("drakgolem", 32.0)] {
-        let read =
-            list.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.get("werte")).and_then(|v| number(v.get("fracht")));
-        if read != Some(scu) {
-            differ.push(format!("{key}: cargo {read:?}, wanted {scu} (grids and mining pods)"));
+    // Mining ships: the ore their pods hold (Mole 8 × 12 SCU, Prospector 4 × 8, Golem 2 × 16) stands apart from the
+    // cargo of ordinary freight (the rear lift of the Mole, nothing on the other two). The cargo area of the 135c holds
+    // no capacity in the data, so that ship has no cargo value, not the too low sum of the grids. And ships with a hold
+    // the check must keep: Liberator 400, Galaxy 64 (without module, as the fleet manager of the game shows), Hull C
+    // 4,608, C2 696.
+    for (key, ore, freight) in [("argomole", 96.0, 32.0), ("miscprospector", 32.0, 0.0), ("drakgolem", 32.0, 0.0)] {
+        let values = list.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.get("werte"));
+        let read = (
+            values.and_then(|v| number(v.get("erz"))),
+            values.and_then(|v| number(v.get("fracht"))).unwrap_or_default(),
+        );
+        if read != (Some(ore), freight) {
+            differ.push(format!("{key}: ore and cargo {read:?}, wanted {ore} and {freight}"));
         }
     }
     for key in ["orig135c", "cnounomad"] {

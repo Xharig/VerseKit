@@ -828,7 +828,7 @@ fn row_profile(bitmap: &Bitmap, band: (i64, i64, i64, i64), skip: Option<(i64, i
                 sum += (2.0 * r + 5.0 * g + b) / 8.0;
                 n += 1.0;
             }
-            (n > 0.0).then(|| sum / n)
+            (n > 0.0).then_some(sum / n)
         })
         .collect()
 }

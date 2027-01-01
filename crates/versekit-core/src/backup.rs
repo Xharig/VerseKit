@@ -257,7 +257,13 @@ pub fn include(rel: &str) -> bool {
     // only there while something is written (they may be gone when they are read). ⚠ Nor a lock file
     // (`Intern/katalog-neubau.lock` of the build of the catalog): it holds nothing, and while a build runs its
     // bytes are locked, so reading it fails (os error 33, Karasimsek 5.2.10 → 5.3.0).
-    !(path.ends_with(".zip") || path.ends_with(".tmp") || path.ends_with(".teil") || path.ends_with(LOCK_SUFFIX))
+    // The list of own reports holds the secrets of the conversations: like the pairing code it stays on this computer.
+    !(path.ends_with(".zip")
+        || path.ends_with(".tmp")
+        || path.ends_with(".teil")
+        || path.ends_with(LOCK_SUFFIX)
+        || path.ends_with(crate::my_reports::FILE)
+        || path.ends_with(crate::my_reports::TEST_FILE))
 }
 
 /// The ending of a lock file: a file that only carries a lock of the system, never data.
@@ -2706,6 +2712,8 @@ pub(crate) mod tests {
         assert!(caught.iter().all(|c| c.note), "no error: {caught:?}");
         assert_eq!(names_in(&target), ["Bauplaene/bestand.json"], "the lock file does not come along");
         assert!(!include("Intern/katalog-neubau.lock") && !include("x/Irgendwas.LOCK"), "no lock file ever");
+        assert!(!include("Intern/meldungen.json") && !include("meldungen.json"), "the secrets of the reports");
+        assert!(!include("Intern/beschaedigt-1798000000-meldungen.json"), "also in the list put aside");
         holder.release();
         drop(holder);
         let _ = fs::remove_dir_all(dir);

@@ -158,15 +158,19 @@ impl ShipValues {
         let grids =
             ship["cargoScu"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| known.map_or(v, |k| v.max(k)));
         // Both together must fit the box of the ship; each is shown on its own.
-        if let Some(scu) = grids.filter(|v| readable && fits(*v + ore)) {
+        let hold = grids.filter(|v| readable && fits(*v + ore));
+        if let Some(scu) = hold {
             out.push(("fracht".to_string(), Value::Float(scu)));
-            if ore > 0.0 {
-                out.push(("erz".to_string(), Value::Float(ore)));
-            }
-            // The most it holds with cargo modules, where that is more than the factory loadout holds.
-            if let Some(modules) = module_cargo(ship["className"].as_str().unwrap_or_default()).filter(|m| *m > scu) {
-                out.push(("fracht_module".to_string(), Value::Float(modules)));
-            }
+        }
+        // The ore of the pods and the cargo of the modules are values of their own: an unknown cargo does not take
+        // them.
+        if ore > 0.0 && fits(hold.unwrap_or(0.0) + ore) {
+            out.push(("erz".to_string(), Value::Float(ore)));
+        }
+        // The most it holds with cargo modules, where that is more than the factory loadout holds.
+        let class = ship["className"].as_str().unwrap_or_default();
+        if let Some(modules) = module_cargo(class).filter(|most| hold.is_none_or(|scu| *most > scu)) {
+            out.push(("fracht_module".to_string(), Value::Float(modules)));
         }
         (!out.is_empty()).then_some(Value::Object(out))
     }
@@ -502,5 +506,27 @@ mod tests {
         };
         let overfull = small.of(&ship("aa", serde_json::json!(0.0), 0), None, Some(96.0), 0).expect("size");
         assert_eq!((overfull.get("fracht"), overfull.get("erz")), (None, None));
+    }
+
+    #[test]
+    fn an_unknown_cargo_takes_neither_the_ore_nor_the_cargo_modules_with_it() {
+        let of = |class: &str, pods: f64| {
+            values()
+                .of(
+                    &serde_json::json!({"guid": "bb", "className": class, "cargoScu": null, "cargoGridsWithIssue": 0}),
+                    None,
+                    Some(pods),
+                    0,
+                )
+                .unwrap_or_else(|| Value::Object(Vec::new()))
+        };
+        let prospector = of("MISC_Prospector", 32.0);
+        assert_eq!((prospector.get("fracht"), prospector.get("erz")), (None, Some(&Value::Float(32.0))));
+        let retaliator = of("AEGS_Retaliator", 0.0);
+        assert_eq!(
+            (retaliator.get("fracht"), retaliator.get("fracht_module")),
+            (None, Some(&Value::Float(74.0))),
+            "never 0 for the unknown cargo"
+        );
     }
 }

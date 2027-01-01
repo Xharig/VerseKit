@@ -36,7 +36,9 @@ use crate::basetool::guard::{self, Entry, Journal, WriteBudget};
 use crate::basetool::http::{Request, Response, Transport};
 use crate::basetool::key::{KeyFailure, KeyVault};
 use crate::basetool::proof::{DpopKey, NonceCache, ProofInput, ServerClock, asks_for_nonce, build_proof, header};
-use crate::basetool::scopes::{CATALOG, ROUTES_PLAN, SCOPE_CONNECT, SCOPE_OFFLINE, SCOPES_ROUTES, is_route};
+use crate::basetool::scopes::{
+    CATALOG, ROUTES_PLAN, SCOPE_CONNECT, SCOPE_OFFLINE, SCOPES_ROUTES, is_loadout, is_route,
+};
 use crate::basetool::secrets::{REFRESH_SECRET, SecretError, SecretStore};
 use crate::jsonio::{self, Map, Value};
 
@@ -592,7 +594,18 @@ impl Connection {
         match self.device_login(&url, wanted.clone()) {
             // The issuer knows the catalog rights but has not released them for this client yet: the login must
             // not fail on that, the areas run without them until the transition ends.
-            Err(error) if error.code == "invalid_scope" && wanted.iter().any(|s| s.starts_with(CATALOG)) => {
+            Err(error)
+                if error.code == "invalid_scope" && wanted.iter().any(|s| s.starts_with(CATALOG) || is_loadout(s)) =>
+            {
+                // The loadout rights first: only they may be the ones not released, and nothing else depends
+                // on them.
+                if wanted.iter().any(|s| is_loadout(s)) {
+                    wanted.retain(|s| !is_loadout(s));
+                    match self.device_login(&url, wanted.clone()) {
+                        Err(error) if error.code == "invalid_scope" => {}
+                        other => return other,
+                    }
+                }
                 wanted.retain(|s| !s.starts_with(CATALOG));
                 let login = self.device_login(&url, wanted)?;
                 self.inner().catalog_refused = true;

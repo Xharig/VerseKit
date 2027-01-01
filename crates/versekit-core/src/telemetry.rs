@@ -34,6 +34,7 @@ pub mod game_switch;
 pub mod http2;
 pub mod look;
 pub mod passphrase;
+pub mod preset_file;
 pub mod remote;
 pub mod sample;
 pub mod unknown;
@@ -225,8 +226,26 @@ impl State {
         Some((self.message(above, now)?, *leaf))
     }
 
-    /// The value of `entry` at `now`; `None` when the game does not send it right now.
+    /// The value of `entry` at `now`; `None` when the game does not send it right now. Every reader of a value comes
+    /// through here, so a correction made here holds everywhere.
     pub fn read(&self, entry: &Entry, now: Instant) -> Option<Reading> {
+        let sent = self.sent(entry, now)?;
+        Some(if entry.key == "warn_cool" { self.cooling_lamp(sent, now) } else { sent })
+    }
+
+    /// The cooling lamp: the game reports it as off while the coolers run. Off with the power switch of the coolers on
+    /// reads as normal; a warning, and off without a switch that is on, stay as sent.
+    fn cooling_lamp(&self, sent: Reading, now: Instant) -> Reading {
+        let off = catalog::lamp_state(Some(&sent)) == 2;
+        if off && self.read_key("strom_kuehler", now) == Some(Reading::Flag(true)) {
+            Reading::Choice(catalog::ANNUNCIATOR[1])
+        } else {
+            sent
+        }
+    }
+
+    /// The value of `entry` as the game sends it.
+    fn sent(&self, entry: &Entry, now: Instant) -> Option<Reading> {
         match entry.source {
             Source::Float(path) => {
                 let (fields, leaf) = self.parent(path, now)?;
@@ -393,6 +412,11 @@ impl State {
                 let fields = self.message(path, now)?;
                 let on = |n| matches!(wire::last(&fields, n), Some(Raw::Varint(v)) if v != 0);
                 Some(Reading::Choice(if on(1) { "tm_c_an" } else { "tm_c_aus" }))
+            }
+            Source::Landing => {
+                let landed = matches!(self.read_key("gelandet", now), Some(Reading::Flag(true)));
+                let number = |key| self.read_key(key, now).and_then(|reading| reading.number());
+                catalog::Landing::of(landed, number("radarhoehe"), number("steigrate")).map(Reading::Landing)
             }
             Source::Lamps => {
                 let states: Vec<Option<usize>> = catalog::LAMPS

@@ -7,6 +7,8 @@
 # The error report names the file of the game.
 b_tm_q_usercfg
 b_tm_usercfg
+# The tab of the connections of the KRT: a name.
+s_kartell_reiter
 # The patch page: the kind of change "Text" and the source "Erkul" (a name) read the same in both languages.
 s_pv_art_text
 # Names of factions of the game.
@@ -145,6 +147,10 @@ s_jk_g_modell_t16
 s_jk_g_modell_twcs
 s_jk_g_modell_gladiator
 s_jk_g_twcs
+s_jk_g_x52
+s_jk_g_modell_mongoost
+s_jk_g_modell_x52
+s_jk_g_modell_x56
 s_jk_g_ace_pedals
 s_js_a_gamepad
 s_js_k_stick

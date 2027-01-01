@@ -1068,9 +1068,10 @@ fn ship_values(state: &HangarState, entry: &Map) -> Vec<(String, String)> {
             let metres: Vec<String> = size.iter().map(|v| formats::fixed(lang, *v, 1)).collect();
             lines.push((t("s_hg_werte_masse"), format!("{} m", metres.join(" × "))));
         }
-        if let Some(scu) = number(field("fracht")).filter(|v| *v >= 0.0) {
-            lines.push((t("s_hg_werte_fracht"), formats::amount(lang, scu, "SCU")));
-        }
+        // A cargo the game data do not tell is unknown, never 0.
+        let cargo = number(field("fracht")).filter(|v| *v >= 0.0);
+        let cargo = cargo.map_or_else(|| t("s_hg_werte_unbekannt"), |scu| formats::amount(lang, scu, "SCU"));
+        lines.push((t("s_hg_werte_fracht"), cargo));
         // A ship whose cargo hangs on its modules: what it holds with cargo modules (Retaliator 0, up to 74 SCU).
         if let Some(scu) = number(field("fracht_module")).filter(|v| *v > 0.0) {
             let amount = formats::amount(lang, scu, "SCU");
@@ -5635,7 +5636,8 @@ mod tests {
             r#"{{"format": {}, "werte_stand": 1, "spielversion": "4.10", "schiffe": {{"aegsgladius": {{"name": "Aegis Gladius",
             "id": "AEGS_Gladius", "shop": ["Gladius", "Aegis Gladius"], "plaetze": [], "slots": [], "werte": {{"scm": 226.0, "masse": [21.0, 17.5, 5.5],
             "fracht": 0.0, "claim_warten": 90.0, "claim_pflicht": 30.0, "claim_gebuehr": 18000.0}}}}, "argomole": {{"name": "Argo MOLE", "id": "ARGO_MOLE", "plaetze": [], "slots": [],
-            "werte": {{"fracht": 32.0, "erz": 96.0}}}}, "aegsretaliator": {{"name": "Aegis Retaliator", "id": "AEGS_Retaliator",
+            "werte": {{"fracht": 32.0, "erz": 96.0}}}}, "miscprospector": {{"name": "MISC Prospector", "id": "MISC_Prospector", "plaetze": [], "slots": [],
+            "werte": {{"erz": 32.0}}}}, "aegsretaliator":{{"name": "Aegis Retaliator", "id": "AEGS_Retaliator",
             "shop": ["Retaliator Bomber"], "plaetze": [], "slots": [], "werte": {{"fracht": 0.0, "fracht_module": 74.0}}}}}},
             "hersteller": {{"aegisdynamics": "aegs", "argoastronautics": "argo"}}}}"#,
             ships::ERKUL_FILE_FORMAT
@@ -5669,6 +5671,28 @@ mod tests {
             ..HangarState::default()
         };
         (state, dir)
+    }
+
+    /// A cargo the game data do not tell stands as unknown, in both languages; a cargo of 0 stays 0 SCU.
+    #[test]
+    fn an_unknown_cargo_is_named_unknown_and_never_zero() {
+        let _language = crate::language_lock();
+        let (state, dir) = values_page("fracht-unbekannt");
+        for choice in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(choice);
+            let cargo_of = |name: &str, maker: &str| {
+                let entry = format!(r#"{{"name": "{name}", "hersteller": "{maker}"}}"#);
+                let Ok(Value::Object(entry)) = jsonio::loads(&entry) else { panic!("{entry}") };
+                let lines = ship_values(&state, &entry);
+                lines.into_iter().find(|(label, _)| *label == t("s_hg_werte_fracht")).map(|(_, value)| value)
+            };
+            assert_eq!(cargo_of("Prospector", "MISC"), Some(t("s_hg_werte_unbekannt")));
+            assert_eq!(cargo_of("Gladius", "Aegis Dynamics"), Some("0 SCU".to_string()));
+            // A ship without game data has no line at all.
+            assert_eq!(cargo_of("Carrack", "Anvil Aerospace"), None);
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The game data hold the Gladius and lack the Carrack, which erkul knows: the card of the Carrack says where

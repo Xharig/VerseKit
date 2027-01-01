@@ -23,7 +23,7 @@ use std::cell::Cell;
 
 use egui::emath::GuiRounding;
 use egui::scroll_area::ScrollAreaOutput;
-use egui::{Align2, CursorIcon, Id, Layout, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, CursorIcon, Id, Layout, Rect, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use versekit_core::language::t;
 use versekit_core::theme::{Color, IconTint, Scheme};
 
@@ -89,28 +89,37 @@ pub fn with_foot<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     added
 }
 
-/// Where the button back to the top leaves its wish for the area whose content is `content`.
-fn wish(content: Id) -> Id {
-    content.with("back-to-top")
+/// What tells an area that can get the button apart from the others, to be taken before it is shown: the `Ui` it
+/// is shown in, the place in the code and how many came from there before it in this frame. Nothing of it depends
+/// on where the area lies, so it stays when something above moves the area.
+#[track_caller]
+pub fn area_key(ui: &Ui) -> Id {
+    let place = ui.scope_id().with(("back-to-top", std::panic::Location::caller()));
+    let frame = ui.ctx().cumulative_pass_nr();
+    let number = ui.data_mut(|d| {
+        let seen = d.get_temp_mut_or_default::<(u64, u32)>(place);
+        if seen.0 != frame {
+            *seen = (frame, 0);
+        }
+        seen.1 += 1;
+        seen.1
+    });
+    place.with(number)
 }
 
-/// To be called at the end of the content of an area that can get the button: scrolls to the top where the
-/// button was clicked. Only then: a scroll area ending inside the content would take the wish for its own.
-/// Returns the key [`to_top`] takes.
-pub fn follow_to_top(ui: &Ui) -> Id {
-    // Two areas side by side (the menu and the page) can have the same scope: their places tell them apart.
-    let place = ui.clip_rect().min.round();
-    let content = ui.scope_id().with((place.x as i32, place.y as i32));
-    if ui.data_mut(|d| d.remove_temp::<bool>(wish(content))).is_some() {
-        ui.scroll_with_delta_animation(vec2(0.0, f32::MAX / 4.0), egui::style::ScrollAnimation::none());
-        ui.ctx().request_repaint();
+/// The area to show, at its top where its button was clicked in the frame before. An older click does nothing.
+pub fn from_top(ui: &Ui, area: ScrollArea, key: Id) -> ScrollArea {
+    let clicked = ui.data_mut(|d| d.remove_temp::<u64>(key));
+    if clicked.is_some_and(|frame| frame + 1 >= ui.ctx().cumulative_pass_nr()) {
+        area.vertical_scroll_offset(0.0)
+    } else {
+        area
     }
-    content
 }
 
 /// The button back to the top, over the lower right corner of a shown area, left of its scroll bar. There is
-/// none before the area was scrolled by the height of its view. `content` is what [`follow_to_top`] returned.
-pub fn to_top<R>(ui: &mut Ui, scheme: &Scheme, shown: &ScrollAreaOutput<R>, content: Id) {
+/// none before the area was scrolled by the height of its view. `key` is the [`area_key`] of the area.
+pub fn to_top<R>(ui: &mut Ui, scheme: &Scheme, shown: &ScrollAreaOutput<R>, key: Id) {
     let view = shown.inner_rect;
     let shows = view.height() >= TOP_LEAST_VIEW && shown.state.clamped_offset().y >= view.height();
     let corner = view.right_bottom() - vec2(TOP_GAP, TOP_GAP);
@@ -134,7 +143,8 @@ pub fn to_top<R>(ui: &mut Ui, scheme: &Scheme, shown: &ScrollAreaOutput<R>, cont
         image.paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
     }
     if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label).clicked() {
-        ui.data_mut(|d| d.insert_temp(wish(content), true));
+        let frame = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(key, frame));
         ui.ctx().request_repaint();
     }
 }

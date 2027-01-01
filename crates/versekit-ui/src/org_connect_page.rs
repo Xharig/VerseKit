@@ -26,7 +26,7 @@
 
 use std::sync::Arc;
 
-use egui::{Align, Key, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+use egui::{Align, Key, Layout, Rect, RichText, TextStyle, Ui, UiBuilder, vec2};
 use versekit_core::basetool::error::ApiError;
 use versekit_core::basetool::http::{HttpTransport, Request, Response, Transport};
 use versekit_core::language::{self, Arg, t, tf};
@@ -40,8 +40,9 @@ use versekit_core::paths::Paths;
 use versekit_core::theme::{Color, Scheme};
 
 use crate::color;
+use crate::joysticks_page::text_width;
 use crate::layout::{self, GAP};
-use crate::org_data::OrgLink;
+use crate::org_data::{OrgLink, columns_line};
 use crate::settings::SETTINGS_COLUMN_MIN;
 use crate::widgets::{self, ButtonKind};
 
@@ -244,15 +245,36 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState) {
         small(ui, &t("s_os_f_testkanal"), scheme.yellow);
     }
     ui.add_space(GAP);
-    // One column below the other when two do not fit, else up to three side by side; no card wider than
-    // CARD_MOST. In two columns the privacy card goes under the shorter one.
+    three_cards(ui, |ui, card| match card {
+        0 => new_card(ui, scheme, state, &view, now, &mut acts),
+        1 => list_card(ui, scheme, &view, &state.areas, &mut acts),
+        _ => privacy_card(ui, scheme),
+    });
+    for act in acts {
+        apply(state, act, &ctx, now);
+    }
+    if let Some((text, since)) = state.notice.clone()
+        && !widgets::notice(&ctx, scheme, since, "check", &text, None).shown
+    {
+        state.notice = None;
+    }
+    if state.hub.working() || state.copied_at.is_some_and(|at| now - at < COPIED_SECONDS) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Draws the cards 0 to 2 of a connection page: one column below the other when two do not fit, else up to three side
+/// by side. The columns take the whole width; only three of them stop at [`CARD_MOST`] each. In two columns the last
+/// card goes under the shorter one.
+pub(crate) fn three_cards(ui: &mut Ui, mut draw: impl FnMut(&mut Ui, usize)) {
     let room = ui.available_width();
     let count = if room < 2.0 * SETTINGS_COLUMN_MIN + GAP {
         1
     } else {
         layout::columns_that_fit(room, SETTINGS_COLUMN_MIN, CARDS)
     };
-    let width = ((room - (count - 1) as f32 * GAP) / count as f32).floor().min(CARD_MOST);
+    let most = if count < CARDS { f32::INFINITY } else { CARD_MOST };
+    let width = ((room - (count - 1) as f32 * GAP) / count as f32).floor().min(most);
     let placed = if count == 2 { CARDS - 1 } else { CARDS };
     ui.scope(|ui| {
         let columns = ui
@@ -266,11 +288,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState) {
                                 if card > column {
                                     ui.add_space(GAP);
                                 }
-                                match card {
-                                    0 => new_card(ui, scheme, state, &view, now, &mut acts),
-                                    1 => list_card(ui, scheme, &view, &state.areas, &mut acts),
-                                    _ => privacy_card(ui, scheme),
-                                }
+                                draw(ui, card);
                             }
                         });
                         drawn.response.rect
@@ -283,21 +301,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState) {
             let rect = Rect::from_min_size(shorter.left_bottom() + vec2(0.0, GAP), vec2(width, f32::INFINITY));
             ui.scope_builder(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)), |ui| {
                 ui.set_width(width);
-                privacy_card(ui, scheme);
+                draw(ui, CARDS - 1);
             });
         }
     });
-    for act in acts {
-        apply(state, act, &ctx, now);
-    }
-    if let Some((text, since)) = state.notice.clone()
-        && !widgets::notice(&ctx, scheme, since, "check", &text, None).shown
-    {
-        state.notice = None;
-    }
-    if state.hub.working() || state.copied_at.is_some_and(|at| now - at < COPIED_SECONDS) {
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
-    }
 }
 
 /// The card that says where the access data lie.
@@ -502,11 +509,21 @@ fn area_rows(ui: &mut Ui, scheme: &Scheme, areas: &Areas, c: &ConnectionView, ac
     }
 }
 
-fn line(ui: &mut Ui, scheme: &Scheme, name: &str, value: &str) {
-    ui.horizontal_wrapped(|row| {
-        row.label(RichText::new(format!("{name}:")).color(color(scheme.sub)));
-        widgets::reading(row, value);
-    });
+/// What is known about a connection, a line for each name with its value: the values stand in one column on the line
+/// of their name, a long one wraps inside it.
+pub(crate) fn facts(ui: &mut Ui, scheme: &Scheme, lines: &[(String, String)]) {
+    let names: Vec<String> = lines.iter().map(|(name, _)| format!("{name}:")).collect();
+    let wide = |name: &String| text_width(ui, name, TextStyle::Body);
+    let least = [names.iter().map(wide).fold(0.0, f32::max).ceil() + GAP / 2.0, 0.0];
+    for (name, (_, value)) in names.iter().zip(lines) {
+        columns_line(ui, &least, &[0.0, 1.0], |cell, at| {
+            if at == 0 {
+                cell.label(RichText::new(name).color(color(scheme.sub)));
+            } else {
+                widgets::reading(cell, value);
+            }
+        });
+    }
 }
 
 /// One connected org.
@@ -521,14 +538,16 @@ fn entry(
 ) {
     let title = if c.tag.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.tag) };
     widgets::collapsing(&title).id_salt(("orga-verbindung", c.id.as_str())).default_open(open).show(ui, |ui| {
-        line(ui, scheme, &t("s_os_adresse"), &c.id);
         let member = if c.member.is_empty() { t("s_os_unbekannt") } else { c.member.clone() };
-        line(ui, scheme, &t("s_os_mitglied"), &member);
         let rights: Vec<String> = c.scopes.iter().map(|s| scope_text(s)).collect();
-        line(ui, scheme, &t("s_os_rechte"), &rights.join(", "));
-        line(ui, scheme, &t("s_os_seit"), &when(c.connected_at));
-        let checked = c.checked_at.map_or_else(|| t("s_os_nie"), when);
-        line(ui, scheme, &t("s_os_geprueft"), &checked);
+        let lines = [
+            (t("s_os_adresse"), c.id.clone()),
+            (t("s_os_mitglied"), member),
+            (t("s_os_rechte"), rights.join(", ")),
+            (t("s_os_seit"), when(c.connected_at)),
+            (t("s_os_geprueft"), c.checked_at.map_or_else(|| t("s_os_nie"), when)),
+        ];
+        facts(ui, scheme, &lines);
         area_rows(ui, scheme, areas, c, acts);
         let busy = view.busy.contains(&c.id);
         if busy {

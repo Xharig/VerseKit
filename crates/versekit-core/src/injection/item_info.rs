@@ -313,7 +313,7 @@ fn route_part(routes: Option<&Vec<Route>>, ctx: &ItemContext<'_>) -> String {
         part.push_str(&format!(", {} {}", w.it_from_rank, first.3));
     }
     for extra in (ctx.extra_of)(&first.2) {
-        part.push_str(&format!("; {}", extra.labelled(w)));
+        part.push_str(&format!(". {}", extra.labelled(w)));
     }
     let others = named.iter().map(|(_, t)| t.as_str()).collect::<HashSet<_>>().len() - 1;
     if others > 0 {
@@ -930,7 +930,7 @@ mod tests {
         let block = &blocks["item_DescCOOL_JSPN_S01_FrostStar"];
         assert!(
             block
-                .contains("ab Rang Junior; Zusätzlich nötig: Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)"),
+                .contains("ab Rang Junior. Zusätzlich nötig: Interstellar Transport Guild: Sr. Contractor (2.600 Ruf)"),
             "{block}"
         );
     }

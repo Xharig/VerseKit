@@ -40,6 +40,7 @@ use versekit_core::jsonio::{Map, Value};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::part_choices::{self, Choice, CraftEntry, Origin as PartOrigin, Traits};
 use versekit_core::paths::Paths;
+use versekit_core::recipe_position::RecipeSlot;
 use versekit_core::ships::ShipId;
 use versekit_core::theme::Scheme;
 
@@ -74,8 +75,8 @@ pub struct RecipeInfo {
     pub basis: String,
     /// The identifier of the blueprint.
     pub blueprint: String,
-    /// The slots of the first tier of the recipe, by their English name.
-    pub slots: Vec<String>,
+    /// The slots of the first tier of the recipe.
+    pub slots: Vec<RecipeSlot>,
     /// The recipe and the item it makes, for the values at the qualities set; `None` where either is unknown.
     pub made: Option<std::sync::Arc<MadeBy>>,
 }
@@ -85,6 +86,19 @@ pub struct RecipeInfo {
 pub struct MadeBy {
     pub recipe: versekit_gamedata::values::Recipe,
     pub item: versekit_gamedata::values::ItemValues,
+}
+
+/// The slots of a recipe tier as the quality sliders take them.
+pub fn recipe_slots(slots: &[versekit_gamedata::values::Slot]) -> Vec<RecipeSlot> {
+    slots
+        .iter()
+        .map(|slot| RecipeSlot {
+            name: slot.name.clone(),
+            positions: slot.positions.clone(),
+            shared: slots.iter().filter(|other| other.name == slot.name).count() > 1,
+            choice: slot.options.len() > 1,
+        })
+        .collect()
 }
 
 /// The recipe of a part, by its identifier or else by its name.
@@ -123,7 +137,7 @@ pub enum Action {
     /// How the parts in these slots were got; a built part gets `blueprint`.
     Acquire { paths: Vec<String>, acquisition: Acquisition, blueprint: Option<String> },
     /// The quality of the built parts in these slots at a recipe slot.
-    Quality { paths: Vec<String>, slot: String, value: u16 },
+    Quality { paths: Vec<String>, slot: RecipeSlot, value: u16 },
     /// Copy the active equipment as a share code; `key` is the box that says what came of it.
     Share { key: String },
     /// Save every equipment of the ship as codes in a file.
@@ -454,7 +468,7 @@ fn mounts_of(slots: &[SlotInfo], chosen: &Map) -> Vec<Option<(String, String)>> 
 }
 
 /// The name of a port as a player reads it: `hardpoint_remote_turret_top` → `remote turret top`.
-fn plain_port(path: &str) -> String {
+pub(crate) fn plain_port(path: &str) -> String {
     let last = path.rsplit('/').next().unwrap_or(path);
     let bare = last.strip_prefix("hardpoint_").unwrap_or(last);
     bare.replace('_', " ")
@@ -3662,6 +3676,44 @@ mod tests {
         );
     }
 
+    /// A fixed slot without a part says that it is built in: no list, no "size unknown".
+    #[test]
+    fn a_fixed_slot_without_a_part_says_built_in_and_nothing_of_its_size() {
+        use egui::accesskit::Role;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let battery = r#", {"pfad": "hardpoint_battery", "art": "Battery", "groesse": null, "fest": true}"#;
+        let stores = Stores::load(&folder_with("fest-ohne-teil", battery));
+        let scheme = versekit_core::theme::current();
+        let extra = Extra::default();
+        let ship = entry(r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship"}"#);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = EquipmentState::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 2000.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            state.open_all = true;
+            let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
+            show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("accesskit is on");
+        let labels: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label().or_else(|| n.value())).collect();
+        let built_in = t("s_wk_fest");
+        let field = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::ComboBox && n.label().is_some_and(|l| l.ends_with(&built_in)))
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| panic!("the field of the battery: {labels:?}"));
+        assert!(field.is_disabled());
+        assert!(!labels.iter().any(|l| l.contains(&t("s_wk_groesse_offen"))), "{labels:?}");
+    }
+
     #[test]
     fn grade_and_class_stand_after_the_name_so_that_the_search_finds_them() {
         let choice = Choice {
@@ -3946,6 +3998,7 @@ mod tests {
                 at_end: 1.1,
                 ..Modifier::default()
             }],
+            positions: Vec::new(),
         };
         let recipe =
             Recipe { tiers: vec![RecipeTier { slots: vec![frame], ..RecipeTier::default() }], ..Recipe::default() };
@@ -3961,6 +4014,11 @@ mod tests {
 
     /// Every text the box shows with the quality of the Frame at `quality` (`None`: no values known for the part).
     fn texts_at(quality: u32, made: Option<std::sync::Arc<MadeBy>>) -> Vec<String> {
+        texts_with(&format!(r#""quality": {{"Frame": {quality}}}"#), vec!["Frame".into()], made)
+    }
+
+    /// Every text the box shows of a built part with these stored qualities and this recipe.
+    fn texts_with(stored: &str, slots: Vec<RecipeSlot>, made: Option<std::sync::Arc<MadeBy>>) -> Vec<String> {
         let stores = Stores::load(&folder_with("werte-der-ausstattung", TURRET_SLOTS));
         let ctx = egui::Context::default();
         crate::install(&ctx);
@@ -3970,7 +4028,7 @@ mod tests {
             entity: "new-shield".into(),
             basis: "New Shield".into(),
             blueprint: "bp-shield".into(),
-            slots: vec!["Frame".into()],
+            slots,
             made,
         }];
         let extra = Extra { recipes, ..Extra::default() };
@@ -3978,7 +4036,7 @@ mod tests {
             r#"{{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {{
                 "s1": {{"ref": "new-shield", "name": "New Shield", "weg": "bauen"}}}},
                 "ausstattungen": [{{"name": "Standard", "active": true, "slots": [
-                    {{"portPath": "s1", "itemGuid": "new-shield", "acquisition": "crafted", "quality": {{"Frame": {quality}}}}}]}}]}}"#
+                    {{"portPath": "s1", "itemGuid": "new-shield", "acquisition": "crafted", {stored}}}]}}]}}"#
         ));
         let mut state = EquipmentState { open_all: true, ..EquipmentState::default() };
         let mut texts = Vec::new();
@@ -4007,6 +4065,42 @@ mod tests {
                 .unwrap_or_default();
         }
         texts
+    }
+
+    /// A stored quality the recipe of today cannot place is said with its ingredient, and the box shows as set what
+    /// the sync takes as sure ([`equipment::Slot::assigned`]).
+    #[test]
+    fn a_quality_without_its_ingredient_is_said() {
+        use versekit_core::recipe_position::Position;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let recipe = || {
+            let slot = |(index, name): (u32, &str)| RecipeSlot {
+                positions: vec![Position::mandatory(0).child(index)],
+                ..RecipeSlot::from(name)
+            };
+            [(0, "Barrel"), (1, "Frame")].map(slot).to_vec()
+        };
+        let at = |index: u32| {
+            format!(
+                r#"{{"position": {{"tierIndex": 0, "slotPath": [{{"type": "mandatory"}}, {{"type": "option", "index": {index}}}]}}, "quality": 710}}"#
+            )
+        };
+        let hint = |key: &str, name: &str, value: &str| {
+            tf(key, &[("slot", Arg::from(name.to_string())), ("wert", Arg::from(value.to_string()))])
+        };
+        let known = texts_with(r#""quality": {"Frame": 640}"#, recipe(), None);
+        assert!(known.iter().any(|text| text == "640"), "{known:?}");
+        let gone = hint("s_wk_qualitaet_weg", "Coil", "300");
+        assert!(!known.contains(&gone));
+        let texts = texts_with(r#""quality": {"Frame": 640, "Coil": 300}"#, recipe(), None);
+        assert!(texts.contains(&gone), "{texts:?}");
+        for (index, said) in
+            [(0, hint("s_wk_qualitaet_ohne_namen", "Barrel", "710")), (5, hint("s_wk_qualitaet_ohne_platz", "", "710"))]
+        {
+            let texts = texts_with(&format!(r#""qualities": [{}]"#, at(index)), recipe(), None);
+            assert!(texts.contains(&said), "{said}: {texts:?}");
+        }
     }
 
     /// The box with the values of a built part in a light and a dark scheme, wide and narrow, with made-up data; kept

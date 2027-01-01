@@ -72,8 +72,9 @@ pub struct PrintSheet {
     pub picture: RgbaImage,
     /// Left, top, right, bottom of the picture, in points of the page.
     pub picture_rect: (f32, f32, f32, f32),
-    /// A second picture under the first (the base of the SOL-R 2) and where it lies, in points of the page.
-    pub base: Option<(RgbaImage, (f32, f32, f32, f32))>,
+    /// Further pictures (the base of the SOL-R 2, the finger side of a throttle) and where each lies, in points of the
+    /// page.
+    pub more: Vec<(RgbaImage, (f32, f32, f32, f32))>,
     /// Left, top, right, bottom of everything the map draws, in points of the page.
     pub extent: (f32, f32, f32, f32),
     pub boxes: Vec<PrintBox>,
@@ -247,9 +248,9 @@ pub fn render(sheets: &[PrintSheet], heading: &str, foot: &str) -> RgbaImage {
         let (el, et, er, _) = sheet.extent;
         let at = |(x, y): (f32, f32)| ((x - el + offset) * scale, (y - et + MARGIN + HEAD) * scale);
         canvas.text(&sheet.title, at((el, et)).0, (MARGIN + HEAD - 12.0) * scale, 11.0 * scale, true, GREY);
-        // The picture of the grip, and under it the base where there is one.
+        // The picture of the grip and the further pictures where there are any.
         let pictures = std::iter::once((&sheet.picture, sheet.picture_rect))
-            .chain(sheet.base.as_ref().map(|(picture, rect)| (picture, *rect)));
+            .chain(sheet.more.iter().map(|(picture, rect)| (picture, *rect)));
         for (picture, (pl, pt, pr, pb)) in pictures {
             let (left, top) = at((pl, pt));
             let (right, bottom) = at((pr, pb));
@@ -341,7 +342,7 @@ mod tests {
             title: "Grip".into(),
             picture,
             picture_rect: (100.0, 20.0, 160.0, 140.0),
-            base: None,
+            more: Vec::new(),
             extent: (0.0, 0.0, 300.0, 160.0),
             boxes: vec![PrintBox {
                 rect: (200.0, 40.0, 290.0, 90.0),

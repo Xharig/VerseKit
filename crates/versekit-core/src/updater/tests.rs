@@ -144,6 +144,17 @@ fn under_windows_only_the_installer_is_fetched_and_only_from_the_project() {
     assert_eq!(matching_asset(&r, Packaging::Exe), None, "not from the project");
 }
 
+/// The file that only counts the active installations ([`crate::active_count`]) is never an update.
+#[test]
+fn the_file_that_counts_the_installations_is_never_fetched_as_an_update() {
+    let mut r = release("v5.15.1", false);
+    r.assets = vec![asset(crate::active_count::FILE_NAME)];
+    for kind in [Packaging::Exe, Packaging::AppImage] {
+        assert_eq!(matching_asset(&r, kind), None, "{kind:?}");
+    }
+    assert_eq!(safe_filename(crate::active_count::FILE_NAME), None);
+}
+
 /// The attachments of a release under the name of the previous program and under the new one are both taken.
 #[test]
 fn the_attachments_are_found_under_the_old_and_the_new_name() {

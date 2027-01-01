@@ -46,6 +46,7 @@ impl SamplePage {
         let Some(store) = &self.store else { return false };
         self.crash_hint = crash::untold(&store.paths).map(|mut untold| {
             let clean = Redactor::new(&store.paths).redact(&untold.first);
+            untold.place = Redactor::new(&store.paths).redact(&untold.place);
             untold.first = match clean.char_indices().nth(FIRST_LINE) {
                 Some((cut, _)) => format!("{}…", &clean[..cut]),
                 None => clean,
@@ -101,6 +102,9 @@ impl SamplePage {
             // The page "Fehler melden" with the report: reading and sending stay with the player there.
             self.crash_hint = None;
             self.go_to("hf_diagnose");
+            if let Some(state) = &mut self.diagnose {
+                state.set_crash(&untold.first, &untold.place);
+            }
         } else if drop {
             self.crash_hint = None;
             if let Some(store) = &self.store {

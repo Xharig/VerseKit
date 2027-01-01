@@ -23,6 +23,9 @@
 //! `VERSEKIT_DECK_ACTIONS` (a file with one action name per line), `VERSEKIT_DECK_MAPS` (an `actionmaps.xml`),
 //! `VERSEKIT_DECK_P4K` (a `Data.p4k`) and `VERSEKIT_DECK_REPORT` (the file the report goes to).
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::controls::{self, Profile, Source, View};
 use versekit_core::game_binding::{self, How};
 use versekit_core::joysticks::bindings_from_text;
@@ -31,8 +34,14 @@ use versekit_core::streamdeck_fill::{self, Outcome};
 use versekit_gamedata::GameData;
 use versekit_gamedata::control_profile::profile_xml;
 
+/// The values of the variables a test needs, checked before it starts.
 fn var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
+    std::env::var(name).expect("checked by `have`")
+}
+
+/// Whether every variable is set.
+fn have(names: &[&str]) -> bool {
+    names.iter().all(|name| needs::var(name).is_some())
 }
 
 /// The other actions of the same group that answer to `input` on the keyboard, factory or own.
@@ -48,6 +57,9 @@ fn others_on(all: &controls::Devices, action: &str, group: &str, input: &str, pr
 #[test]
 #[ignore = "reads the real game and bindings"]
 fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
+    if !have(&["VERSEKIT_DECK_ACTIONS", "VERSEKIT_DECK_MAPS", "VERSEKIT_DECK_P4K", "VERSEKIT_DECK_REPORT"]) {
+        return;
+    }
     let names: Vec<String> = std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS"))
         .unwrap()
         .lines()
@@ -137,6 +149,9 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
 #[test]
 #[ignore = "reads the real game"]
 fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
+    if !have(&["VERSEKIT_DECK_ACTIONS", "VERSEKIT_DECK_P4K", "VERSEKIT_DECK_FACTORY"]) {
+        return;
+    }
     let names: Vec<String> = std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS"))
         .unwrap()
         .lines()
@@ -178,6 +193,16 @@ fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
 #[ignore = "reads the real game and bindings"]
 fn the_key_an_older_bar_took_is_offered_back_on_the_card_and_the_bar_leaves_it() {
     use versekit_core::joysticks_carry as carry;
+    if !have(&[
+        "VERSEKIT_DECK_RECORD",
+        "VERSEKIT_DECK_MEMORY",
+        "VERSEKIT_DECK_MAPS",
+        "VERSEKIT_DECK_P4K",
+        "VERSEKIT_DECK_ACTIONS",
+        "VERSEKIT_DECK_REPORT",
+    ]) {
+        return;
+    }
     let home = std::env::temp_dir().join(format!("versekit-deck-real-{}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();

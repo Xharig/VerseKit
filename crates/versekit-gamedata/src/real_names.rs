@@ -34,9 +34,11 @@ use crate::{Language, name_needs};
 #[test]
 #[ignore = "needs a real Data.p4k and text files, writes only into a temporary folder"]
 fn the_real_archive_gets_its_missing_names_formed() {
-    let Ok(archive) = std::env::var("VERSEKIT_P4K") else { return };
-    let inis = std::env::var("VERSEKIT_INIS").expect("VERSEKIT_INIS");
-    let game = crate::GameData::open_file(Path::new(&archive)).expect("archive");
+    let (Some(archive), Some(inis)) = (crate::test_needs::archive(), crate::test_needs::var("VERSEKIT_INIS")) else {
+        return;
+    };
+    let inis = inis.into_string().expect("paths");
+    let game = crate::GameData::open_file(&archive).expect("archive");
     let texts = game.localization(Language::English).expect("texts");
     let bytes = game.dataforge_bytes().expect("dataforge");
     let forge = DataForge::open(&bytes).expect("forge");

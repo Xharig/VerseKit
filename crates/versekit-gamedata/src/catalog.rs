@@ -18,7 +18,7 @@
 //! The blueprint catalog: every crafting blueprint with the item it makes
 //! and the contracts that award it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use p4kx_dataforge::{DataForge, Guid, RecordTree};
 use p4kx_localization::is_placeholder_key;
@@ -256,6 +256,8 @@ pub struct Catalog {
     pub offered_at: HashMap<String, Offered>,
     /// Every released contract entry, with or without blueprints, in record order.
     pub entries: Vec<ContractEntry>,
+    /// The ids of the contracts and their sub contracts the game data give no blueprint reward at all.
+    pub barren: BTreeSet<String>,
     /// The ranks each entry asks for beside its own, by [`crate::sources::entry_key`]
     /// ([`crate::contract_reputation::extra_ranks`]); `None` until the reputation is read ([`Catalog::take_ranks`]).
     pub extra_ranks: Option<HashMap<String, Vec<versekit_core::injection::extra_rank::ExtraRank>>>,
@@ -384,6 +386,7 @@ pub(crate) fn read(forge: &DataForge<'_>, texts: &Localization, fixes: CatalogFi
     catalog.reward_amounts = sources::reward_amounts(&mut trees, &inputs.generators);
     (catalog.offered, catalog.offered_at) = sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
     catalog.entries = found.entries;
+    catalog.barren = found.barren;
     catalog.starters = crate::starters::starters(&sources::gates(&mut trees, &inputs.generators));
     catalog.failed = trees.into_failed();
     catalog.corrections = fixes.into_report();

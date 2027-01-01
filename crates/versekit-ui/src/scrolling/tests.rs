@@ -239,6 +239,117 @@ fn the_last_row_ends_above_the_button() {
     assert!(last_row <= view_bottom - TOP_BUTTON, "last row ends at {last_row}, view at {view_bottom}");
 }
 
+/// Long areas one below the other from the same place in the code, with something above them that can come and go.
+#[derive(Default)]
+struct Pile {
+    above: f32,
+    hidden: bool,
+    offsets: [f32; 2],
+}
+
+fn pile(areas: usize) -> Harness<'static, Pile> {
+    let mut harness = Harness::builder()
+        .with_size(vec2(600.0, 500.0))
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, pile: &mut Pile| {
+                if pile.above > 0.0 {
+                    ui.allocate_space(vec2(100.0, pile.above));
+                }
+                if pile.hidden {
+                    return;
+                }
+                for (number, offset) in pile.offsets.iter_mut().enumerate().take(areas) {
+                    let area =
+                        egui::ScrollArea::vertical().id_salt(number).max_height(200.0).auto_shrink([false, false]);
+                    let shown = widgets::scroll_area(ui, theme::current(), area, |ui| {
+                        for _ in 0..100 {
+                            ui.allocate_space(vec2(100.0, 24.0));
+                        }
+                    });
+                    *offset = shown.state.clamped_offset().y;
+                }
+            },
+            Pile::default(),
+        );
+    harness.run_steps(3);
+    harness
+}
+
+fn scroll_down(harness: &mut Harness<'static, Pile>, at: f32) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(50.0, at)));
+    harness.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -900.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(30);
+}
+
+/// A click on the lowest button, up to the frame that sees it and no further.
+fn click_the_lowest_button(harness: &mut Harness<'static, Pile>) {
+    let label = t("s_nach_oben");
+    let buttons = harness.get_all_by_role_and_label(Role::Button, &label).map(|button| button.rect().center());
+    let at = buttons.max_by(|a, b| a.y.total_cmp(&b.y)).expect("a button");
+    harness.input_mut().events.push(egui::Event::PointerMoved(at));
+    harness.step();
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+}
+
+#[test]
+fn a_list_that_moves_after_the_click_still_gets_to_its_top() {
+    let mut harness = pile(1);
+    scroll_down(&mut harness, 100.0);
+    click_the_lowest_button(&mut harness);
+    harness.state_mut().above = 23.0;
+    harness.run_steps(4);
+    assert_eq!(harness.state().offsets[0], 0.0, "with the list moved down");
+    scroll_down(&mut harness, 100.0);
+    let scrolled = harness.state().offsets[0];
+    harness.state_mut().above = 0.0;
+    harness.run_steps(4);
+    assert_eq!(harness.state().offsets[0], scrolled, "nothing left over once it moves back");
+}
+
+#[test]
+fn a_click_whose_area_is_gone_does_nothing_later() {
+    let mut harness = pile(1);
+    scroll_down(&mut harness, 100.0);
+    let scrolled = harness.state().offsets[0];
+    click_the_lowest_button(&mut harness);
+    harness.state_mut().hidden = true;
+    harness.run_steps(4);
+    harness.state_mut().hidden = false;
+    harness.run_steps(4);
+    assert_eq!(harness.state().offsets[0], scrolled);
+}
+
+#[test]
+fn of_two_areas_one_below_the_other_only_the_clicked_one_moves() {
+    for moved in [0.0, 23.0] {
+        let mut harness = pile(2);
+        scroll_down(&mut harness, 100.0);
+        scroll_down(&mut harness, 300.0);
+        let upper = harness.state().offsets[0];
+        assert!(upper >= 200.0 && harness.state().offsets[1] >= 200.0, "both are scrolled");
+        click_the_lowest_button(&mut harness);
+        harness.state_mut().above = moved;
+        harness.run_steps(4);
+        assert_eq!(harness.state().offsets, [upper, 0.0], "moved by {moved}");
+    }
+}
+
 #[test]
 fn a_jump_to_a_row_above_keeps_it_below_the_head() {
     let mut harness = stage(80.0, 100);

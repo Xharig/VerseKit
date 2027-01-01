@@ -1,20 +1,54 @@
-# Cloudflare Worker: Weiterleitung der VerseKit-Fehlerberichte an Discord.
-# Einrichten: siehe README.md daneben. Der Webhook kommt NIE hier hinein,
-# sondern als Geheimnis:  npx wrangler secret put DISCORD_WEBHOOK
+# Cloudflare Worker: receiver of the VerseKit error reports.
+# Setup: see README.md next to this file. The keys of the two GitHub apps NEVER come in here, they are secrets
+# (OPEN_APP_KEY, INTERN_APP_KEY). `einrichten.mjs` sets them.
 name = "versekit-bericht"
 main = "worker.js"
 compatibility_date = "2026-09-01"
 
-# Eigene Adresse. Die workers.dev-Adresse bleibt ausdrücklich an: Ältere
-# Programmfassungen schicken ihre Berichte weiter dorthin.
+# The own address. The workers.dev address stays on: older program versions keep sending there.
 workers_dev = true
 routes = [
   { pattern = "bericht.xharig.com", custom_domain = true }
 ]
 
-# Höchstens 3 Berichte je Absender-Adresse und Minute. Die Bindung zählt je
-# Standort ungefähr, nicht bis aufs Stück — für eine Spam-Bremse genügt das.
+# Variables set in the dashboard stay on deploy. The switch that stops publishing lives there:
+# PUBLISH = aus (Settings, Variables). It works at once and also stops public answers.
+keep_vars = true
+
+[vars]
+OPEN_REPO = "Xharig/VerseKit"
+INTERN_REPO = "Xharig/VerseKit-Berichte"
+OWNER = "Xharig"
+# The ids of the two apps are no secrets. `einrichten.mjs` writes them here.
+OPEN_APP_ID = "6480606"
+INTERN_APP_ID = "6480639"
+OPEN_APP_SLUG = "versekit-meldungen"
+INTERN_APP_SLUG = "versekit-berichte-intern"
+# Caps for all senders together.
+OPEN_PER_HOUR = "10"
+OPEN_PER_DAY = "40"
+INTERN_PER_DAY = "200"
+REPLY_PER_REPORT = "10"
+REPLY_PER_DAY = "60"
+# Large forms of one sender taken in at once.
+UPLOADS_PER_SENDER = "2"
+
+# Everything that talks to GitHub happens in one object, so steps cannot overlap.
+[[durable_objects.bindings]]
+name = "DESK"
+class_name = "ReportDesk"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReportDesk"]
+
+# At most 3 reports or answers per sender and minute, 10 status requests.
 [[ratelimits]]
 name = "LIMIT"
 namespace_id = "1001"
 simple = { limit = 3, period = 60 }
+
+[[ratelimits]]
+name = "LIMIT_STATUS"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

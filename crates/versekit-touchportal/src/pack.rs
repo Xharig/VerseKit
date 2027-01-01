@@ -311,6 +311,7 @@ pub fn write(target: &Path, program: Vec<u8>) -> std::io::Result<PathBuf> {
         ("entry.tp", entry.into_bytes()),
         (ICON, icon()?),
         ("LICENSE.txt", LICENSE.as_bytes().to_vec()),
+        (versekit_licences::FILE, versekit_licences::TEXT.as_bytes().to_vec()),
         (PROGRAM, program),
     ];
     // A fixed time: the same sources give the same file.
@@ -430,7 +431,13 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            ["VerseKit/LICENSE.txt", "VerseKit/entry.tp", "VerseKit/icon.png", "VerseKit/versekit-touchportal.exe"]
+            [
+                "VerseKit/LICENSE.txt",
+                "VerseKit/LIZENZEN-Bibliotheken.txt",
+                "VerseKit/entry.tp",
+                "VerseKit/icon.png",
+                "VerseKit/versekit-touchportal.exe"
+            ]
         );
         let picture = image::load_from_memory(&icon().expect("icon")).expect("png");
         assert_eq!((picture.width(), picture.height()), (24, 24));

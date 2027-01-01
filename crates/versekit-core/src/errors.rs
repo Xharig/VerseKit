@@ -55,6 +55,28 @@ pub fn set_sink(sink: impl Fn(&str, &str) + Send + Sync + 'static) {
     }
 }
 
+/// The text of `error` and of every cause below it, joined with `: ` (`cannot read X: the catalog is incomplete: ...`),
+/// so that a log line names the real cause and not only the layer that wrapped it.
+pub fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(next) = cause {
+        let part = next.to_string();
+        // A wrapper that repeats the text of its cause adds nothing.
+        if !text.ends_with(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        cause = next.source();
+    }
+    text
+}
+
+/// [`record`] with the whole chain of causes of `error` ([`chain_text`]).
+pub fn record_chain(label: &str, error: &(dyn std::error::Error + 'static)) {
+    record(label, &chain_text(error));
+}
+
 /// Report an error under its location (`paths.settings`).
 ///
 /// ⚠ The sink must not call `record` again (infinite loop).

@@ -274,6 +274,8 @@ impl eframe::App for MainWindow {
             trail::step("Fenster verborgen und kein Overlay mehr (Wache): endet");
             self.end(ctx);
         }
+        // Answers to own reports come in also while no frame of the page runs; the overlay reads them.
+        self.page.report_background(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

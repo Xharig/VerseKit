@@ -42,7 +42,7 @@ const VIEW_PAGES: [&str; 13] = [
 
 /// The tabs of the pages of the settings after their first: each opens by the key of its part, so every tab is
 /// measured.
-const TAB_PAGES: [&str; 8] = [
+const TAB_PAGES: [&str; 9] = [
     super::SHOWING_PART,
     super::INFO_BAR_PART,
     "s_reiter_streamdeck",
@@ -50,6 +50,7 @@ const TAB_PAGES: [&str; 8] = [
     "hf_startprogramme",
     "hf_sichern",
     "s_os_seite",
+    "s_kw_seite",
     "s_dienste",
 ];
 

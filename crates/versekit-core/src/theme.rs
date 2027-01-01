@@ -462,7 +462,11 @@ const fn krt() -> Scheme {
 // field, gold, red, red_pale, yellow, accent_dark, hover, track,
 // track_on, selected, danger_fill, scroll_groove, scroll_grip,
 // scroll_grip_light.
-static SCHEMES: [Scheme; 6] = [
+/// The accent of the scheme `blau`. The icon set `azur` (`tools/symbole_bauen.py`) and the tour of the website
+/// (`assets/seite.js`) repeat it, a test holds them to this value.
+const BLUE_ACCENT: &str = "#3b90ff";
+
+static SCHEMES: [Scheme; 7] = [
     rounded(
         "original",
         "s_da_original",
@@ -488,6 +492,37 @@ static SCHEMES: [Scheme; 6] = [
             ],
         ),
         "#8fa8ff",
+    ),
+    // Blue is the accent here, so the colour of what is new leans to turquoise and stands apart from it.
+    with_blue(
+        rounded(
+            "blau",
+            "s_da_blau",
+            [
+                "#0c1122",
+                "#121930",
+                "#17203c",
+                "#e6ebfa",
+                "#8e99b8",
+                BLUE_ACCENT,
+                "#222e50",
+                "#090d1b",
+                "#e8c353",
+                "#fe3d51",
+                "#c98a8a",
+                "#d8a03a",
+                "#132552",
+                "#1c2644",
+                "#263255",
+                "#1a3575",
+                "#182750",
+                "#2a1414",
+                "#080b16",
+                "#4a5f94",
+                "#758cc2",
+            ],
+        ),
+        "#5fd6d0",
     ),
     rounded(
         "nebel",
@@ -790,7 +825,7 @@ mod tests {
         assert_eq!((original.radius_control, original.radius_box), (5, 8));
         assert_eq!(krt.heading("Straße"), "STRASSE");
         assert_eq!(original.heading("Straße"), "Straße");
-        assert_eq!(schemes().len(), 6);
+        assert_eq!(schemes().len(), 7);
     }
 
     #[test]
@@ -874,6 +909,35 @@ mod tests {
         let close: Vec<&str> = schemes().iter().filter(|s| !s.accent.apart_from(&s.warnings())).map(|s| s.id).collect();
         assert_eq!(close, ["krt", "glut", "kontrast"]);
         assert_eq!(by_id("original").expect("original exists").good, BRAND_GREEN);
+    }
+
+    /// Blue is clearly another accent than the cyan of ice and the violet of nebula, and what is new in the game
+    /// does not look like the accent.
+    #[test]
+    fn blue_is_a_blue_of_its_own() {
+        let accent = |id: &str| by_id(id).expect("scheme").accent;
+        let blue = by_id("blau").expect("blau");
+        for other in ["eis", "nebel"] {
+            let apart = blue.accent.distance(accent(other));
+            assert!(apart >= GOOD_APART, "{other}: only {apart:.1} apart");
+        }
+        assert!((250.0..=270.0).contains(&blue.accent.hue()), "hue {:.0}", blue.accent.hue());
+        let apart = blue.accent.distance(blue.blue);
+        assert!(apart >= GOOD_APART, "the colour of what is new only {apart:.1} from the accent");
+        for ground in [blue.bg, blue.surface, blue.field, blue.bar] {
+            assert!(blue.accent.contrast(ground) >= 4.5, "accent on {}", ground.to_hex());
+        }
+    }
+
+    #[test]
+    fn the_icons_and_the_website_use_the_blue_of_the_scheme() {
+        let icons = include_str!("../../../tools/symbole_bauen.py");
+        let tour = include_str!("../../../assets/seite.js");
+        let accent = by_id("blau").expect("blau").accent.to_hex();
+        let icon = icons.lines().find(|l| l.trim_start().starts_with("'azur':")).expect("the icon colour");
+        assert!(icon.contains(&accent), "tools/symbole_bauen.py: {icon}");
+        let entry = tour.lines().find(|l| l.contains("schema:\"blau\"")).expect("the entry of the tour");
+        assert!(entry.contains(&format!("akzent:\"{accent}\"")), "assets/seite.js: {entry}");
     }
 
     #[test]

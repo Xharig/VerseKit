@@ -281,7 +281,9 @@ const fn rule(kinds: &'static [&'static str], category: &'static str, sub: Optio
 }
 
 /// The rules from the facts of an item to its place.
-pub const RULES: [Rule; 32] = [
+pub const RULES: [Rule; 33] = [
+    // Mining gadgets: the game files their blueprints as utility items.
+    rule(&["gadget"], "utility", Some("gadgets")),
     rule(&["char_armor_undersuit"], "panzerung", Some("undersuits")),
     rule(&["char_armor_helmet"], "panzerung", Some("helme")),
     rule(&["char_armor_torso"], "panzerung", Some("brust")),
@@ -426,6 +428,7 @@ mod tests {
         ("WeaponAttachment", "", "", "Lux Flashlight"),
         ("WeaponPersonal", "weapons", "melee", "FSK-8 Combat Knife"),
         ("WeaponPersonal", "weapons", "launcher", "GP-33 MOD Grenade Launcher"),
+        ("Gadget", "", "", "OptiMax"),
     ];
 
     /// The items that do not land in exactly one place, named.
@@ -455,6 +458,7 @@ mod tests {
         assert_eq!(at("WeaponAttachment", "", ""), "Waffen  ·  Aufsätze");
         assert_eq!(at("WeaponPersonal", "weapons", "melee"), "Waffen  ·  Nahkampf");
         assert_eq!(at("WeaponPersonal", "weapons", "launcher"), "Waffen  ·  Spezial");
+        assert_eq!(at("Gadget", "", ""), "Utility  ·  Gadgets");
         // A magazine stays ammunition, though it is a weapon attachment too.
         assert_eq!(at("WeaponAttachment", "ammo", "laser"), "Munition");
     }

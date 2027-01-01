@@ -35,7 +35,8 @@
 //!   `purchased`, `crafted`, `pledge`, `looted`, `unknown`);
 //! - the optional `blueprintGuid` of a built part;
 //! - the `quality` per recipe slot is 0 to 1000; 500 is the base value of Erkul
-//!   ("not built") and is not stored: a missing value means 500;
+//!   ("not built") and is not stored: a missing value means 500. It is stored per position of the recipe
+//!   (`qualities`) and, where the name of a slot names one position, by that name too (`quality`);
 //! - only the deviations from the stock loadout are stored; the full view is
 //!   worked out from the stock and the deviations ([`resolve`]);
 //! - a port that does not fit after a patch is marked ([`Check`]), not thrown
@@ -53,6 +54,7 @@ use serde_json::{Map as JsonMap, Value as Json, json};
 use crate::cart::{BUY, CRAFT};
 use crate::hangar::{get, text, truthy};
 use crate::jsonio::{Map, Value};
+use crate::recipe_position::{Position, RecipeSlot};
 
 /// The quality nobody stores: Erkul's base value.
 pub const BASE_QUALITY: u16 = 500;
@@ -126,6 +128,35 @@ pub struct Correction {
     pub reason: String,
 }
 
+/// The quality at one position of the recipe of a built part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub position: Position,
+    pub quality: u16,
+    /// The name of the slot when it names this position alone: the value by that name then leads, so a version that
+    /// only knows names can change it.
+    pub name: Option<String>,
+}
+
+/// A stored quality of which it is not sure which ingredient of the recipe it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unsure {
+    /// The recipe has no ingredient of this name any more.
+    Gone { name: String, quality: u16 },
+    /// The value came with a position alone; the ingredient that stands there now has this name (empty: none does).
+    Nameless { name: String, quality: u16 },
+    /// Several ingredients of the recipe have this name.
+    Shared { name: String, quality: u16 },
+}
+
+/// The stored qualities of a built part in its recipe as it is now ([`Slot::assigned`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Assigned {
+    /// The place of the ingredient in the recipe and its quality, without those of 500.
+    pub sure: Vec<(usize, u16)>,
+    pub unsure: Vec<Unsure>,
+}
+
 /// One slot of an equipment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slot {
@@ -137,8 +168,10 @@ pub struct Slot {
     pub acquisition: Acquisition,
     /// The blueprint a built part came from.
     pub blueprint_guid: Option<String>,
-    /// The quality per recipe slot, only the values that are not 500.
+    /// The quality per recipe slot by its name, only the values that are not 500.
     pub quality: BTreeMap<String, u16>,
+    /// The quality per position of the recipe ([`Position`]), only the values that are not 500.
+    pub placed: Vec<Placed>,
     /// What was changed in the slot on the way in, kept as it came.
     pub corrected: Option<Correction>,
 }
@@ -152,8 +185,98 @@ impl Slot {
             acquisition,
             blueprint_guid: None,
             quality: BTreeMap::new(),
+            placed: Vec::new(),
             corrected: None,
         }
+    }
+
+    fn placed_at(&self, position: &Position) -> Option<&Placed> {
+        self.placed.iter().find(|placed| placed.position == *position)
+    }
+
+    /// The quality of a slot of the recipe: at its position, or by its name where that is what there is; 500 when
+    /// none is stored.
+    pub fn quality_of(&self, slot: &RecipeSlot) -> u16 {
+        let Some(first) = slot.positions.first() else { return self.quality_at(&slot.name) };
+        let placed = self.placed_at(first);
+        if slot.shared {
+            return placed.map_or(BASE_QUALITY, |placed| placed.quality);
+        }
+        self.quality
+            .get(&slot.name)
+            .copied()
+            .or_else(|| placed.filter(|placed| placed.name.is_none()).map(|placed| placed.quality))
+            .unwrap_or(BASE_QUALITY)
+    }
+
+    /// Which ingredient of `recipe` each stored quality belongs to. The name decides, wherever the ingredient stands
+    /// now; a value whose ingredient is not known for sure is told apart.
+    pub fn assigned(&self, recipe: &[RecipeSlot]) -> Assigned {
+        let mut out = Assigned::default();
+        for (index, slot) in recipe.iter().enumerate() {
+            let quality = self.quality_of(slot);
+            if quality == BASE_QUALITY {
+                continue;
+            }
+            let name = slot.name.clone();
+            if slot.shared {
+                out.unsure.push(Unsure::Shared { name, quality });
+            } else if self.quality.contains_key(&slot.name) {
+                out.sure.push((index, quality));
+            } else {
+                out.unsure.push(Unsure::Nameless { name, quality });
+            }
+        }
+        for (name, quality) in &self.quality {
+            match recipe.iter().find(|slot| slot.name == *name) {
+                None => out.unsure.push(Unsure::Gone { name: name.clone(), quality: *quality }),
+                Some(slot) if slot.shared => {
+                    out.unsure.push(Unsure::Shared { name: name.clone(), quality: *quality });
+                }
+                Some(_) => {}
+            }
+        }
+        let stands = |at: &Position| recipe.iter().any(|slot| slot.positions.contains(at));
+        for placed in self.placed.iter().filter(|p| p.name.is_none() && !stands(&p.position)) {
+            out.unsure.push(Unsure::Nameless { name: String::new(), quality: placed.quality });
+        }
+        out
+    }
+
+    /// Whether any quality other than 500 is stored.
+    pub fn has_quality(&self) -> bool {
+        !self.quality.is_empty() || self.placed.iter().any(|p| p.name.is_none())
+    }
+
+    /// Sets the quality of a slot of the recipe; false when the value is out of 0 to 1000. A name several slots
+    /// share is left as it is: which of them it meant is not known.
+    pub fn set_quality_of(&mut self, slot: &RecipeSlot, value: u16) -> bool {
+        if value > MAX_QUALITY {
+            return false;
+        }
+        if slot.positions.is_empty() {
+            return self.set_quality(&slot.name, value);
+        }
+        // The value of the same ingredient from a recipe in which it stood elsewhere goes too.
+        let own = |placed: &Placed| !slot.shared && placed.name.as_ref() == Some(&slot.name);
+        self.placed.retain(|placed| !slot.positions.contains(&placed.position) && !own(placed));
+        if value != BASE_QUALITY {
+            let name = (!slot.shared).then(|| slot.name.clone());
+            let placed =
+                slot.positions.iter().map(|p| Placed { position: p.clone(), quality: value, name: name.clone() });
+            self.placed.extend(placed);
+            self.placed.sort_by(|a, b| a.position.cmp(&b.position));
+        }
+        slot.shared || self.set_quality(&slot.name, value)
+    }
+
+    /// The value stored by a name several slots share, while one of them has none of its own.
+    pub fn unassigned_quality(&self, slot: &RecipeSlot) -> Option<u16> {
+        let own = slot.positions.first()?;
+        if !slot.shared || self.placed_at(own).is_some() {
+            return None;
+        }
+        self.quality.get(&slot.name).copied()
     }
 
     /// The quality at a recipe slot: 500 when none is stored.
@@ -375,6 +498,7 @@ pub fn deviations(stock: &[(String, String)], full: &[Slot]) -> Vec<Slot> {
         let more = slot.acquisition == Acquisition::Crafted
             || slot.blueprint_guid.is_some()
             || !slot.quality.is_empty()
+            || !slot.placed.is_empty()
             || slot.corrected.is_some();
         if !same || more {
             slots.push(slot.clone());
@@ -456,7 +580,8 @@ fn merged(equipment: &Equipment, before: &Value) -> Value {
 /// Puts the keys of `before` the model does not know into `new`, for the equipment and for each slot that still
 /// holds the same part.
 fn keep_unknown(new: &mut Map, before: &Map) {
-    const SLOT_KEYS: [&str; 6] = ["portPath", "itemGuid", "acquisition", "blueprintGuid", "quality", "corrected"];
+    const SLOT_KEYS: [&str; 7] =
+        ["portPath", "itemGuid", "acquisition", "blueprintGuid", "quality", "qualities", "corrected"];
     for (key, value) in before {
         if !["name", "active", "slots", "paintItemGuid", "power"].contains(&key.as_str()) {
             new.push((key.clone(), value.clone()));
@@ -536,6 +661,7 @@ pub fn sync_entry(entry: &mut Map, stock: &[(String, String)]) -> bool {
             // The quality and the blueprint belong to a built part: a slot turned to "buy" loses them.
             if slot.acquisition == Acquisition::Crafted {
                 slot.quality.clone_from(&before.quality);
+                slot.placed.clone_from(&before.placed);
                 slot.blueprint_guid.clone_from(&before.blueprint_guid);
             }
             // The plan knows only "buy" and "build": a way the player set besides those stays.
@@ -841,7 +967,119 @@ pub fn undo_delete(
     true
 }
 
-/// The name a further equipment gets: `wanted` where no other one has it, else `wanted (2)`, `wanted (3)`, …;
+/// The stored equipments the model reads, each with what stands under `key` in it (empty where nothing does).
+pub fn stored_with(entry: &Map, key: &str) -> Vec<(Equipment, String)> {
+    stored(entry)
+        .iter()
+        .filter_map(|item| {
+            let mine = match item {
+                Value::Object(fields) => text(fields, key).to_string(),
+                _ => String::new(),
+            };
+            from_json(&as_json(item)).ok().map(|equipment| (equipment, mine))
+        })
+        .collect()
+}
+
+/// What stands under `key` in every stored equipment, also in one the model cannot read.
+pub fn stored_texts(entry: &Map, key: &str) -> Vec<String> {
+    stored(entry)
+        .iter()
+        .filter_map(|item| match item {
+            Value::Object(fields) => Some(text(fields, key).to_string()).filter(|t| !t.is_empty()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Writes `text` under `key` into the stored equipment named `name`. True when the entry changed.
+pub fn set_stored_text(entry: &mut Map, name: &str, key: &str, value: &str) -> bool {
+    let mut items = stored(entry);
+    let Some(Value::Object(fields)) = items.iter_mut().find(|i| item_name(i) == name) else { return false };
+    if fields.iter().any(|(k, v)| k == key && v.as_str() == Some(value)) {
+        return false;
+    }
+    crate::jsonio::map_set(fields, key, Value::str(value));
+    crate::jsonio::map_set(entry, KEY, Value::Array(items));
+    true
+}
+
+/// Writes `equipment` over the stored one named `old`; what the model does not know stays. Whether it is the
+/// active one does not change; where it is, the plan of the pages follows. False without such an equipment.
+pub fn replace_stored(
+    entry: &mut Map,
+    old: &str,
+    equipment: &Equipment,
+    name_of: &dyn Fn(&str) -> String,
+    exact: &[String],
+) -> bool {
+    let mut items = stored(entry);
+    let Some(at) = items.iter().position(|i| item_name(i) == old && readable(i)) else { return false };
+    let active = active_index(&items) == Some(at);
+    let taken: Vec<String> =
+        items.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, item)| item_name(item)).collect();
+    let new = Equipment { name: unique_name(&taken, &equipment.name), active, ..equipment.clone() };
+    items[at] = merged(&new, &items[at]);
+    crate::jsonio::map_set(entry, KEY, Value::Array(items));
+    if active {
+        let previous = match get(entry, "belegung") {
+            Some(Value::Object(plan)) => plan.clone(),
+            _ => Map::new(),
+        };
+        let plan = to_loadout(&new, name_of, &previous, exact);
+        crate::jsonio::map_set(entry, "belegung", Value::Object(plan));
+    }
+    true
+}
+
+/// Puts `equipment` in as a further, inactive one (the first of a ship is the active one), under a name no other
+/// one has, with `value` under `key`. The name it got.
+pub fn add_stored(
+    entry: &mut Map,
+    equipment: &Equipment,
+    key: &str,
+    value: &str,
+    name_of: &dyn Fn(&str) -> String,
+    exact: &[String],
+) -> String {
+    let mut items = stored(entry);
+    let taken: Vec<String> = items.iter().map(item_name).collect();
+    let name = unique_name(&taken, &equipment.name);
+    let first = !items.iter().any(readable);
+    let new = Equipment { name: name.clone(), active: first, ..equipment.clone() };
+    let mut item = as_value(&to_json(&new));
+    if let Value::Object(fields) = &mut item {
+        crate::jsonio::map_set(fields, key, Value::str(value));
+    }
+    items.push(item);
+    crate::jsonio::map_set(entry, KEY, Value::Array(items));
+    if first {
+        let plan = to_loadout(&new, name_of, &Map::new(), exact);
+        crate::jsonio::map_set(entry, "belegung", Value::Object(plan));
+    }
+    name
+}
+
+/// Takes the named equipment away, the last one of a ship too (its plan goes back to the factory parts).
+pub fn drop_stored(
+    entry: &mut Map,
+    name: &str,
+    stock: &[(String, String)],
+    name_of: &dyn Fn(&str) -> String,
+    exact: &[String],
+) -> bool {
+    if delete(entry, name, stock, name_of, exact).is_some() {
+        return true;
+    }
+    let mut items = stored(entry);
+    let Some(at) = items.iter().position(|i| item_name(i) == name.trim() && readable(i)) else { return false };
+    items.remove(at);
+    crate::jsonio::map_set(entry, KEY, Value::Array(items));
+    crate::jsonio::map_set(entry, "belegung", Value::Object(Map::new()));
+    true
+}
+
+/// The name a further equipment gets:`wanted` where no other one has it, else `wanted (2)`, `wanted (3)`, …;
 /// an empty name stands for the default name.
 pub fn unique_name(taken: &[String], wanted: &str) -> String {
     let wanted = wanted.trim();
@@ -951,6 +1189,7 @@ pub fn set_acquisition(
         } else {
             slot.blueprint_guid = None;
             slot.quality.clear();
+            slot.placed.clear();
         }
         *slot != before
     });
@@ -962,15 +1201,15 @@ pub fn set_acquisition(
 pub fn set_quality(
     entry: &mut Map,
     paths: &[String],
-    recipe_slot: &str,
+    recipe_slot: &RecipeSlot,
     value: u16,
     stock: &[(String, String)],
 ) -> bool {
     let synced = sync_entry(entry, stock);
     let edited = edit_active(entry, paths, &mut |slot| {
         slot.acquisition == Acquisition::Crafted
-            && slot.quality_at(recipe_slot) != value
-            && slot.set_quality(recipe_slot, value)
+            && slot.quality_of(recipe_slot) != value
+            && slot.set_quality_of(recipe_slot, value)
     });
     synced || edited
 }
@@ -992,6 +1231,22 @@ pub fn to_json(equipment: &Equipment) -> Json {
             if !slot.quality.is_empty() {
                 m.insert("quality".into(), json!(slot.quality));
             }
+            if !slot.placed.is_empty() {
+                let placed: Vec<Json> = slot
+                    .placed
+                    .iter()
+                    .map(|placed| {
+                        let mut entry = JsonMap::new();
+                        entry.insert("position".into(), placed.position.to_json());
+                        entry.insert("quality".into(), json!(placed.quality));
+                        if let Some(name) = &placed.name {
+                            entry.insert("name".into(), json!(name));
+                        }
+                        Json::Object(entry)
+                    })
+                    .collect();
+                m.insert("qualities".into(), Json::Array(placed));
+            }
             if let Some(corrected) = &slot.corrected {
                 m.insert("corrected".into(), json!({"raw": corrected.raw, "reason": corrected.reason}));
             }
@@ -1009,6 +1264,14 @@ pub fn to_json(equipment: &Equipment) -> Json {
         out.insert("power".into(), power.clone());
     }
     Json::Object(out)
+}
+
+/// A quality as stored: a whole number, also written as `800.0`.
+fn quality_value(number: &Json) -> Option<u16> {
+    let whole = number.as_u64().or_else(|| {
+        number.as_f64().filter(|f| f.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(f)).map(|f| f as u64)
+    });
+    whole.and_then(|n| u16::try_from(n).ok())
 }
 
 /// Reads an equipment of the exchange. A port path is put into lower case, a
@@ -1048,18 +1311,18 @@ pub fn from_json(value: &Json) -> Result<Equipment, String> {
         }
         if let Some(quality) = raw["quality"].as_object() {
             for (recipe_slot, number) in quality {
-                // A whole number, also written as `800.0`.
-                let whole = number.as_u64().or_else(|| {
-                    number
-                        .as_f64()
-                        .filter(|f| f.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(f))
-                        .map(|f| f as u64)
-                });
-                let value =
-                    whole.and_then(|n| u16::try_from(n).ok()).ok_or_else(|| format!("quality {recipe_slot}"))?;
+                let value = quality_value(number).ok_or_else(|| format!("quality {recipe_slot}"))?;
                 if !slot.set_quality(recipe_slot, value) {
                     return Err(format!("quality {recipe_slot}"));
                 }
+            }
+        }
+        for placed in raw["qualities"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let position = Position::from_json(&placed["position"]).ok_or("qualities position")?;
+            let quality = quality_value(&placed["quality"]).filter(|q| *q <= MAX_QUALITY).ok_or("qualities quality")?;
+            if quality != BASE_QUALITY {
+                let name = placed["name"].as_str().map(str::to_string);
+                slot.placed.push(Placed { position, quality, name });
             }
         }
         equipment.put(slot);
@@ -1315,6 +1578,98 @@ mod tests {
         let changed = read_all(&ship, &stock);
         assert_eq!(changed.active().unwrap().slots[0].quality_at("barrel"), 500, "another part, the quality is gone");
         assert!(changed.active().unwrap().paint_item_guid.is_some(), "the paint belongs to the equipment");
+    }
+
+    /// A slot of a recipe at option `index` of the mandatory cost.
+    fn recipe_slot(name: &str, index: u32, shared: bool) -> RecipeSlot {
+        let positions = vec![Position::mandatory(0).child(index)];
+        RecipeSlot { name: name.to_string(), positions, shared, choice: false }
+    }
+
+    /// An equipment with one built part, its slot holding `more` beside the part.
+    fn built_entry(more: &str) -> Map {
+        entry_of(&format!(
+            r#"{{"name": "T", "belegung": {{"p1": {{"ref": "g1", "name": "P", "weg": "bauen"}}}},
+                "ausstattungen": [{{"name": "A", "active": true, "slots": [
+                  {{"portPath": "p1", "itemGuid": "g1", "acquisition": "crafted", "blueprintGuid": "bp"{more}}}]}}]}}"#
+        ))
+    }
+
+    fn built_slot(entry: &Map) -> Slot {
+        read_all(entry, &[]).active().expect("an active one").slots[0].clone()
+    }
+
+    #[test]
+    fn two_slots_of_one_name_keep_their_own_quality() {
+        let mut ship = built_entry("");
+        let paths = vec!["p1".to_string()];
+        let (left, right) = (recipe_slot("Coil", 0, true), recipe_slot("Coil", 1, true));
+        assert!(set_quality(&mut ship, &paths, &left, 820, &[]));
+        assert!(set_quality(&mut ship, &paths, &right, 130, &[]));
+        let slot = built_slot(&ship);
+        assert_eq!((slot.quality_of(&left), slot.quality_of(&right)), (820, 130));
+        assert!(slot.quality.is_empty(), "a name both share says nothing");
+        let written = to_json(&read_all(&ship, &[]).0[0]);
+        assert_eq!(
+            written["slots"][0]["qualities"][1],
+            json!({"position": {"tierIndex": 0, "slotPath": [{"type": "mandatory"}, {"type": "option", "index": 1}]},
+                "quality": 130})
+        );
+        assert!(set_quality(&mut ship, &paths, &left, 500, &[]));
+        assert_eq!(built_slot(&ship).placed.len(), 1, "500 is not stored");
+    }
+
+    /// A file that only knows names: a name of one slot is its value, a shared one is kept, shown and never written
+    /// over.
+    #[test]
+    fn a_value_by_name_is_read_for_one_slot_and_kept_for_a_shared_name() {
+        let mut ship = built_entry(r#", "quality": {"Frame": 700, "Coil": 900}"#);
+        let frame = recipe_slot("Frame", 0, false);
+        let (left, right) = (recipe_slot("Coil", 1, true), recipe_slot("Coil", 2, true));
+        let read = built_slot(&ship);
+        assert_eq!(read.quality_of(&frame), 700);
+        assert_eq!((read.quality_of(&left), read.quality_of(&right)), (500, 500), "which one it meant is not known");
+        assert_eq!((read.unassigned_quality(&left), read.unassigned_quality(&frame)), (Some(900), None));
+        let paths = vec!["p1".to_string()];
+        assert!(set_quality(&mut ship, &paths, &left, 640, &[]));
+        let slot = built_slot(&ship);
+        assert_eq!(slot.quality_at("Coil"), 900, "the old value stays as it was");
+        assert_eq!((slot.unassigned_quality(&left), slot.unassigned_quality(&right)), (None, Some(900)));
+    }
+
+    /// The way back: a version that only knows names keeps `qualities` as a key it does not know and changes the
+    /// value by name; that change holds.
+    #[test]
+    fn a_value_changed_by_name_leads_over_the_position_written_before() {
+        let mut ship = built_entry("");
+        let paths = vec!["p1".to_string()];
+        let frame = recipe_slot("Frame", 0, false);
+        assert!(set_quality(&mut ship, &paths, &frame, 820, &[]));
+        let slot = built_slot(&ship);
+        assert_eq!((slot.quality_at("Frame"), slot.placed[0].name.as_deref()), (820, Some("Frame")));
+        let mut by_name = slot.clone();
+        assert!(by_name.set_quality("Frame", 300));
+        assert_eq!(by_name.quality_of(&frame), 300);
+        assert!(by_name.set_quality("Frame", 500), "the older version takes the value away");
+        assert_eq!(by_name.quality_of(&frame), 500);
+        // A value that came with its position alone counts.
+        let imported = built_entry(
+            r#", "qualities": [{"position": {"tierIndex": 0, "slotPath": [{"type": "mandatory"},
+                {"type": "option", "index": 0}]}, "quality": 410}]"#,
+        );
+        assert_eq!(built_slot(&imported).quality_of(&frame), 410);
+    }
+
+    /// Writing the plan anew keeps the values by position, once each.
+    #[test]
+    fn the_positions_stay_with_the_part_and_are_written_once() {
+        let mut ship = built_entry("");
+        let paths = vec!["p1".to_string()];
+        assert!(set_quality(&mut ship, &paths, &recipe_slot("Coil", 0, true), 820, &[]));
+        sync_entry(&mut ship, &[]);
+        assert_eq!(built_slot(&ship).placed.len(), 1);
+        let text = crate::jsonio::dumps(&Value::Object(ship), None, false);
+        assert_eq!(text.matches("\"qualities\"").count(), 1, "{text}");
     }
 
     #[test]
@@ -1573,8 +1928,9 @@ mod tests {
         assert!(set_acquisition(&mut ship, &paths, Acquisition::Crafted, Some("bp-c1"), &[]));
         assert_eq!(way(&ship), CRAFT);
         assert_eq!(slot(&ship).blueprint_guid.as_deref(), Some("bp-c1"));
-        assert!(set_quality(&mut ship, &paths, "Frame", 820, &[]));
-        assert!(!set_quality(&mut ship, &paths, "Frame", 820, &[]), "the same again changes nothing");
+        let frame = RecipeSlot::from("Frame");
+        assert!(set_quality(&mut ship, &paths, &frame, 820, &[]));
+        assert!(!set_quality(&mut ship, &paths, &frame, 820, &[]), "the same again changes nothing");
         assert_eq!(slot(&ship).quality_at("Frame"), 820);
         assert_eq!(slot(&ship).quality_at("Core"), BASE_QUALITY);
         // Bought: the plan buys, a pledge before does not stick, blueprint and quality go.
@@ -1584,10 +1940,10 @@ mod tests {
             (bought.acquisition, bought.blueprint_guid, bought.quality.len()),
             (Acquisition::Purchased, None, 0)
         );
-        assert!(!set_quality(&mut ship, &paths, "Frame", 900, &[]), "only a built part has a quality");
+        assert!(!set_quality(&mut ship, &paths, &frame, 900, &[]), "only a built part has a quality");
         // Built, then pledge: the plan buys, and the pledge outlives the next change of the plan.
         assert!(set_acquisition(&mut ship, &paths, Acquisition::Crafted, Some("bp-c1"), &[]));
-        assert!(set_quality(&mut ship, &paths, "Frame", 820, &[]));
+        assert!(set_quality(&mut ship, &paths, &frame, 820, &[]));
         assert!(set_acquisition(&mut ship, &paths, Acquisition::Pledge, None, &[]));
         assert_eq!(way(&ship), BUY);
         let pledged = slot(&ship);

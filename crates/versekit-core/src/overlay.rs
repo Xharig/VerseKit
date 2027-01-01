@@ -255,6 +255,10 @@ pub mod keys {
     pub const SHOW_ARMISTICE: &str = "overlay_zeige_schutzzone";
     /// The question about the channel of the game (on unless switched off).
     pub const SHOW_CHANNEL: &str = "overlay_zeige_kanalfrage";
+    /// News about an own problem report ([`super::Section::Reports`]).
+    pub const SHOW_REPORTS: &str = "overlay_zeige_meldungen";
+    /// The answers and ends of own reports the overlay has told in a row, `number:answers:closed;…`.
+    pub const REPORTS_TOLD: &str = "overlay_meldungen_gesagt";
     /// The balance lines of the Cartel Bank in the open overlay (off without the key).
     pub const SHOW_BANK: &str = "overlay_zeige_kartellbank";
     /// The countdowns of the contracts that ended in this session.
@@ -274,6 +278,8 @@ pub mod keys {
     /// How many contracts the game lets a player hold, for the count in the head of the bar
     /// ([`super::CONTRACTS_MAX_DEFAULT`] without the key).
     pub const CONTRACTS_MAX: &str = "overlay_auftraege_hoechstzahl";
+    /// What stands behind a running contract ([`crate::live_contracts::Behind`]).
+    pub const BEHIND_CONTRACT: &str = "overlay_hinter_auftrag";
 }
 
 // ------------------------------------------------------------ places
@@ -893,10 +899,12 @@ pub enum Section {
     Health,
     /// The question whether to follow another channel of the game that is running, and back to LIVE after it.
     Channel,
+    /// News about an own problem report: the line above the tabs and the row among the hints.
+    Reports,
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::Shard,
         Section::Location,
         Section::Contracts,
@@ -910,6 +918,7 @@ impl Section {
         Section::Needs,
         Section::Health,
         Section::Channel,
+        Section::Reports,
     ];
 
     /// Whether the part shows while the settings hold no switch for it.
@@ -933,6 +942,7 @@ impl Section {
             Section::Balance => keys::SHOW_BALANCE,
             Section::Needs => keys::SHOW_NEEDS,
             Section::Health => keys::SHOW_HEALTH,
+            Section::Reports => keys::SHOW_REPORTS,
         }
     }
 
@@ -1643,6 +1653,8 @@ pub struct Settings {
     pub earned_today: bool,
     /// The count under a standing bounty contract ([`keys::SHOW_BOUNTY`]); on until the player hides it.
     pub bounty_line: bool,
+    /// What stands behind a running contract ([`keys::BEHIND_CONTRACT`]).
+    pub contract_behind: crate::live_contracts::Behind,
     /// The tabs of the overlay and the parts standing in windows of their own.
     pub panes: crate::overlay_tabs::Panes,
     /// The game telemetry is read (the setting of the game page), its presets and the one the overlay shows.
@@ -1710,6 +1722,7 @@ impl Default for Settings {
             sections: Sections::default(),
             earned_today: true,
             bounty_line: true,
+            contract_behind: Default::default(),
             panes: crate::overlay_tabs::Panes::default(),
             telemetry_on: true,
             telemetry_board: crate::telemetry::board::Board::shipped(),
@@ -1800,6 +1813,7 @@ impl Settings {
             sections: Sections::read(paths),
             earned_today: paths.setting_bool(keys::SHOW_EARNED_TODAY, true),
             bounty_line: paths.setting_bool(keys::SHOW_BOUNTY, true),
+            contract_behind: crate::live_contracts::Behind::of(paths.setting(keys::BEHIND_CONTRACT).as_deref()),
             panes: crate::overlay_tabs::Panes::read(paths),
             telemetry_on: crate::telemetry::enabled(paths),
             telemetry_board: crate::telemetry::board::Board::read(paths),
@@ -1953,6 +1967,8 @@ pub struct Rows {
     list: VecDeque<Row>,
     /// The texts of hints that came since the tab of the hints was last in sight, each once.
     fresh: Vec<Message>,
+    /// What counts as unseen until it is dealt with, whatever is in sight: the own reports with an unread answer.
+    standing: usize,
 }
 
 impl Rows {
@@ -1973,12 +1989,26 @@ impl Rows {
         self.trim(max);
     }
 
-    /// How many different hints came since the tab of the hints was last in sight and still stand.
+    /// The one number of everything new: the different hints that came since the tab of the hints was last in sight
+    /// and still stand, and what [`Rows::set_standing`] names.
     pub fn unseen(&self) -> usize {
-        self.fresh
-            .iter()
-            .filter(|text| self.list.iter().any(|row| matches!(row, Row::Hint { text: shown, .. } if shown == *text)))
-            .count()
+        self.standing
+            + self
+                .fresh
+                .iter()
+                .filter(|text| {
+                    self.list.iter().any(|row| matches!(row, Row::Hint { text: shown, .. } if shown == *text))
+                })
+                .count()
+    }
+
+    /// Sets what stays unseen until it is read; its row is pushed quietly, so that it counts once.
+    pub fn standing(&self) -> usize {
+        self.standing
+    }
+
+    pub fn set_standing(&mut self, count: usize) {
+        self.standing = count;
     }
 
     /// The hints are in sight: none is unseen any more.
@@ -1986,9 +2016,21 @@ impl Rows {
         self.fresh.clear();
     }
 
+    /// Drops the oldest rows beyond `max`; the row of unread answers stays beside them.
     pub fn trim(&mut self, max: usize) {
-        self.list.truncate(max.max(1));
+        let max = max.max(1);
+        let kept = self.list.iter().skip(max).find(|row| self.kept(row)).cloned();
+        self.list.truncate(max);
+        self.list.extend(kept);
         self.forget_gone();
+    }
+
+    /// The row that opens the own reports: it stays while one of their answers is unread ([`Rows::set_standing`]),
+    /// whatever clears the rows or drops old ones, so that the number on the tab always has something to open.
+    fn kept(&self, row: &Row) -> bool {
+        self.standing > 0
+            && matches!(row, Row::Hint { text: Message::Phrase(p), contract: None }
+                if crate::my_reports::HINT_KEYS[..2].contains(&p.key.as_str()))
     }
 
     /// Forgets the unseen hints that no longer stand.
@@ -1997,9 +2039,11 @@ impl Rows {
         self.fresh.retain(|text| list.iter().any(|row| matches!(row, Row::Hint { text: shown, .. } if shown == text)));
     }
 
-    /// Clears what is shown; the blueprints stay in the collection.
+    /// Clears what is shown; the blueprints stay in the collection, and the row of unread answers stays.
     pub fn clear(&mut self) {
-        self.list.clear();
+        let mut rows = std::mem::take(&mut self.list);
+        rows.retain(|row| self.kept(row));
+        self.list = rows;
         self.fresh.clear();
     }
 
@@ -2862,6 +2906,10 @@ mod tests {
         assert_eq!(Settings::read(&paths).contracts_max, 12);
         paths.set_setting(keys::CONTRACTS_MAX, Value::int(0));
         assert_eq!(Settings::read(&paths).contracts_max, CONTRACTS_MAX_RANGE.0);
+        use crate::live_contracts::Behind;
+        assert_eq!(Settings::read(&paths).contract_behind, Behind::Blueprints, "as it was before the choice");
+        paths.set_setting(keys::BEHIND_CONTRACT, Value::str(Behind::Objective.saved()));
+        assert_eq!(Settings::read(&paths).contract_behind, Behind::Objective);
         let _ = std::fs::remove_dir_all(dir);
     }
 

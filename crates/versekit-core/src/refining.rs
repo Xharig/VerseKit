@@ -75,19 +75,19 @@ pub const GAME_FILE: &str = "raffinerie-verfahren-spieldaten.json";
 /// The version of the layout of [`GAME_FILE`] and of the scale of its levels.
 pub const GAME_FORMAT: i64 = 2;
 
-/// Whether `text` is a [`GAME_FILE`] of an earlier [`GAME_FORMAT`].
-fn is_older_format(text: &str) -> bool {
+/// Whether `text` is a [`GAME_FILE`] of another format than [`GAME_FORMAT`], of an earlier or a newer version.
+fn is_other_format(text: &str) -> bool {
     let format = crate::jsonio::loads(text).ok().and_then(|read| match read.get("format") {
         Some(Value::Int(digits)) => digits.parse::<i64>().ok(),
         _ => None,
     });
-    format.is_some_and(|format| format < GAME_FORMAT)
+    format.is_some_and(|format| format != GAME_FORMAT)
 }
 
-/// Whether `file` holds a [`GAME_FILE`] of an earlier [`GAME_FORMAT`]: the reading of the game data is due to write
-/// it again.
+/// Whether `file` holds a [`GAME_FILE`] of another format than [`GAME_FORMAT`]: the reading of the game data is due to
+/// write it again.
 pub fn game_file_outdated(file: &str) -> bool {
-    std::fs::read_to_string(file).is_ok_and(|text| is_older_format(&text))
+    std::fs::read_to_string(file).is_ok_and(|text| is_other_format(&text))
 }
 
 /// Where the levels of the methods come from.
@@ -153,11 +153,11 @@ impl Methods {
         Ok(Methods { levels: complete, origin: Origin::Game { build, channel } })
     }
 
-    /// The levels of the game data kept in `file`; `None` when there is no such file, it is of an earlier
+    /// The levels of the game data kept in `file`; `None` when there is no such file, it is of another format than
     /// [`GAME_FORMAT`], or it does not fit (only then the error log says why).
     pub fn from_game_file(file: &str) -> Option<Methods> {
         let text = std::fs::read_to_string(file).ok()?;
-        if is_older_format(&text) {
+        if is_other_format(&text) {
             return None;
         }
         match Methods::from_game_text(&text) {
@@ -695,10 +695,10 @@ mod tests {
         assert!(!game_file_outdated(&file), "a file of this format");
     }
 
-    /// A file of the format with four speeds is left aside without an entry in the error log and is due to be
-    /// written again; a broken or a newer one is not called outdated.
+    /// A file of the format with four speeds or of a newer version is left aside without an entry in the error log and
+    /// is due to be written again; a broken one is not called outdated.
     #[test]
-    fn a_file_of_the_earlier_format_is_dropped_without_a_report() {
+    fn a_file_of_another_format_is_due_to_be_written_again() {
         let dir = crate::testdir::Dir::new("raffinerie-altdatei");
         let file = dir.path().join(GAME_FILE).to_string_lossy().into_owned();
         assert!(!game_file_outdated(&file), "no file");
@@ -709,12 +709,12 @@ mod tests {
         assert!(said.is_empty(), "{said:?}");
         assert!(game_file_outdated(&file));
         let newer = old.replace(r#""format": 1"#, &format!(r#""format": {}"#, GAME_FORMAT + 1));
-        for other in ["{kaputt".to_string(), newer] {
+        for (other, due, reports) in [("{kaputt".to_string(), false, 1), (newer, true, 0)] {
             std::fs::write(&file, &other).unwrap();
             let (read, said) = crate::errors::captured(|| Methods::from_game_file(&file));
             assert_eq!(read, None);
-            assert_eq!(said.len(), 1, "{said:?}");
-            assert!(!game_file_outdated(&file), "{other}");
+            assert_eq!(said.len(), reports, "{said:?}");
+            assert_eq!(game_file_outdated(&file), due, "{other}");
         }
     }
 }

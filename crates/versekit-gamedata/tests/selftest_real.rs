@@ -21,6 +21,9 @@
 //! `VERSEKIT_P4K` names the channel folder, `VERSEKIT_SELFTEST_DATA` a flat copy of the stands (this test writes
 //! into it). Run with `cargo test -p versekit-gamedata --release --test selftest_real -- --ignored --nocapture`.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::paths::{Host, Paths};
 use versekit_core::pypath::Flavor;
 use versekit_core::stock_data::{NO_NUMBER, StockData};
@@ -30,10 +33,9 @@ use versekit_gamedata::{GameData, Language, commodity_names, stand_read, storage
 #[test]
 #[ignore = "reads a real archive"]
 fn a_stand_read_from_a_real_archive_says_nothing() {
-    let folder = std::env::var("VERSEKIT_P4K").expect("VERSEKIT_P4K");
-    let root = std::env::var("VERSEKIT_SELFTEST_DATA").expect("VERSEKIT_SELFTEST_DATA");
+    let (Some(archive), Some(root)) = (needs::archive(), needs::var("VERSEKIT_SELFTEST_DATA")) else { return };
+    let root = root.into_string().expect("a path");
     let paths = Paths::new(Host::new(Flavor::native(), &[(envvars::ENV_HOME, root.as_str())], &root));
-    let archive = std::path::Path::new(&folder).join("Data.p4k");
     let game = GameData::open_file_after(&archive, &|| true, versekit_core::archive_lock::POLL).expect("the archive");
     let new = stand_read::read_stand(&game, "2026-01-01").expect("a stand");
     let entries: usize = new.areas.values().map(|area| area.entries.len()).sum();

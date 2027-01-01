@@ -552,7 +552,7 @@ fn slot_line(
         origin(row, of, state, id, group, spoken, actions);
     });
     // A port the game data give no size (one right on the ship, empty at the factory): every part of its kind.
-    if group.size.is_none() && group.kind != "Paints" {
+    if group.size.is_none() && group.kind != "Paints" && !group.slot.fixed {
         ui.add(egui::Label::new(sub(of.scheme, t("s_wk_groesse_offen"))).wrap());
     }
     let own = group
@@ -675,11 +675,12 @@ fn slot_controls(
         let part = match &group.factory {
             Some((reference, name)) => {
                 let label = catalog.get(reference.as_str()).map_or(String::new(), |(g, c)| part_label(g, c, false));
-                if label.is_empty() { name.clone() } else { format!("{name}  ·  {label}") }
+                Some(if label.is_empty() { name.clone() } else { format!("{name}  ·  {label}") })
             }
-            None => mixed_text(group),
+            // Parts that differ are counted; a slot the game data give no part has none to name.
+            None => group.members.iter().any(|slot| slot.factory.is_some()).then(|| mixed_text(group)),
         };
-        let shown = tf("s_wk_fest_teil", &[("name", Arg::from(part))]);
+        let shown = part.map_or_else(|| t("s_wk_fest"), |part| tf("s_wk_fest_teil", &[("name", Arg::from(part))]));
         let reason = t("s_wk_fest_tip");
         let name = format!("{spoken}: {shown}");
         let height = row.spacing().interact_size.y;
@@ -796,10 +797,16 @@ fn built_details(
         crate::links::name_link_text(row, &[crate::links::Kind::Blueprint], known, RichText::new(text), None);
     });
     let Some(recipe) = recipe else { return };
-    for recipe_slot in &recipe.slots {
-        let current = slot.map_or(equipment::BASE_QUALITY, |s| s.quality_at(recipe_slot));
-        let name = tf("s_wk_qualitaet", &[("slot", Arg::from(recipe_slot.clone()))]);
-        let number_id = format!("{id}-qualitaet-{recipe_slot}");
+    for (index, recipe_slot) in recipe.slots.iter().enumerate() {
+        let current = slot.map_or(equipment::BASE_QUALITY, |s| s.quality_of(recipe_slot));
+        // Slots of one name are told apart by their place among them.
+        let before = recipe.slots[..index].iter().filter(|other| other.name == recipe_slot.name).count();
+        let label = match recipe_slot.shared {
+            true => format!("{} ({})", recipe_slot.name, before + 1),
+            false => recipe_slot.name.clone(),
+        };
+        let name = tf("s_wk_qualitaet", &[("slot", Arg::from(label))]);
+        let number_id = format!("{id}-qualitaet-{index}");
         line(ui, scheme, part.stacked, &name, |row| {
             let gap = row.spacing().item_spacing.x;
             let margin = egui::Margin::symmetric(4, 2);
@@ -847,6 +854,31 @@ fn built_details(
             }
         });
     }
+    // A value kept by a name several slots share is shown until each of them has its own.
+    for (index, recipe_slot) in recipe.slots.iter().enumerate() {
+        if recipe.slots[..index].iter().any(|other| other.name == recipe_slot.name) {
+            continue;
+        }
+        let old = slot.and_then(|s| {
+            recipe.slots.iter().filter(|o| o.name == recipe_slot.name).find_map(|o| s.unassigned_quality(o))
+        });
+        if let Some(old) = old {
+            let args = [("slot", Arg::from(recipe_slot.name.clone())), ("wert", Arg::from(old.to_string()))];
+            ui.label(sub(scheme, tf("s_wk_qualitaet_alt", &args)));
+        }
+    }
+    // A value that may belong to another ingredient by now is said, not set to one unseen.
+    for unsure in slot.map(|s| s.assigned(&recipe.slots).unsure).unwrap_or_default() {
+        use versekit_core::equipment::Unsure;
+        let (key, name, quality) = match unsure {
+            Unsure::Gone { name, quality } => ("s_wk_qualitaet_weg", name, quality),
+            Unsure::Nameless { name, quality } if name.is_empty() => ("s_wk_qualitaet_ohne_platz", name, quality),
+            Unsure::Nameless { name, quality } => ("s_wk_qualitaet_ohne_namen", name, quality),
+            Unsure::Shared { .. } => continue,
+        };
+        let args = [("slot", Arg::from(name)), ("wert", Arg::from(quality.to_string()))];
+        ui.label(sub(scheme, tf(key, &args)));
+    }
     // The values of the part at these qualities against the part as it is bought, the table of the crafting page.
     // Without the recipe or the item it makes they are not known, and the box says so.
     let Some(made) = &recipe.made else {
@@ -856,14 +888,14 @@ fn built_details(
         return;
     };
     ui.label(sub(scheme, t("s_wk_werte")));
-    // The stored quality is kept per slot name: two slots of one name share one value, so the values are not
-    // shown as if they were right.
-    if versekit_gamedata::quality::has_duplicate_slot_names(&made.recipe) {
+    // Without the positions two slots of one name share one value, so the values are not shown as if they were right.
+    if recipe.slots.iter().any(|s| s.shared && s.positions.is_empty()) {
         ui.label(sub(scheme, t("s_wk_werte_doppelt")));
         return;
     }
-    let factors = versekit_gamedata::quality::combined(&made.recipe, |_, recipe_slot| {
-        Some(f64::from(slot.map_or(equipment::BASE_QUALITY, |s| s.quality_at(&recipe_slot.name))))
+    let factors = versekit_gamedata::quality::combined(&made.recipe, |index, _| {
+        let own = slot.zip(recipe.slots.get(index)).map_or(equipment::BASE_QUALITY, |(s, rs)| s.quality_of(rs));
+        Some(f64::from(own))
     });
     let lines = versekit_gamedata::product_table::table(&made.item, &factors);
     crate::crafting_page::product_grid(ui, scheme, &lines, (id, "werte"));

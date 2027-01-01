@@ -631,6 +631,8 @@ fn begin_own_run(
     let own = take_over_own_data(overlay, store, command, custom_home);
     if own {
         versekit_core::desktop_entry::follow(&host);
+        // Every installation counts, also one that does not take part in the usage report.
+        versekit_core::active_count::spawn(versekit_core::paths::Paths::new(host.clone()), version);
         start_usage(host, version);
     }
     own

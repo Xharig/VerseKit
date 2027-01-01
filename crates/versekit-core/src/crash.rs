@@ -372,8 +372,20 @@ pub const TOLD_SETTING: &str = "absturz_gemeldet";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Untold {
     pub first: String,
+    /// Where the panic was raised (`file:line:column`), empty when the dump does not say.
+    pub place: String,
     pub at: Option<f64>,
     pub version: String,
+}
+
+/// Where the panic of a dump was raised: the first `at` line of the thread that ended the program.
+fn place_of(lines: &[String]) -> String {
+    lines
+        .iter()
+        .skip_while(|line| !line.starts_with("Current thread"))
+        .find_map(|line| py_strip(line).strip_prefix("at "))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The mark of the set-aside crash: the time of its file in milliseconds, 0 where the time cannot be read.
@@ -431,7 +443,8 @@ pub fn untold_at(paths: &Paths, now: f64) -> Option<Untold> {
     if !recent && !set_aside_now(paths) {
         return None;
     }
-    Some(Untold { first, at, version })
+    let place = place_of(&last_crash(paths));
+    Some(Untold { first, place, at, version })
 }
 
 /// Notes that the player was told of the set-aside crash: [`untold`] has nothing until the next crash.
@@ -442,6 +455,14 @@ pub fn mark_told(paths: &Paths) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_place_of_a_panic_is_taken_from_the_dump() {
+        let lines = |dump: String| dump.lines().map(str::to_string).collect::<Vec<_>>();
+        let panic = panic_dump("main", "x", Some("src/a.rs:12:5"), &["name".into(), "at src/b.rs:1:1".into()]);
+        assert_eq!(place_of(&lines(panic)), "src/a.rs:12:5");
+        assert_eq!(place_of(&lines(exception_dump(0xc000_0005, 16, "main"))), "");
+    }
     use crate::paths::Host;
     use crate::pypath::Flavor;
 

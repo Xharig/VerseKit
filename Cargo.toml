@@ -5,9 +5,9 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "5.14.0"
+version = "5.15.0-rc1"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "GPL-3.0-only"
 authors = ["Xharig"]
 publish = false
@@ -32,15 +32,19 @@ miniz_oxide = "0.9"
 # Screens and pointer on macOS (NSScreen, NSEvent): the versions eframe and winit already bring in.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent", "NSScreen", "NSApplication", "NSWindow", "NSResponder", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSArray", "NSString"] }
-# p4kx at its release v0.4.2: the Basetool catalog with the contracts (`offeredAt`, `giverFaction`,
-# `blueprintRewards`) and the loadouts of the ships and parts (#445), from which the slots of the ships come.
+# p4kx at its release v0.5.10: the selective queries for the contracts (`offeredAt`, `giverFaction`,
+# `blueprintRewards`, rewards, cooldowns, standings, release flags, ship spawns), the places, the reputation, the ships
+# and items and their loadouts, from which the slots of the ships come.
 # The repository is public; cargo fetches it with the git command line (`.cargo/config.toml`).
-p4kx-archive = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
-p4kx-cryxml = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
-p4kx-dataforge = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
-p4kx-export = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
-p4kx-localization = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
-p4kx-testkit = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.4.2" }
+p4kx-archive = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-cryxml = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-dataforge = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-export = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-extraction = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-localization = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+p4kx-testkit = { git = "https://github.com/p4kx-org/p4kx.git", tag = "v0.5.10" }
+# The pool of workers that resolves the loadouts of the ships several at a time (p4kx works in the pool it runs in).
+rayon = "1.12"
 raw-window-handle = "0.6"
 regex = "1"
 # ES256 keys and signatures (DPoP) and the crypto of the TLS connection.
@@ -55,6 +59,8 @@ ureq = { version = "3.4", default-features = false, features = ["rustls-no-provi
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 serde_json = "1"
 versekit-core = { path = "crates/versekit-core" }
+# The list of the open-source libraries with their licence texts, made by its build script.
+versekit-licences = { path = "crates/versekit-licences" }
 versekit-gamedata = { path = "crates/versekit-gamedata" }
 # The template server of the open org standard: the tests of the client run against it.
 versekit-orgserver = { path = "crates/versekit-orgserver" }

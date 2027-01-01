@@ -25,6 +25,9 @@
 //! cargo test --release -p versekit-gamedata --test rank_list -- --ignored --nocapture
 //! ```
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -35,13 +38,6 @@ use serde_json::Value as Json;
 use versekit_core::injection::ranks::Threshold;
 use versekit_gamedata::reputation_ranks::{self, Rank, Without};
 use versekit_gamedata::{GameData, Language, contract_reputation, corrections};
-
-/// The record path parts of the reputation records.
-const REPUTATION_RECORDS: &str = "libs/foundry/records/reputation/";
-
-fn var(name: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")))
-}
 
 /// The lower-case ids a field of the released contracts names.
 fn named(contracts: &Json, list: &str, keep: &dyn Fn(&Json) -> bool) -> BTreeSet<String> {
@@ -55,35 +51,33 @@ fn named(contracts: &Json, list: &str, keep: &dyn Fn(&Json) -> bool) -> BTreeSet
 #[test]
 #[ignore = "reads an extracted DataForge"]
 fn lists_every_rank_of_every_scale() {
+    let Some(list_file) = needs::var("VERSEKIT_LIST") else { return };
     let dir = versekit_core::testdir::Dir::new("rank-list");
     // A copy of the game's archive where one is given, else one built from the extracted files.
-    let archive = std::env::var_os("VERSEKIT_P4K").map_or_else(
-        || {
-            let ini = var("VERSEKIT_INI");
-            let read = |path: PathBuf| std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let archive = dir.path().join("Data.p4k");
-            ArchiveBuilder::new()
-                .entry(TestEntry::stored("Data\\Game2.dcb", read(var("VERSEKIT_DCB"))))
-                .entry(TestEntry::stored(
-                    "Data\\Localization\\english\\global.ini",
-                    read(ini.join("english/global.ini")),
-                ))
-                .entry(TestEntry::stored(
-                    "Data\\Localization\\german_(germany)\\global.ini",
-                    read(ini.join("german_(germany)/global.ini")),
-                ))
-                .write_to(&archive)
-                .unwrap();
-            archive
-        },
-        PathBuf::from,
-    );
+    let archive = if let Some(archive) = needs::archive() {
+        archive
+    } else {
+        let (Some(dcb), Some(ini)) = (needs::var("VERSEKIT_DCB"), needs::var("VERSEKIT_INI")) else { return };
+        let ini = PathBuf::from(ini);
+        let read = |path: PathBuf| std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let archive = dir.path().join("Data.p4k");
+        ArchiveBuilder::new()
+            .entry(TestEntry::stored("Data\\Game2.dcb", read(dcb.into())))
+            .entry(TestEntry::stored("Data\\Localization\\english\\global.ini", read(ini.join("english/global.ini"))))
+            .entry(TestEntry::stored(
+                "Data\\Localization\\german_(germany)\\global.ini",
+                read(ini.join("german_(germany)/global.ini")),
+            ))
+            .write_to(&archive)
+            .unwrap();
+        archive
+    };
     {
         let game = GameData::open_file_after(&archive, &|| true, Duration::from_millis(1)).unwrap();
         let german = game.localization(Language::German).unwrap();
         let english = game.localization(Language::English).unwrap();
         let contracts = game.contract_catalog().unwrap();
-        let reputation = game.catalog_of(REPUTATION_RECORDS).unwrap();
+        let reputation = game.reputation_catalog().unwrap();
         let json: Json = serde_json::from_slice(&contracts).unwrap();
         let scales: Json = serde_json::from_slice(&reputation).unwrap();
         let used = contract_reputation::used_scales(&json, &scales);
@@ -199,7 +193,7 @@ fn lists_every_rank_of_every_scale() {
         }
         out.push_str("## Ohne Zahl, obwohl die Leiter benutzt wird\n\n");
         out.push_str(if open.is_empty() { "Keiner.\n" } else { &open });
-        std::fs::write(var("VERSEKIT_LIST"), out).unwrap();
+        std::fs::write(list_file, out).unwrap();
         println!("used {} leitern {} table {}", used.len(), ladders.len(), table.len());
     }
 }

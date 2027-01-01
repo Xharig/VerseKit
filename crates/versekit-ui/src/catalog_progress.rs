@@ -76,6 +76,20 @@ impl BuildWatch {
         ctx.request_repaint_after(wait);
     }
 
+    /// Keeps builds of this process and of others out from now on; a state given before stays.
+    #[cfg(test)]
+    pub(crate) fn hold(&mut self) {
+        if !self.given {
+            self.set(None);
+        }
+    }
+
+    /// Whether the state comes from outside, so that no build changes it.
+    #[cfg(test)]
+    pub(crate) fn is_held(&self) -> bool {
+        self.given
+    }
+
     /// The build that runs now, with what it has done.
     pub fn seen(&self) -> Option<&Snapshot> {
         self.seen.as_ref()

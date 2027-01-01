@@ -66,9 +66,9 @@ def vorab_kopf(tag):
     zeilen = [
         '> ### 🧪 Testfassung für v%s' % grund,
         '>',
-        '> Das ist eine **Testfassung** für v%s. Sie wird niemandem als Update '
-        'angeboten — sie ist zum Ausprobieren da. Darunter steht alles, was v%s '
-        'bisher bringt.' % (grund, grund),
+        '> Das ist eine **Testfassung** für v%s. Als Update angeboten wird sie nur, '
+        'wenn „Testversionen anbieten“ eingeschaltet ist oder schon eine Testversion '
+        'läuft. Darunter steht alles, was v%s bisher bringt.' % (grund, grund),
     ]
     if vergleich:
         zeilen += ['>', '> **Was sich seit der vorigen Testfassung geändert hat:** %s'
@@ -77,9 +77,9 @@ def vorab_kopf(tag):
         '>',
         '> <details><summary><b>English</b></summary>',
         '>',
-        '> This is a **pre-release**. It is not offered as an update to anyone; '
-        'it is here to be tried out. The list below is everything v%s brings so '
-        'far — the parts already in this build.' % grund,
+        '> This is a **pre-release**. It is offered as an update only with “Offer '
+        'test versions” switched on or when a test version is already running. The '
+        'list below is everything v%s brings so far: the parts already in this build.' % grund,
     ]
     if vergleich:
         zeilen += ['>', '> **Changed since the previous test build:** %s' % vergleich]

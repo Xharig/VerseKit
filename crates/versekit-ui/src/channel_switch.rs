@@ -265,6 +265,19 @@ impl ChannelSwitch {
 
 /// One channel of the switch in the head bar; a `waiting` one takes no click and is drawn grey.
 fn segment(ui: &mut Ui, scheme: &Scheme, name: &str, on: bool, waiting: bool, hint: &str) -> bool {
+    let response = segment_shape(ui, scheme, name, on, waiting).on_hover_text(hint);
+    !waiting && response.clicked()
+}
+
+/// The width of [`segment_shape`] with `name` on it.
+pub(crate) fn segment_width(ui: &Ui, scheme: &Scheme, name: &str) -> f32 {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let widest = widgets::button_label(scheme, ButtonKind::Strong, name);
+    ui.painter().layout_no_wrap(widest, font, color(scheme.fg)).size().x + 12.0
+}
+
+/// One segment of a switch between a few choices, without its hint: the chosen one stands out.
+pub(crate) fn segment_shape(ui: &mut Ui, scheme: &Scheme, name: &str, on: bool, waiting: bool) -> egui::Response {
     let font = egui::TextStyle::Small.resolve(ui.style());
     // The channel followed looks like a chosen strong button; the others stay quiet like unchosen tabs.
     let shown = if on { widgets::button_label(scheme, ButtonKind::Strong, name) } else { name.to_string() };
@@ -286,8 +299,7 @@ fn segment(ui: &mut Ui, scheme: &Scheme, name: &str, on: bool, waiting: bool, hi
     widgets::focus_ring(ui, &response, scheme, 4.0.into());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !waiting, on, name));
     let cursor = if waiting { egui::CursorIcon::Wait } else { egui::CursorIcon::PointingHand };
-    let response = response.on_hover_cursor(cursor).on_hover_text(hint);
-    !waiting && response.clicked()
+    response.on_hover_cursor(cursor)
 }
 
 /// Colors of a segment: the channel followed in the colors of a chosen strong button, the others as unchosen tabs.

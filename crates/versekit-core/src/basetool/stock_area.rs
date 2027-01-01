@@ -33,6 +33,7 @@ use crate::basetool::area_support::{
     texts,
 };
 use crate::basetool::connection::get;
+use crate::basetool::decisions::STOCK_SHOWN;
 use crate::basetool::error::{ApiError, truthy};
 use crate::basetool::feed;
 use crate::basetool::hold;
@@ -783,6 +784,23 @@ impl StockArea {
             decisions.remove(&key);
             open.remove(&key);
         }
+        // A decision counts for the amounts it was taken for; for others, or without them, the player is asked.
+        let shown: BTreeMap<String, Value> = match get(sub, STOCK_SHOWN) {
+            Some(Value::Object(inner)) => inner.iter().cloned().collect(),
+            _ => BTreeMap::new(),
+        };
+        let shown = stock_sync::rekey_keys(&shown, &to_new);
+        decisions.retain(|key, _| {
+            let here = local.get(key).map_or(0.0, |l| l.amount);
+            let there = server.get(key).map_or(0.0, |l| l.amount);
+            let holds = shown.get(key).is_some_and(
+                |v| matches!(v, Value::Array(pair) if pair.len() == 2 && number(pair.first()) == here && number(pair.get(1)) == there),
+            );
+            if !holds {
+                open.insert(key.clone());
+            }
+            holds
+        });
         let result = stock_sync::plan(&local, &server, baseline.as_ref(), &decisions, &open);
         let (result, guarded) = stock_sync::keep_unmapped(&result, &local, &server, &skipped);
         // A material the Basetool no longer takes in: no addition goes out again (the sync button tries once more).
@@ -876,6 +894,7 @@ impl StockArea {
         } else {
             Map::new()
         };
+        let kept_shown: Map = shown.into_iter().filter(|(k, _)| kept_decisions.iter().any(|(d, _)| d == k)).collect();
         let skipped_state = |list: &Vec<String>| -> Value {
             let mut unique: Vec<String> = list.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
             unique.truncate(20);
@@ -899,6 +918,7 @@ impl StockArea {
         );
         map_set(sub, "conflict_names", Value::Object(names_of));
         map_set(sub, "decisions", Value::Object(kept_decisions));
+        map_set(sub, STOCK_SHOWN, Value::Object(kept_shown));
         map_set(sub, "rejected", Value::Object(rejected.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()));
         map_set(sub, RETIRED_STATE, Value::Object(retired.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()));
         map_set(

@@ -154,6 +154,24 @@ fn blueprints_with_item_and_sources() {
     assert_eq!(lonely.name.key.as_deref(), Some("@LOC_PLACEHOLDER"));
 }
 
+#[test]
+fn contract_summaries_carry_the_release_flag() {
+    let folder = channel("summaries");
+    let game = common::open(&folder).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&game.contract_catalog().unwrap()).unwrap();
+    let flag = |name: &str| {
+        let rows = json["contracts"].as_array().expect("the contract rows");
+        let row = rows.iter().find(|row| row["debugName"] == name).unwrap_or_else(|| panic!("the row of {name}"));
+        row["notForRelease"].as_bool()
+    };
+    assert_eq!(flag("Hunt_Unreleased"), Some(true));
+    assert_eq!(flag("Hunt_Easy"), Some(false));
+    let names: Vec<&str> =
+        versekit_gamedata::contract_reputation::entries(&json).filter_map(|row| row["debugName"].as_str()).collect();
+    assert!(!names.contains(&"Hunt_Unreleased"), "the unreleased contract stays out: {names:?}");
+    assert!(names.contains(&"Hunt_Easy"), "{names:?}");
+}
+
 fn fix(section: Section, record: &str, field: Field, expected: &str) -> Correction {
     Correction {
         section,

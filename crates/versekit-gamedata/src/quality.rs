@@ -395,7 +395,7 @@ pub fn range_of(ranges: &[&Modifier]) -> Option<Reach> {
     let base = sorted.iter().find_map(|range| {
         let (a, b) = (range.at_start, range.at_end);
         (a != b && a.min(b) <= 1.0 && 1.0 <= a.max(b))
-            .then(|| range.start_quality + (1.0 - a) / (b - a) * (range.end_quality - range.start_quality))
+            .then_some(range.start_quality + (1.0 - a) / (b - a) * (range.end_quality - range.start_quality))
     });
     Some(Reach {
         quality_from: first.start_quality,
@@ -462,6 +462,7 @@ mod tests {
             name: material.to_string(),
             options: vec![SlotOption { material: Some(material.to_string()), ..SlotOption::default() }],
             modifiers,
+            positions: Vec::new(),
         }
     }
 

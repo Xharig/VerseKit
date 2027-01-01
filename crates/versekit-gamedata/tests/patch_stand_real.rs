@@ -21,6 +21,9 @@
 //! Run with `VERSEKIT_P4K=<channel folder of a copy, never the installed game> cargo test -p versekit-gamedata
 //! --release --test patch_stand_real -- --ignored --nocapture`.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::stand_diff;
 use versekit_core::stands;
 use versekit_gamedata::{GameData, stand_read};
@@ -28,8 +31,7 @@ use versekit_gamedata::{GameData, stand_read};
 #[test]
 #[ignore = "reads a real archive"]
 fn a_real_archive_read_twice_gives_no_difference() {
-    let Some(folder) = std::env::var_os("VERSEKIT_P4K") else { return };
-    let archive = std::path::Path::new(&folder).join("Data.p4k");
+    let Some(archive) = needs::archive() else { return };
     let game = GameData::open_file_after(&archive, &|| true, versekit_core::archive_lock::POLL).expect("the archive");
     let started = std::time::Instant::now();
     let first = stand_read::read_stand(&game, "2026-01-01").expect("a stand");

@@ -22,10 +22,10 @@
 
 use std::collections::HashMap;
 
-use p4kx_dataforge::{DataForge, Guid};
+use p4kx_dataforge::{DataForge, Guid, StructValue};
 
 use crate::catalog::starts_with_ignore_case;
-use crate::fields::{Trees, component, elements, integer, link, number, structure};
+use crate::fields::{Trees, component, elements, link, number, structure};
 use crate::recipes::english;
 use crate::values::{Dismantle, GameValues, ItemType};
 use crate::{Localization, corrections, item_values, recipes};
@@ -39,6 +39,16 @@ const ALWAYS: [&str; 3] = ["WeaponGun", "WeaponPersonal", "Shield"];
 /// The record path prefix of the blueprint that says what taking apart gives back.
 const DISMANTLE_PREFIX: &str = "libs/foundry/records/crafting/blueprints/dismantle/";
 
+/// The time of `time` in whole seconds; `None` when its parts add up to
+/// nothing. The game data state days, hours and minutes as integers and the
+/// seconds as a float (`15.0`).
+fn whole_seconds(time: Option<&StructValue<'_>>) -> Option<i64> {
+    let part = |name: &str| number(time, name).unwrap_or(0.0);
+    let total = part("days") * 86_400.0 + part("hours") * 3600.0 + part("minutes") * 60.0 + part("seconds");
+    let total = total.round();
+    (total >= 1.0).then_some(total as i64)
+}
+
 /// What taking an item apart gives back: the share and the time from the
 /// dismantle blueprint, the resources and items that never come back from
 /// the global crafting parameters.
@@ -49,10 +59,8 @@ fn dismantle(trees: &mut Trees<'_, '_>, globals: &[Guid], record: Option<Guid>, 
         if let Some(efficiency) = number(process, "efficiency") {
             found.efficiency = efficiency;
         }
-        let time = structure(process, "dismantleTime");
-        if time.is_some() {
-            let part = |name: &str| integer(time, name).unwrap_or(0);
-            found.seconds = part("days") * 86_400 + part("hours") * 3600 + part("minutes") * 60 + part("seconds");
+        if let Some(seconds) = whole_seconds(structure(process, "dismantleTime")) {
+            found.seconds = seconds;
         }
     }
     for guid in globals {
@@ -150,4 +158,52 @@ pub(crate) fn read(forge: &DataForge<'_>, texts: &Localization, build: Option<St
     values.items = items;
     values.failed.extend(trees.into_failed());
     values
+}
+
+#[cfg(test)]
+mod tests {
+    use p4kx_testkit::{DataForgeBuilder, GlobalIniBuilder, TestInstance, TestRecord, TestStruct, TestType, TestValue};
+
+    use crate::{Language, Localization};
+
+    /// The seconds the reader gives for a dismantle blueprint whose time has these parts.
+    fn seconds(minutes: i32, seconds: TestValue, kind: TestType) -> i64 {
+        let class = |name: &str| TestType::Class(name.to_string());
+        let builder = [
+            TestStruct::new("CraftingBlueprintRecord").field("blueprint", class("Blueprint")),
+            TestStruct::new("Blueprint").field("processSpecificData", class("Process")),
+            TestStruct::new("Process").field("dismantleTime", class("Time")),
+            TestStruct::new("Time").field("minutes", TestType::Int32).field("seconds", kind),
+        ]
+        .into_iter()
+        .fold(DataForgeBuilder::new(), DataForgeBuilder::structure);
+        let time = TestInstance::new("Time").value("minutes", TestValue::Int32(minutes)).value("seconds", seconds);
+        let process = TestInstance::new("Process").value("dismantleTime", TestValue::Struct(time));
+        let blueprint = TestInstance::new("Blueprint").value("processSpecificData", TestValue::Struct(process));
+        let record = TestRecord::new(
+            1,
+            "CraftingBlueprintRecord",
+            "CraftingBlueprintRecord.Dismantle",
+            "libs/foundry/records/crafting/blueprints/dismantle/dismantle.xml",
+        )
+        .value("blueprint", TestValue::Struct(blueprint));
+        let bytes = builder.record(record).build();
+        let english = GlobalIniBuilder::new().build();
+        let texts = Localization::from_files(Language::English, &english, None).expect("texts");
+        crate::values_from_dataforge(&bytes, &texts, None).expect("values").dismantle.seconds
+    }
+
+    #[test]
+    fn the_time_of_taking_apart_reads_seconds_stated_as_a_float() {
+        assert_eq!(seconds(0, TestValue::Single(20.0), TestType::Single), 20);
+        assert_eq!(seconds(1, TestValue::Single(30.5), TestType::Single), 91);
+        assert_eq!(seconds(0, TestValue::Int32(25), TestType::Int32), 25);
+    }
+
+    #[test]
+    fn a_time_of_taking_apart_that_says_nothing_keeps_the_default() {
+        assert_eq!(seconds(0, TestValue::Single(0.0), TestType::Single), 15);
+        assert_eq!(seconds(0, TestValue::Single(f32::NAN), TestType::Single), 15);
+        assert_eq!(seconds(0, TestValue::Bool(true), TestType::Bool), 15);
+    }
 }

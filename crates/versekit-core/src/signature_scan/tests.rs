@@ -550,9 +550,29 @@ fn the_archive_holds_the_images_and_the_own_templates_under_the_name_of_the_repo
     for name in [OWN_TEMPLATE_FILE, OWN_GREEN_FILE, OWN_BRIGHT_FILE] {
         assert!(names.contains(&format!("Max_Mü_ller/{name}").as_str()), "{name} in {names:?}");
     }
-    assert_eq!(archive_name("Max/Mü:ller "), "scan-bilder-Max_Mü_ller.zip");
-    assert_eq!(archive_name("  "), "scan-bilder.zip");
-    assert_eq!(archive_name("..."), "scan-bilder.zip");
+    assert_eq!(ARCHIVE_NAME, "scan-bilder.zip", "the name of the file says nothing about the player");
+}
+
+#[test]
+fn an_archive_with_little_room_takes_the_newest_images() {
+    let folder = testdir::fresh("signatur-archiv-platz");
+    let files = OwnFiles::in_folder(|name| folder.join(name).to_string_lossy().into_owned());
+    let samples_folder = folder.join("bilder").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&samples_folder).unwrap();
+    let start = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    for (at, name) in ["1000_alt.png", "2000_mittel.png", "3000_neu.png"].iter().enumerate() {
+        let path = format!("{samples_folder}/{name}");
+        std::fs::write(&path, vec![0u8; 1000]).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(start + std::time::Duration::from_secs(at as u64 * 60)).unwrap();
+    }
+    let names = |room| -> Option<Vec<String>> {
+        let bytes = sample_archive_within("", &samples_folder, &files, "nirgends", room)?;
+        Some(crate::zip::entries(&bytes).unwrap().into_iter().map(|e| e.name).collect())
+    };
+    assert_eq!(names(2600).unwrap(), ["bilder/2000_mittel.png", "bilder/3000_neu.png"]);
+    assert_eq!(names(usize::MAX).unwrap().len(), 3);
+    assert_eq!(names(1000), None, "no place for a single image: no archive, the report goes without");
 }
 
 /// The crop of a distance (23.4Gm) as the teaching window showed it: not a signature.

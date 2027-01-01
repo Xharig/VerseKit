@@ -153,12 +153,13 @@ function fillActions(select, chosen) {
   for (const a of data.aktionen) {
     // An action the deck cannot press says why after its name, in grey.
     const blocked = a.sendbar === false;
-    const shown = a.name + (a.taste ? "  (" + a.taste + ")" : "") + (blocked && a.hinweis ? "  · " + a.hinweis : "");
+    const shown = a.name + (a.taste ? "  (" + a.taste + ")" : "") + (blocked && a.hinweis ? "  · " + a.hinweis : "")
+      + (a.abgeschaltet ? "  · " + text("sd_pi_abgeschaltet") : "");
     if (filter && !(shown + " " + a.gruppe + " " + a.id).toLowerCase().includes(filter) && a.id !== chosen) continue;
     if (onlySendable && blocked && a.id !== chosen) continue;
     if (!groups.has(a.gruppe)) { const g = document.createElement("optgroup"); g.label = a.gruppe; groups.set(a.gruppe, g); select.appendChild(g); }
     const item = option(a.id, shown);
-    if (blocked) item.className = "aus";
+    if (blocked || a.abgeschaltet) item.className = "aus";
     groups.get(a.gruppe).appendChild(item);
   }
   select.value = chosen || "";
@@ -173,6 +174,7 @@ function describe() {
     if (a.art === "tastatur") parts.push(a.name + ": " + text("sd_pi_taste").replace("{0}", a.taste));
     else if (a.art === "spiel") parts.push(a.name + ": " + text("sd_pi_spiel"));
     else parts.push(a.name + ": " + text("sd_ga_" + a.art) + ". " + text("sd_pi_belegen").replace("{0}", a.gruppe));
+    if (a.abgeschaltet) parts.push(a.name + ": " + text("sd_pi_abgeschaltet"));
   }
   if (!data.aktionen.length) parts.push(text("sd_pi_keine_aktionen"));
   $("info").textContent = parts.join("\n");

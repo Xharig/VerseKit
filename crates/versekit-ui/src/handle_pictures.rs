@@ -218,6 +218,9 @@ pub(crate) mod tests {
     /// the one path the box draws.
     #[test]
     fn a_picture_on_its_way_shows_the_spinner_and_one_that_will_not_come_the_quiet_box() {
+        // The spinner gives way to a still icon where motion is reduced, a switch all tests share: this one keeps
+        // its own.
+        let _language = crate::language_lock();
         let scheme = versekit_core::theme::schemes().first().expect("a scheme");
         let ctx = egui::Context::default();
         let paths_drawn = |pictures: &mut Pictures, url: &str| {

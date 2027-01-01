@@ -115,6 +115,8 @@ struct Bindings {
     missing: std::collections::HashSet<String>,
     /// How the game takes the key of each action of the list that does not simply follow it.
     timings: HashMap<String, versekit_core::controls::Timing>,
+    /// The emotes the game has switched off ([`versekit_core::emotes`]).
+    switched_off: std::collections::BTreeSet<String>,
 }
 
 /// Values read from files, kept for a while.
@@ -198,7 +200,7 @@ pub struct DeckHost {
     /// The newest wish for a page of the device and its number.
     device_page: Mutex<Option<(u64, streamdeck::DevicePage)>>,
     /// The connected devices the plugin told (id and name) and the newest wish to offer their profiles.
-    devices: Mutex<Vec<(String, String, Option<u64>)>>,
+    devices: Mutex<Vec<streamdeck::DeckDevice>>,
     profile_wish: Mutex<Option<(u64, Option<String>)>>,
     /// The running Stream Deck program ([`streamdeck::app_run`]; a test sets its own).
     app_run: fn() -> streamdeck::AppRun,
@@ -424,11 +426,13 @@ impl DeckHost {
     /// The mark the bindings would have now: the state of the `actionmaps.xml`, the language and the game actions on
     /// the deck.
     fn wanted_mark(&self) -> String {
+        let switched_off: Vec<String> = versekit_core::emotes::switched_off(&self.paths).into_iter().collect();
         format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             versekit_core::game_keys::stamp(&self.paths),
             language::current().code(),
-            lock(&self.in_use).join(",")
+            lock(&self.in_use).join(","),
+            switched_off.join(",")
         )
     }
 
@@ -712,7 +716,8 @@ fn work_out(paths: &Paths, mark: String, in_use: &[String]) -> Bindings {
         .map(|r| (r.action.clone(), profile.timing_of(&r.action)))
         .filter(|(_, t)| *t != versekit_core::controls::Timing::Follow)
         .collect();
-    Bindings { mark, list, names, groups, mouse_only, missing, timings }
+    let switched_off = versekit_core::emotes::switched_off(paths);
+    Bindings { mark, list, names, groups, mouse_only, missing, timings, switched_off }
 }
 
 /// The list with the qualified names added that name a known `actionmap` and a known action (the others stay
@@ -861,10 +866,7 @@ impl Host for DeckHost {
                 Ok(())
             }
             Command::ProfileAsked(device) => {
-                let base = lock(&self.devices)
-                    .iter()
-                    .find(|(id, _, _)| id == device)
-                    .and_then(|(_, _, kind)| kind.and_then(streamdeck::profile_base));
+                let base = lock(&self.devices).iter().find(|d| d.id == *device).and_then(streamdeck::DeckDevice::base);
                 if let Some(base) = base
                     && self.paths.host.copy.is_none()
                 {
@@ -907,8 +909,7 @@ impl Host for DeckHost {
             .cloned()
             .collect();
         map.insert("spielaktionen".into(), json!(need_keys));
-        let devices: Vec<Value> =
-            lock(&self.devices).iter().map(|(id, name, kind)| json!({"id": id, "name": name, "art": kind})).collect();
+        let devices: Vec<Value> = lock(&self.devices).iter().map(streamdeck::DeckDevice::to_json).collect();
         map.insert("geraete".into(), json!(devices));
         map.insert("plugin_version".into(), json!(*lock(&self.plugin_version)));
         map
@@ -947,7 +948,7 @@ impl Host for DeckHost {
                 })
             })
             .collect();
-        json!({"stand": short(&store.mark), "aktionen": actions})
+        json!({"stand": short(&store.mark), "aktionen": actions, streamdeck::FIELD_SWITCHED_OFF: store.switched_off})
     }
 }
 
@@ -1072,8 +1073,11 @@ mod tests {
     }
 
     fn host() -> (DeckHost, mpsc::Receiver<()>, mpsc::Receiver<Order>, Arc<Fake>) {
-        // A throwaway data folder of its own: the state reads the refinery jobs and the hangar from there.
-        let folder = std::env::temp_dir().join(format!("versekit-deckhost-{}", versekit_core::testdir::run_tag()));
+        // A throwaway data folder for each host: the state reads the refinery jobs, the hangar and the emotes
+        // switched off from there, and the tests run side by side.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nr = NEXT.fetch_add(1, Ordering::SeqCst);
+        let folder = std::env::temp_dir().join(format!("versekit-deckhost{nr}-{}", versekit_core::testdir::run_tag()));
         let _ = std::fs::create_dir_all(&folder);
         let home = folder.to_string_lossy().into_owned();
         let paths = Paths::new(
@@ -1305,7 +1309,18 @@ mod tests {
         host.app_run = || streamdeck::AppRun::Since(0);
         let now = versekit_core::contested::now() as u64;
         streamdeck::note_profile_ask(&host.paths, "VerseKit-StreamDeck-Mobile", streamdeck::BY_VERSEKIT, now);
-        host.command(&Command::Devices(vec![("A1".into(), "Stream Deck + XL".into(), Some(13))])).expect("told");
+        let deck = |id: &str, kind: u64, size| streamdeck::DeckDevice {
+            id: id.into(),
+            name: "Deck".into(),
+            kind: Some(kind),
+            size,
+        };
+        host.command(&Command::Devices(vec![deck("A1", 13, None), deck("V", 11, Some((3, 4)))])).expect("told");
+        assert_eq!(host.report()["geraete"][1]["spalten"], 3, "the page learns the size");
+        // The question on a deck whose size the player sets is kept for the profile of that size.
+        host.command(&Command::ProfileAsked("V".into())).expect("kept");
+        let kept = streamdeck::open_profile_asks(&host.paths, streamdeck::AppRun::Since(0), now);
+        assert!(kept.iter().any(|a| a.base == "VerseKit-StreamDeck-Virtual3x4"), "{kept:?}");
         host.command(&Command::ProfileAsked("A1".into())).expect("kept");
         assert_eq!(host.state()[streamdeck::FIELD_PROFILE_ASKED], json!(["VerseKit-StreamDeck-Mobile"]));
         let kept = streamdeck::open_profile_asks(&host.paths, streamdeck::AppRun::Since(0), now);
@@ -1979,6 +1994,23 @@ mod tests {
         assert_eq!(entry["unsicher"], false);
     }
 
+    /// The game data are read again after a patch: the plugin gets the new list by itself.
+    #[test]
+    fn the_emotes_switched_off_in_the_game_go_to_the_plugin_and_a_change_of_them_asks_anew() {
+        let (host, _, _, _) = host();
+        let file = host.paths.app_file(versekit_core::emotes::FILE);
+        let before = host.wanted_mark();
+        std::fs::write(&file, r#"{"format": 1, "stand": "a", "aus": ["emote_bow", "emote_sleep"]}"#).expect("file");
+        let mark = host.wanted_mark();
+        assert_ne!(mark, before, "the bindings are worked out anew");
+        *lock(&host.bindings) = work_out(&host.paths, mark.clone(), &[]);
+        assert_eq!(host.bindings()[streamdeck::FIELD_SWITCHED_OFF], json!(["emote_bow", "emote_sleep"]));
+        std::fs::write(&file, r#"{"format": 1, "stand": "b", "aus": []}"#).expect("file");
+        assert_ne!(host.wanted_mark(), mark);
+        *lock(&host.bindings) = work_out(&host.paths, host.wanted_mark(), &[]);
+        assert_eq!(host.bindings()[streamdeck::FIELD_SWITCHED_OFF], json!([]));
+    }
+
     #[test]
     fn a_keyboard_binding_with_alt_gr_is_named_unsafe_and_one_without_is_not() {
         let (host, _, _, _) = host();
@@ -2088,6 +2120,7 @@ mod tests {
             count,
             complete: false,
             bounty,
+            contract: None,
         };
         let lines = [line("Haul", 2, None), line("Bounty", 1, Some(versekit_core::bounty::Tally::default()))];
         host.set_contracts(&lines);

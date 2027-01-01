@@ -162,6 +162,79 @@ pub fn fit(txt: &str, max: f64, size: f64) -> f64 {
     size.min(max / (length(&nm(txt)) as f64 * 0.56))
 }
 
+thread_local! {
+    static CLEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The keys drawn on this thread from now on keep their writing and dots clear of the brackets, and break a name
+/// that would be small into two lines, where `clear`; else they are arranged as on the design page.
+pub fn set_clear(clear: bool) {
+    CLEAR.with(|c| c.set(clear));
+}
+
+fn clear() -> bool {
+    CLEAR.with(std::cell::Cell::get)
+}
+
+/// A name on one line at `y`, at most `size` high in the width `max`; on a clear key as [`label`] writes it.
+fn named(name: &str, max: f64, size: f64, fill: &str, y: f64, two: (f64, f64)) -> String {
+    if clear() {
+        label(name, max, size, fill, y, two).0
+    } else {
+        text(72.0, y, fit(name, max, size), fill, name, "middle")
+    }
+}
+
+/// The symbol of an action key and its name below; `ink` is the colour of the symbol, `word` the writing.
+fn symbol_and_name(body: &str, ink: &str, name: &str, word: &str) -> String {
+    let (mut place, mut words) =
+        ("translate(42 22) scale(2.5)", text(72.0, 118.0, fit(name, 118.0, 23.0), W, word, "middle"));
+    if clear() {
+        // The writing ends above the bracket at the bottom right; two lines move the symbol up.
+        let (lines, two) = label(word, 116.0, 23.0, W, 105.0, (84.0, 104.0));
+        words = lines;
+        if two {
+            place = "translate(48 14) scale(2)";
+        }
+    }
+    format!(
+        r#"<g transform="{place}" fill="none" stroke="{ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#
+    ) + &words
+}
+
+/// The smallest writing of a name on a key.
+pub const SMALLEST: f64 = 17.0;
+
+/// The two lines of a name that is too long for one: broken at a space or after a hyphen, as even as can be.
+fn halves(name: &str) -> Option<(String, String)> {
+    name.char_indices()
+        .filter_map(|(at, c)| match c {
+            ' ' => Some((name[..at].to_string(), name[at + 1..].to_string())),
+            '-' => Some((name[..=at].to_string(), name[at + 1..].to_string())),
+            _ => None,
+        })
+        .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+        .min_by_key(|(a, b)| length(a).max(length(b)))
+}
+
+/// A name in the width `max`, at most `size` high: on one line at `y`, and where that would be smaller than
+/// [`SMALLEST`] on the two lines `two`. The second value says that it took two.
+pub fn label(name: &str, max: f64, size: f64, fill: &str, y: f64, two: (f64, f64)) -> (String, bool) {
+    let shown = nm(name);
+    let one = fit_raw(&shown, max, size);
+    let line = |txt: &str, size: f64, y: f64| text_raw(72.0, y, size, fill, &escape(txt), "middle");
+    match halves(&shown).filter(|_| one < SMALLEST) {
+        Some((a, b)) => {
+            let size = fit_raw(&a, max, size).min(fit_raw(&b, max, size));
+            // Lines closer than their writing is high touch: they move apart from their middle.
+            let middle = (two.0 + two.1) / 2.0;
+            let half = (two.1 - two.0).max(size * 1.15) / 2.0;
+            (line(&a, size, middle - half) + &line(&b, size, middle + half), true)
+        }
+        None => (line(&shown, one, y), false),
+    }
+}
+
 /// `mische`: `f` mixed with the ground of a key, `n` of `f`.
 pub fn mix(f: &str, n: f64) -> String {
     let part = |i: usize, base: f64| -> String {
@@ -187,7 +260,8 @@ pub fn key(inner: &str, f: &str, bg: &str) -> String {
 
 /// `kopf`: the name at the top of a key.
 pub fn head(name: &str) -> String {
-    text(72.0, 34.0, fit(name, 108.0, 21.0), M, name, "middle")
+    let max = if clear() { 106.0 } else { 108.0 };
+    named(name, max, 21.0, M, 34.0, (29.0, 50.0))
 }
 
 /// `stufe`: the colour of a level in per cent.
@@ -233,10 +307,17 @@ pub fn bar_key(ctx: &Ctx, name: &str, v: f64) -> String {
 
 /// `wert`: a large value with its unit below.
 pub fn value_key_in(ctx: &Ctx, name: &str, v: &str, unit: &str, f: &str) -> String {
+    // On a clear key the word below is narrow enough to end before the corner. A long one stands higher, where it
+    // may be wider, and the value makes room for it.
+    let (at, below, size, max) = match clear() {
+        false => (94.0, 120.0, 19.0, f64::MAX),
+        true if fit(unit, 76.0, 19.0) >= SMALLEST => (94.0, 118.0, 19.0, 76.0),
+        true => (82.0, 109.0, 19.0, 100.0),
+    };
     key(
         &(head(name)
-            + &text(72.0, 94.0, fit(v, 116.0, 50.0), f, v, "middle")
-            + &text(72.0, 120.0, 19.0, M, unit, "middle")),
+            + &text(72.0, at, fit(v, 116.0, 50.0), f, v, "middle")
+            + &text(72.0, below, fit(unit, max, size), M, unit, "middle")),
         &ctx.g,
         GROUND,
     )
@@ -285,7 +366,7 @@ pub fn dot_key(name: &str, lit: Option<&str>) -> String {
     let colour = lit.unwrap_or(D);
     let halo = if lit.is_some() { ".25" } else { "1" };
     key(
-        &(text(72.0, 66.0, fit(name, 116.0, 25.0), W, name, "middle")
+        &(named(name, 116.0, 25.0, W, 66.0, (48.0, 70.0))
             + &format!(
                 r#"<circle cx="72" cy="100" r="13" fill="{colour}" opacity="{halo}"/><circle cx="72" cy="100" r="7" fill="{colour}"/>"#
             )),
@@ -370,7 +451,7 @@ pub fn lamp_key(ctx: &Ctx, name: &str, s: u8) -> String {
     format!(
         r#"<svg viewBox="0 0 144 144"><rect width="144" height="144" rx="20" fill="{GROUND}"/><rect x="8" y="8" width="128" height="128" rx="15" fill="{f}" opacity="{}"/><rect x="8" y="8" width="128" height="128" rx="15" fill="none" stroke="{f}" stroke-width="4"/>{}</svg>"#,
         num(opacity),
-        text(72.0, 82.0, fit(name, 86.0, 30.0), ink, name, "middle")
+        named(name, 86.0, 30.0, ink, 82.0, (70.0, 96.0))
     )
 }
 
@@ -410,8 +491,8 @@ pub fn switch_key(ctx: &Ctx, name: &str, on: bool, word: &str) -> String {
         &(format!(
             r#"<rect x="34" y="18" width="76" height="10" rx="5" fill="{}"/>{glow}"#,
             if on { g.as_str() } else { D }
-        ) + &text(72.0, 80.0, fit(name, 116.0, 28.0), if on { W } else { M }, name, "middle")
-            + &text(72.0, 112.0, 22.0, if on { g.as_str() } else { M }, word, "middle")),
+        ) + &named(name, 116.0, 28.0, if on { W } else { M }, 80.0, (60.0, 82.0))
+            + &text(72.0, if clear() { 108.0 } else { 112.0 }, 22.0, if on { g.as_str() } else { M }, word, "middle")),
         if on { g.as_str() } else { D },
         &if on { mix(g, 0.1) } else { GROUND.to_string() },
     )
@@ -467,11 +548,6 @@ pub fn switch_words(name: &str) -> Option<(&'static str, &'static str)> {
 /// `halt`: a key of a dangerous action in red; `hold` (0 to 1) fills it from below while it is held, a full hold says
 /// that the action went off.
 pub fn hold_key(name: &str, symbol: Option<&str>, hold: f64) -> String {
-    let icon = symbol.map_or(String::new(), |body| {
-        format!(
-            r#"<g transform="translate(42 22) scale(2.5)" fill="none" stroke="{R}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#
-        )
-    });
     let fill = if hold > 0.0 {
         format!(
             r#"<rect x="8" y="{}" width="128" height="{}" rx="14" fill="{R}" opacity=".45"/>"#,
@@ -482,7 +558,11 @@ pub fn hold_key(name: &str, symbol: Option<&str>, hold: f64) -> String {
         String::new()
     };
     let word = if hold >= 1.0 { "ausgelöst" } else { name };
-    key(&(icon + &text(72.0, 118.0, fit(name, 118.0, 23.0), W, word, "middle") + &fill), R, GROUND)
+    let inner = match symbol {
+        Some(body) => symbol_and_name(body, R, name, word),
+        None => text(72.0, 118.0, fit(name, 118.0, 23.0), W, word, "middle"),
+    };
+    key(&(inner + &fill), R, GROUND)
 }
 
 /// A value the game does not give: the name and a dash, never a zero.
@@ -503,15 +583,20 @@ pub fn unknown_lamp(name: &str) -> String {
 pub fn mode_key(name: &str, m: &str) -> String {
     let scm = m == "SCM";
     let f = if scm { O } else { B };
+    // The two chips: a little smaller and higher with larger writing on a clear key.
+    let (left, step, wide, top) = if clear() { (27, 46, 44, 96) } else { (22, 52, 48, 104) };
+    let (base, size) = if clear() { (111.0, SMALLEST) } else { (119.0, 15.0) };
     let mut chips = String::new();
     for (i, x) in ["SCM", "NAV"].iter().enumerate() {
         let on = *x == m;
         let _ = write!(
             chips,
-            r#"<rect x="{}" y="104" width="48" height="20" rx="6" fill="{}"/>{}"#,
-            22 + i * 52,
+            r#"<rect x="{}" y="{}" width="{}" height="20" rx="6" fill="{}"/>{}"#,
+            left + i * step,
+            top,
+            wide,
             if on { f } else { D },
-            text((46 + i * 52) as f64, 119.0, 15.0, if on { DARK } else { M }, x, "middle")
+            text((left + wide / 2 + i * step) as f64, base, size, if on { DARK } else { M }, x, "middle")
         );
     }
     key(&(head(name) + &text(72.0, 90.0, 46.0, f, m, "middle") + &chips), f, GROUND)
@@ -538,12 +623,8 @@ pub fn shield_key(ctx: &Ctx, name: &str, v: f64) -> String {
 /// `akt`: an action key with its symbol (the inner part of a Lucide symbol) or only its name; `pressed` lights the ground.
 pub fn action_key(name: &str, symbol: Option<&str>, f: &str, pressed: bool) -> String {
     let inner = match symbol {
-        Some(body) => {
-            format!(
-                r#"<g transform="translate(42 22) scale(2.5)" fill="none" stroke="{f}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#
-            ) + &text(72.0, 118.0, fit(name, 118.0, 23.0), W, name, "middle")
-        }
-        None => text(72.0, 82.0, fit(name, 114.0, 29.0), W, name, "middle"),
+        Some(body) => symbol_and_name(body, f, name, name),
+        None => named(name, 114.0, 29.0, W, 82.0, (68.0, 98.0)),
     };
     key(&inner, f, if pressed { "#26331a" } else { GROUND })
 }
@@ -552,19 +633,41 @@ pub fn action_key(name: &str, symbol: Option<&str>, f: &str, pressed: bool) -> S
 pub fn side_key(ctx: &Ctx, name: &str, sub: &str, here: bool, dots: u8, dot: u8) -> String {
     let g = &ctx.g;
     let mut d = String::new();
+    // Up to eight dots stand 16 apart. More of them move together, so that the row ends before the corner bracket
+    // at the bottom right; the dots beside the current one get smaller, the current one keeps its size.
+    let step = if dots > 8 { (if clear() { 112.0 } else { 113.0 }) / (f64::from(dots) - 1.0) } else { 16.0 };
+    let row = if clear() { 104.0 } else { 118.0 };
     for j in 0..dots {
+        let radius = if j == dot { 4.5 } else { f64::min(4.5, step * 0.34) };
         let _ = write!(
             d,
-            r#"<circle cx="{}" cy="118" r="4.5" fill="{}" opacity="{}"/>"#,
-            num(72.0 + (j as f64 - (dots as f64 - 1.0) / 2.0) * 16.0),
+            r#"<circle cx="{}" cy="{row}" r="{}" fill="{}" opacity="{}"/>"#,
+            num(72.0 + (j as f64 - (dots as f64 - 1.0) / 2.0) * step),
+            num(radius),
             if here { DARK } else { g.as_str() },
             if j == dot { "1" } else { ".28" }
         );
     }
+    // The pager is named by an arrow alone: drawn as the symbol at the size of the other symbols of the keys.
+    let head = if name == "›" {
+        format!(
+            r#"<g transform="translate(30 24) scale(3.5)" fill="none" stroke="{}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</g>"#,
+            if here { DARK } else { W },
+            crate::render::icon_body("chevron-right")
+        )
+    } else {
+        // A second line below the sub name needs the room above it.
+        let two_below = clear() && label(sub, 104.0, 18.0, M, 82.0, (76.0, 95.0)).1;
+        let y = match (clear(), two_below) {
+            (false, _) => 72.0,
+            (true, false) => 56.0,
+            (true, true) => 50.0,
+        };
+        named(name, 112.0, 29.0, if here { DARK } else { W }, y, (40.0, 62.0))
+    };
+    let below = if clear() { 82.0 } else { 98.0 };
     key(
-        &(text(72.0, 72.0, fit(name, 112.0, 29.0), if here { DARK } else { W }, name, "middle")
-            + &text(72.0, 98.0, fit(sub, 104.0, 18.0), if here { "#20300a" } else { M }, sub, "middle")
-            + &d),
+        &(head + &named(sub, 104.0, 18.0, if here { "#20300a" } else { M }, below, (76.0, 95.0)) + &d),
         if here { DARK } else { g.as_str() },
         if here { g.as_str() } else { GROUND },
     )

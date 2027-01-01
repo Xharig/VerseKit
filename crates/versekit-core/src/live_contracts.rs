@@ -209,6 +209,8 @@ impl ContractScan for SectionScan {
 pub struct Line {
     /// The contract (title without our marks).
     pub title: String,
+    /// The contract of the catalog behind it, once the log has named it.
+    pub contract: Option<String>,
     /// The line: perhaps with the blueprints, else only that it was accepted.
     pub text: Message,
     /// The open objectives, in the order of the log.
@@ -226,6 +228,76 @@ pub struct Line {
     pub bounty: Option<Tally>,
 }
 
+/// What stands behind a running contract in the bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Behind {
+    /// Its blueprints, with the open objectives below.
+    #[default]
+    Blueprints,
+    /// The wording of the objective open now.
+    Objective,
+}
+
+impl Behind {
+    pub const ALL: [Behind; 2] = [Behind::Blueprints, Behind::Objective];
+
+    /// The value of the setting [`crate::overlay::keys::BEHIND_CONTRACT`].
+    pub fn saved(self) -> &'static str {
+        match self {
+            Behind::Blueprints => "bauplaene",
+            Behind::Objective => "ziel",
+        }
+    }
+
+    /// The choice a saved value names; anything else is the blueprints.
+    pub fn of(saved: Option<&str>) -> Behind {
+        Behind::ALL.into_iter().find(|behind| Some(behind.saved()) == saved).unwrap_or_default()
+    }
+
+    /// The text key of the choice's name.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Behind::Blueprints => "ov_a_hinter_bauplaene",
+            Behind::Objective => "ov_a_hinter_ziel",
+        }
+    }
+}
+
+impl Line {
+    /// The objective open now: the first of the open ones, as the log orders them.
+    pub fn current_goal(&self) -> Option<&str> {
+        self.goals.first().map(String::as_str)
+    }
+
+    /// The text of the line. With [`Behind::Objective`] the title with the current objective, or the title alone
+    /// while the game names none or the contract fell silent.
+    pub fn shown(&self, behind: Behind) -> String {
+        match behind {
+            Behind::Blueprints => self.text.render(),
+            Behind::Objective => match self.current_goal().filter(|_| !self.grey) {
+                Some(goal) => tf("ov_a_zeile_mit", &[("0", self.title.as_str().into()), ("1", goal.into())]),
+                None => self.title.clone(),
+            },
+        }
+    }
+
+    /// The objectives that stand in lines of their own below the contract.
+    pub fn goals_below(&self, behind: Behind) -> &[String] {
+        match behind {
+            Behind::Blueprints => &self.goals,
+            Behind::Objective => &[],
+        }
+    }
+
+    /// The open objectives that [`Self::shown`] does not name, counted behind it.
+    pub fn further_goals(&self, behind: Behind) -> usize {
+        match behind {
+            Behind::Objective if !self.grey => self.goals.len().saturating_sub(1),
+            _ => 0,
+        }
+    }
+}
+
 /// How many contracts run over all lines of the bar. A standing contract that pays per kill is not one of them.
 pub fn running(lines: &[Line]) -> usize {
     count(&open_of(lines))
@@ -238,6 +310,8 @@ pub const OPEN_FILE: &str = "auftraege-laufend.json";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     pub title: String,
+    /// The contract of the catalog behind it, as [`Line::contract`].
+    pub contract: Option<String>,
     /// How often it runs (at least one).
     pub count: usize,
     /// A standing contract that pays per kill: it runs, but is not counted.
@@ -248,7 +322,12 @@ pub struct Open {
 pub fn open_of(lines: &[Line]) -> Vec<Open> {
     lines
         .iter()
-        .map(|line| Open { title: line.title.clone(), count: line.count.max(1), bounty: line.bounty.is_some() })
+        .map(|line| Open {
+            title: line.title.clone(),
+            contract: line.contract.clone(),
+            count: line.count.max(1),
+            bounty: line.bounty.is_some(),
+        })
         .collect()
 }
 
@@ -366,6 +445,7 @@ pub fn save_open(paths: &Paths, open: &[Open]) {
     let entry = |o: &Open| {
         Value::Object(vec![
             ("titel".into(), Value::str(o.title.as_str())),
+            ("vertrag".into(), Value::str(o.contract.as_deref().unwrap_or_default())),
             ("zahl".into(), Value::int(o.count as i64)),
             ("kopfgeld".into(), Value::Bool(o.bounty)),
         ])
@@ -386,7 +466,9 @@ pub fn load_open(paths: &Paths) -> Option<Vec<Open>> {
         let title = crate::mission_log::get(map, "titel")?.as_str()?.to_string();
         let count = crate::playtime::number(crate::mission_log::get(map, "zahl"))? as usize;
         let bounty = matches!(crate::mission_log::get(map, "kopfgeld"), Some(Value::Bool(true)));
-        Some(Open { title, count, bounty })
+        let contract = crate::mission_log::get(map, "vertrag").and_then(Value::as_str);
+        let contract = contract.filter(|id| !id.is_empty()).map(str::to_string);
+        Some(Open { title, contract, count, bounty })
     };
     Some(entries.iter().filter_map(open).collect())
 }
@@ -585,6 +667,7 @@ impl Live {
             .iter()
             .map(|(title, text)| Line {
                 title: title.clone(),
+                contract: self.contract_of.get(title).cloned(),
                 text: text.clone(),
                 goals: self.objectives.open_for(first.get(title.as_str()).copied()),
                 steps: self.objectives.progress_for(first.get(title.as_str()).copied()),
@@ -1151,6 +1234,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The main window counts a running contract by the id the overlay knows: it goes through the file.
+    #[test]
+    fn the_contract_behind_a_line_reaches_the_main_window() {
+        let (paths, dir) = paths("vertrag");
+        let catalog = blueprints();
+        let have = |_: &str| false;
+        let check = Check { blueprints: &catalog, has: &have };
+        let mut live = Live::new();
+        let text = format!(
+            "<2026-10-01T10:00:00.000Z> CreateMarker missionId [a1] contractDefinitionId[fb3c]\n{}{}",
+            line("Auftrag angenommen", "Hunt the Target", "a1", ""),
+            line("Auftrag angenommen", "Something Else", "b2", ""),
+        );
+        live.report(&paths, &section_of(&text), &text, &check, &mut Vec::new());
+        save_open(&paths, &open_of(&live.stand()));
+        let ids: Vec<Option<String>> = load_open(&paths).expect("file").into_iter().map(|o| o.contract).collect();
+        assert_eq!(ids, [Some("fb3c".to_string()), None]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Behind a contract the blueprints count by its id, so one without a reward shows none; its current objective
+    /// stands there all the same.
+    #[test]
+    fn behind_a_contract_the_id_counts_the_blueprints_and_leaves_the_objective_alone() {
+        set_thread_language(Choice::De);
+        let mut catalog = blueprints();
+        catalog.definitions =
+            HashMap::from([("aaaa".to_string(), Vec::new()), ("bbbb".to_string(), vec!["X".into(), "Y".into()])]);
+        for (contract, expected) in [("aaaa", "Hunt the Target"), ("bbbb", "Hunt the Target  →  Baupläne 0/2")] {
+            let (paths, dir) = paths(contract);
+            let have = |_: &str| false;
+            let check = Check { blueprints: &catalog, has: &have };
+            let mut live = Live::new();
+            let text = format!(
+                "<2026-10-01T10:00:00.000Z> CreateMarker missionId [a1] contractDefinitionId[{contract}]\n{}",
+                line("Auftrag angenommen", "Hunt the Target", "a1", ""),
+            );
+            live.report(&paths, &section_of(&text), &text, &check, &mut Vec::new());
+            let mut shown = live.stand().remove(0);
+            shown.goals = vec!["Ziel finden".into()];
+            assert_eq!(shown.shown(Behind::Blueprints), expected);
+            assert_eq!(shown.shown(Behind::Objective), "Hunt the Target  →  Ziel finden");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn an_unknown_contract_stays_a_bare_title() {
         set_thread_language(Choice::De);
@@ -1347,5 +1476,41 @@ mod tests {
         live.report(&paths, &section_of(""), "", &check, &mut out);
         assert!(live.is_empty(), "{out:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Behind a contract stands either its blueprints or the objective open now, never made up: without a wording of
+    /// the game, and while the contract is silent, the title stands alone.
+    #[test]
+    fn behind_a_contract_stand_its_blueprints_or_the_current_objective() {
+        set_thread_language(Choice::De);
+        let mut line = Line {
+            title: "Rattennest".into(),
+            text: Message::Plain("Rattennest  →  Baupläne 1/3".into()),
+            goals: vec!["Barge abholen".into(), "Barge abliefern".into(), "Zurückkehren".into()],
+            steps: None,
+            grey: false,
+            count: 1,
+            complete: false,
+            bounty: None,
+            contract: None,
+        };
+        let (blueprints, objective) = (Behind::Blueprints, Behind::Objective);
+        assert_eq!(line.shown(blueprints), "Rattennest  →  Baupläne 1/3");
+        assert_eq!(line.goals_below(blueprints).len(), 3);
+        assert_eq!(line.further_goals(blueprints), 0);
+        assert_eq!(line.shown(objective), "Rattennest  →  Barge abholen");
+        assert!(line.goals_below(objective).is_empty(), "the objective stands in the line itself");
+        assert_eq!(line.further_goals(objective), 2);
+        assert_eq!(line.current_goal(), Some("Barge abholen"));
+        line.grey = true;
+        assert_eq!((line.shown(objective).as_str(), line.further_goals(objective)), ("Rattennest", 0));
+        line.grey = false;
+        line.goals.clear();
+        assert_eq!((line.shown(objective).as_str(), line.further_goals(objective)), ("Rattennest", 0));
+        for behind in Behind::ALL {
+            assert_eq!(Behind::of(Some(behind.saved())), behind);
+        }
+        assert_eq!(Behind::of(None), Behind::Blueprints);
+        assert_eq!(Behind::of(Some("beides")), Behind::Blueprints);
     }
 }

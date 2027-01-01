@@ -507,6 +507,8 @@ impl ShipArea {
         let old_pending: BTreeSet<String> = texts(sub, "pending_removals").into_iter().collect();
         let pending: BTreeSet<String> = old_pending
             .difference(&done)
+            // A ship that is here again: the yes to remove it is gone with it.
+            .filter(|ext| !local.contains_key(*ext))
             .filter(|ext| links.get(*ext).is_some_and(|id| server.contains_key(id)) && !doubles.contains(*ext))
             .cloned()
             .collect();
@@ -557,7 +559,11 @@ impl ShipArea {
         map_set(sub, "overrides", list(&mut overrides.iter()));
         map_set(sub, "rejected", Value::Object(rejected_state));
         map_set(sub, "names", Value::Object(local.iter().map(|(ext, l)| (ext.clone(), Value::str(&l.name))).collect()));
-        // `kept` stays as it is (the player's "stay in the Basetool").
+        // `kept` (the player's "stay in the Basetool") holds only as long as the ship is not here again.
+        let kept: Vec<String> = texts(sub, "kept").into_iter().filter(|ext| !local.contains_key(ext)).collect();
+        if sub.iter().any(|(k, _)| k == "kept") {
+            map_set(sub, "kept", list(&mut kept.iter()));
+        }
         let rejected_count = rejected.keys().filter(|e| !unit_reset.contains(e)).count();
         let unit_taken =
             result.unit_conflicts.iter().collect::<BTreeSet<_>>().iter().filter(|e| !unit_reset.contains(**e)).count();

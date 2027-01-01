@@ -68,6 +68,7 @@ impl eframe::App for Shots {
             rows: &rows,
             contracts: &[],
             contracts_max: 10,
+            behind: Default::default(),
             bounty_line: true,
             hidden: None,
             cooldowns: &[],
@@ -84,6 +85,7 @@ impl eframe::App for Shots {
             update_days: None,
             zone: None,
             channel: None,
+            report_line: None,
             game: true,
             locked: false,
             bar: BarSide::Top,
@@ -166,6 +168,7 @@ fn main() -> eframe::Result {
     ]
     .into_iter()
     .map(|(key, icon, value)| DashTile {
+        row: None,
         icon,
         name: t(&format!("tm_w_{key}")),
         value: value.into(),
@@ -186,6 +189,7 @@ fn main() -> eframe::Result {
         ]
         .into_iter()
         .map(|(key, lamps, value)| DashTile {
+            row: None,
             icon: "triangle-alert",
             name: t(&format!("tm_w_{key}")),
             value,

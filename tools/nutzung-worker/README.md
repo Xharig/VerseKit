@@ -136,6 +136,14 @@ Untergrenzen, 30 Tage ist nie kleiner als 7 Tage. Die Anteile je Funktion zähle
 ebenfalls nur ab dem ersten Tag mit diesen Zahlen. „Meldungen je Version" ist nach
 Anteil sortiert und nennt, seit wann die Version draußen ist.
 
+## Aktive laut Abruf (ab VerseKit 5.15.0)
+
+Jede veröffentlichte Installation ruft einmal je UTC-Tag die Datei `aktiv.json` des Releases ihrer Version ab,
+ohne Anmeldung und ohne weitere Angaben. An diesen Worker geht dabei nichts: Er liest stündlich den Zählerstand
+von GitHub, hält ihn je Tag und Version in `aktiv_stand` fest und zeigt den Unterschied als „Aktive laut Abruf“.
+Einrichten: `schema.sql` einspielen, dann den Worker hochladen. Wird er erst nach dem Release hochgeladen, geht
+kein Abruf verloren, nur die Aufteilung auf die Tage davor (der erste Stand ist als unvollständig gekennzeichnet).
+
 ## Tabellen einspielen und hochladen (Reihenfolge!)
 
 Die Seiten-Tabellen, die Erfolgs-Tabellen (`downloads_kanal`, `besuche`,

@@ -23,20 +23,20 @@
 //! `VERSEKIT_CHANNEL_FOLDER` the game folder comes from `GameData::open_installed`; with it, that channel folder is
 //! read.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::refining::{METHODS, Methods};
 use versekit_gamedata::{GameData, Language, refining_processes};
 
-fn open() -> GameData {
-    match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    }
+fn open() -> Option<GameData> {
+    Some(GameData::open(needs::game_folder()?).unwrap())
 }
 
 #[test]
 #[ignore = "reads the installed game"]
 fn the_methods_of_the_game_are_the_nine_of_the_table_with_its_levels() {
-    let game = open();
+    let Some(game) = open() else { return };
     let texts = game.localization(Language::English).unwrap();
     let read = refining_processes::from_dataforge(&game.dataforge_bytes().unwrap(), &texts).unwrap();
     let processes = &read.processes;

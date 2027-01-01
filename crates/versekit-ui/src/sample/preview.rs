@@ -141,6 +141,7 @@ pub fn overlay_picture(ui: &mut Ui, scheme: &Scheme, opacity: f32, bar: BarSide)
             rows: &rows,
             contracts: &[],
             contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT as usize,
+            behind: Default::default(),
             bounty_line: true,
             hidden: None,
             cooldowns: &[],
@@ -157,6 +158,7 @@ pub fn overlay_picture(ui: &mut Ui, scheme: &Scheme, opacity: f32, bar: BarSide)
             update: None,
             update_days: None,
             channel: None,
+            report_line: None,
             game: true,
             locked: false,
             bar,
@@ -442,7 +444,7 @@ pub fn contract_title_picture(ui: &mut Ui, scheme: &Scheme, with_notes: bool, re
     // The name for screen readers carries both lines, without the marks of the game.
     let plain = |text: &str| note_spans(text).into_iter().map(|(piece, _)| piece).collect::<String>();
     let name =
-        format!("{}: {} {}; {} {}", t("as_vorschau_titel"), rows[0].0, plain(&rows[0].1), rows[1].0, plain(&rows[1].1));
+        format!("{}: {} {}. {} {}", t("as_vorschau_titel"), rows[0].0, plain(&rows[0].1), rows[1].0, plain(&rows[1].1));
     frame(ui, scheme, &name, TITLE_FRAME_HEIGHT, |ui, rect| {
         let painter = ui.painter_at(rect);
         let font = FontId::proportional(14.0);

@@ -253,6 +253,13 @@ pub fn own_drive_root() -> Option<PathBuf> {
     exe.ancestors().last().map(Path::to_path_buf).filter(|root| root.has_root())
 }
 
+/// The throwaway folder has one name: tests that make it run one after the other.
+#[cfg(test)]
+pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A throwaway folder that is removed when the value goes out of scope, also on an early return or a panic.
 pub struct Scratch(PathBuf);
 
@@ -381,6 +388,7 @@ pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
 mod tests {
     #[test]
     fn the_throwaway_folder_lies_in_tmp_and_goes_with_its_guard() {
+        let _one = super::one_at_a_time();
         let root = super::own_drive_root().expect("root");
         let dir = super::Scratch::new();
         let path = dir.to_path_buf();

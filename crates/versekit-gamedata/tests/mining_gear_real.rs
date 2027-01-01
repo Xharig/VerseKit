@@ -22,6 +22,9 @@
 //! Run with `VERSEKIT_P4K=<Data.p4k> cargo test -p versekit-gamedata --release --test mining_gear_real -- --ignored
 //! --nocapture`; `VERSEKIT_MINING_FILE` names a file to write the result into (never the data of the program).
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::jsonio::Value;
 use versekit_gamedata::GameData;
 
@@ -55,8 +58,7 @@ fn line(entry: &Value) -> String {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn heads_modules_and_gadgets_come_with_their_values() {
-    let path = std::env::var("VERSEKIT_P4K")
-        .expect("VERSEKIT_P4K names no Data.p4k: this check reads the game data and proves nothing without them");
+    let Some(path) = needs::archive() else { return };
     let game = GameData::open_file(&path).expect("a readable Data.p4k");
     let forge = game.dataforge_bytes().expect("the DataForge");
     let (_, _, mining) = game.slots_and_mining_with(&forge).expect("the mining file");

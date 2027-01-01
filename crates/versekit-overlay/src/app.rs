@@ -379,6 +379,8 @@ pub struct OverlayApp {
     notice_told: Vec<&'static str>,
     /// The round of queue news last seen; `None` before the first handing over (whose round is taken, not told).
     bank_round: Option<u64>,
+    /// What the list of the own reports says that the overlay shows, and since when it was last read.
+    reports: Reports,
     /// Whether a main window runs: without one the bank it handed over is not shown any more.
     main_alive: fn() -> bool,
     /// When the main window was last looked for.
@@ -2547,6 +2549,43 @@ impl OverlayApp {
     }
 }
 
+/// How often the list of the own reports is read.
+const REPORTS_READ_EVERY: Duration = Duration::from_secs(5);
+
+/// What the overlay keeps of the own reports.
+#[derive(Default)]
+struct Reports {
+    looked: Option<Instant>,
+    /// How many reports have an unread answer.
+    unread: usize,
+    /// What the setting [`keys::REPORTS_TOLD`] holds, once it was read.
+    told: Option<std::collections::BTreeMap<String, (u64, bool)>>,
+    /// The row that stands for them: how many and the title of the newest.
+    row: Option<(usize, String)>,
+    /// The numbers of the closed reports whose row stands.
+    done: std::collections::BTreeSet<String>,
+    /// The cross of the line above the tabs was used; until the next start.
+    line_hidden: bool,
+}
+
+/// The setting [`keys::REPORTS_TOLD`]: per number the answers and whether the end was told.
+fn told_of(text: &str) -> std::collections::BTreeMap<String, (u64, bool)> {
+    text.split(';')
+        .filter_map(|one| {
+            let mut parts = one.split(':');
+            let number = parts.next()?;
+            let answers = parts.next()?.parse().ok()?;
+            Some((number.to_string(), (answers, parts.next()? == "1")))
+        })
+        .collect()
+}
+
+fn told_text(told: &std::collections::BTreeMap<String, (u64, bool)>) -> String {
+    let one =
+        |(number, (answers, closed)): (&String, &(u64, bool))| format!("{number}:{answers}:{}", u8::from(*closed));
+    told.iter().map(one).collect::<Vec<_>>().join(";")
+}
+
 /// Whether a thread asks a main window whether it answers right now ([`tell_if_main_hangs`]).
 static MAIN_ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -2908,6 +2947,7 @@ impl OverlayApp {
         self.take_control();
         self.refresh_settings(&ctx);
         self.take_news();
+        self.sync_reports(&ctx);
         self.show_catalog_build();
         if !std::mem::replace(&mut self.game_programs_checked, true) && self.game_real {
             self.game_programs(true);
@@ -2974,7 +3014,7 @@ impl OverlayApp {
         let inside = panes.inside();
         let tab = panes.shown_tab().unwrap_or(versekit_core::overlay_tabs::Pane::Blueprints);
         let parts = if panes.tabs { view::Parts::only(tab) } else { view::Parts::of(&inside) };
-        self.see_hints(panes.tabs, &inside, tab, shown == Shown::Open);
+        self.see_hints(panes.tabs, &inside, tab, open);
         let refinery = if shown == Shown::Open || windows_shown {
             let mut lines = self.refinery_lines(&ctx);
             lines.extend(self.workbench_lines(&ctx));
@@ -3006,6 +3046,7 @@ impl OverlayApp {
         let shard_hint = join_hints(shard::hint(&self.shard, lang), rates.hint(self.shown_parts(), lang));
         // The parts the player switched off are not drawn at all.
         let sections = self.settings.sections;
+        let report_line = self.report_line();
         let shown_view = view::View {
             scheme,
             shown,
@@ -3014,6 +3055,7 @@ impl OverlayApp {
             contracts: if contracts_shown { self.contracts.as_slice() } else { &[] },
             contracts_max: self.settings.contracts_max as usize,
             bounty_line: self.settings.bounty_line,
+            behind: self.settings.contract_behind,
             hidden: self.hidden_note.as_ref().map(|n| n.title.as_str()).filter(|_| contracts_shown),
             cooldowns: &cooldowns,
             refinery: &refinery,
@@ -3055,6 +3097,7 @@ impl OverlayApp {
             compass: heading,
             compass_inside: panes.compass_inside(),
             channel: channel_prompt.as_ref(),
+            report_line: report_line.as_deref(),
         };
         // The window of this frame; it gets its rect after the layout.
         let canvas = self.canvas_needed(&ctx, shown);
@@ -3084,6 +3127,9 @@ impl OverlayApp {
             self.pull_out(pane);
         }
         for (pane, step) in pane_steps {
+            if step.open_reports {
+                self.open_main(Signal::OpenReports);
+            }
             if let Some(rect) = step.store {
                 let window = versekit_core::overlay_tabs::Window { rect, out: true };
                 let (key, value) = self.settings.panes.set_window(pane, window);
@@ -3128,6 +3174,9 @@ impl OverlayApp {
         self.contract_texts = out.contract_texts;
         self.hide_buttons = out.hide_buttons;
         self.unhide_button = out.unhide_button;
+        if let Some(behind) = out.behind {
+            self.choose_behind(behind);
+        }
         if let Some(title) = out.hide {
             self.hide_contract(&title);
         }
@@ -3137,6 +3186,13 @@ impl OverlayApp {
         // The overlay only shows the bank; a click on its line opens the bank page of the main window.
         if out.open_bank {
             self.open_main(Signal::OpenBank);
+        }
+        if out.open_reports {
+            self.open_main(Signal::OpenReports);
+        }
+        if out.hide_report_line {
+            self.reports.line_hidden = true;
+            ctx.request_repaint();
         }
         // Only on a click: the page where the member settles what the Basetool waits for.
         if let Some(key) = out.open_notice {
@@ -3284,6 +3340,13 @@ impl OverlayApp {
         self.settings.telemetry_tab = index;
         self.file_settings.telemetry_tab = index;
         self.store(versekit_core::telemetry::board::SETTING_OVERLAY_TAB, Value::int(index as i64));
+    }
+
+    /// The player chose in the head of the contracts what stands behind each.
+    fn choose_behind(&mut self, behind: versekit_core::live_contracts::Behind) {
+        self.settings.contract_behind = behind;
+        self.file_settings.contract_behind = behind;
+        self.store(versekit_core::overlay::keys::BEHIND_CONTRACT, Value::str(behind.saved()));
     }
 
     /// The log told whether the helmet is worn: a new time off may remind again.
@@ -3610,8 +3673,9 @@ impl OverlayApp {
         (Some(dashboard), lines, heading)
     }
 
-    /// The hints count as seen where no dot can say they are new: the tab of the hints is the one shown (in the open
-    /// overlay), or it is not one of the tabs in the overlay (no tabs, a window of its own).
+    /// The hints count as seen only while their area is really in sight: in the open overlay (the tab of the hints
+    /// where there are tabs) or in the window of their own. Where the part is switched off no number can stand for
+    /// them, so they count as seen.
     fn see_hints(
         &mut self,
         tabs: bool,
@@ -3620,10 +3684,114 @@ impl OverlayApp {
         open: bool,
     ) {
         use versekit_core::overlay_tabs::Pane;
-        let marked = tabs && inside.contains(&Pane::Logs);
-        if !marked || (tab == Pane::Logs && open) {
+        let seen = if inside.contains(&Pane::Logs) {
+            open && (!tabs || tab == Pane::Logs)
+        } else if self.pane_windows.iter().any(|window| window.pane() == Pane::Logs) {
+            !self.waits_hidden() && !self.closed
+        } else {
+            true
+        };
+        if seen {
             self.rows.mark_seen();
         }
+    }
+
+    /// Takes over what the list of the own reports says, read from the data folder at most every few seconds (the
+    /// main window asks the relay and writes it, the overlay never asks and never writes the list). One row among the
+    /// hints for the unread answers, told once per answer also across starts; one for each report that is done, which
+    /// stands until the report was opened and counts as new once per closing. The unread reports count as new until
+    /// they are read. The answer itself is never read into the overlay.
+    fn sync_reports(&mut self, ctx: &egui::Context) {
+        use versekit_core::my_reports::{HINT_KEYS, List};
+        if self.reports.looked.is_some_and(|at| at.elapsed() < REPORTS_READ_EVERY) {
+            return;
+        }
+        self.reports.looked = Some(Instant::now());
+        ctx.request_repaint_after(REPORTS_READ_EVERY);
+        let on = self.settings.sections.contains(Section::Reports);
+        let Some(paths) = &self.paths else { return };
+        let list = if on {
+            let target = versekit_core::report_send::Target::from_host(&paths.host);
+            // An unreadable list leaves what was shown.
+            let Some(list) = List::load(paths, &target) else { return };
+            list
+        } else {
+            List::default()
+        };
+        let unread: Vec<_> = list.entries.iter().filter(|e| e.unread() && !e.gone).collect();
+        // Read once: the setting is written by another thread and may not be there yet at the next look.
+        let mut told =
+            self.reports.told.take().unwrap_or_else(|| told_of(&paths.setting(keys::REPORTS_TOLD).unwrap_or_default()));
+        let said = told_text(&told);
+        let new = unread.iter().any(|e| told.get(&e.number).is_none_or(|&(answers, _)| answers < e.answers));
+        let shown = (!unread.is_empty()).then(|| (unread.len(), unread[0].title.clone()));
+        // The row stands as long as an answer is unread, also after a new start: the number on the tab always has
+        // something to open. A new answer puts it on top again.
+        if shown.is_none() || new || self.reports.row != shown {
+            if self.reports.row.take().is_some() || shown.is_none() {
+                self.rows.remove_hints(
+                    |text| matches!(text, Message::Phrase(p) if HINT_KEYS[..2].contains(&p.key.as_str())),
+                );
+            }
+            if let Some((count, title)) = &shown {
+                let text = match count {
+                    1 => Phrase::new(HINT_KEYS[0]).with("0", title.clone()),
+                    _ => Phrase::new(HINT_KEYS[1]).with("0", *count as i64),
+                };
+                self.rows.push_quiet(Row::Hint { text: text.into(), contract: None }, self.settings.rows);
+                self.reports.row = shown.clone();
+            }
+        }
+        self.rows.set_standing(unread.len());
+        self.reports.unread = unread.len();
+        if !on {
+            self.rows.remove_hints(|text| matches!(text, Message::Phrase(p) if HINT_KEYS.contains(&p.key.as_str())));
+            self.reports.done.clear();
+            return;
+        }
+        let done: std::collections::BTreeSet<String> =
+            list.entries.iter().filter(|e| e.end_unseen()).map(|e| e.number.clone()).collect();
+        // A row goes for its own report only: it carries the number beside the title.
+        for number in self.reports.done.difference(&done) {
+            let its = ("number".to_string(), versekit_core::language::Arg::from(number.as_str()));
+            self.rows.remove_hints(
+                |text| matches!(text, Message::Phrase(p) if p.key == HINT_KEYS[2] && p.args.contains(&its)),
+            );
+        }
+        for entry in list.entries.iter().filter(|e| e.end_unseen() && !self.reports.done.contains(&e.number)) {
+            let text = Phrase::new(HINT_KEYS[2]).with("0", entry.title.clone()).with("number", entry.number.as_str());
+            let row = Row::Hint { text: text.into(), contract: None };
+            if told.get(&entry.number).is_some_and(|&(_, closed)| closed) {
+                self.rows.push_quiet(row, self.settings.rows);
+            } else {
+                self.rows.push(row, self.settings.rows);
+            }
+        }
+        self.reports.done = done;
+        // Only what stands in the list is kept, so the setting stays as small as the list.
+        told.retain(|number, _| list.entries.iter().any(|e| &e.number == number));
+        for entry in &list.entries {
+            // A report opened again is noted as such: its next closing is news.
+            if entry.answers > 0 || entry.closed || told.contains_key(&entry.number) {
+                told.insert(entry.number.clone(), (entry.answers, entry.closed));
+            }
+        }
+        let now = told_text(&told);
+        self.reports.told = Some(told);
+        if now != said {
+            self.store(keys::REPORTS_TOLD, Value::str(&now));
+        }
+    }
+
+    /// The line above the tabs while an answer is unread and the player has not taken it away.
+    fn report_line(&self) -> Option<String> {
+        let on = self.settings.sections.contains(Section::Reports);
+        let key = match self.reports.unread {
+            0 => return None,
+            1 => "ov_meldung_zeile",
+            _ => "ov_meldung_zeile_viele",
+        };
+        (on && !self.reports.line_hidden).then(|| language::t(key))
     }
 
     /// Keeps the hint row about the telemetry switch of the game in step with the state: while the game runs and its
@@ -4109,6 +4277,7 @@ impl OverlayApp {
             notice_hint: None,
             notice_told: Vec::new(),
             bank_round: None,
+            reports: Reports::default(),
             main_alive: || window_signal::find(Role::Main).is_some(),
             main_looked: None,
             update: p.args.update.clone(),
@@ -4414,6 +4583,7 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     | Signal::OpenStockScan
                     | Signal::OpenBank
                     | Signal::OpenSignature
+                    | Signal::OpenReports
                     | Signal::DemandWanted => return,
                 };
                 flag.store(true, Ordering::Relaxed);
@@ -4923,6 +5093,174 @@ fn link_hint_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An unread answer to an own report: one row among the hints, told once also across starts, counted until it is
+    /// read, the line above the tabs until it is read or crossed out. A report that is done says so once. With the
+    /// switch off there is nothing, and the text of the list never stands in the overlay.
+    #[test]
+    fn an_unread_answer_stands_in_the_overlay_until_it_is_read() {
+        use versekit_core::my_reports::{Entry, List};
+        let root = scratch("meldungen");
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).expect("folder");
+        let (root, data) = (root.to_string_lossy().into_owned(), data.to_string_lossy().into_owned());
+        let vars = [(versekit_core::envvars::ENV_HOME, data.as_str()), ("HOME", root.as_str())];
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &vars, &root).with_drives(&[]);
+        let target = versekit_core::report_send::Target::from_host(&host);
+        let entry = |number: &str, title: &str, answers: u64, seen: u64, closed: bool| Entry {
+            number: number.into(),
+            secret: "s".into(),
+            title: title.into(),
+            text: "Wortlaut".into(),
+            sent: true,
+            answers,
+            seen,
+            closed,
+            ..Entry::default()
+        };
+        let write = |entries: Vec<Entry>| {
+            let paths = Paths::new(host.clone());
+            let mut list = List::load(&paths, &target).expect("list");
+            list.entries = entries;
+            list.save(&paths).expect("saved");
+        };
+        let start = || {
+            // The bench has no thread for the files: the settings are written in the frame.
+            let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
+            let mut bench = bench(args, false, Some(Paths::new(host.clone())));
+            bench.app.rows.clear();
+            bench
+        };
+        let look = |bench: &mut Bench| {
+            bench.app.reports.looked = None;
+            bench.app.sync_reports(&egui::Context::default());
+        };
+        let said = |bench: &Bench| -> Vec<String> {
+            bench
+                .app
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Hint { text, .. } => Some(text.render()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // What a next start reads.
+        let written = |what: &str| {
+            let told = Paths::new(host.clone()).setting(keys::REPORTS_TOLD).unwrap_or_default();
+            assert!(told.contains(what), "{what} not written: {told}");
+        };
+        write(vec![entry("VK-1", "Karte leer", 1, 0, false)]);
+        let mut first = start();
+        look(&mut first);
+        look(&mut first);
+        assert_eq!(said(&first).len(), 1, "one row: {:?}", said(&first));
+        assert!(said(&first)[0].contains("Karte leer"), "{:?}", said(&first));
+        assert!(!said(&first)[0].contains("Wortlaut"), "only the title");
+        assert_eq!(first.app.rows.unseen(), 1);
+        first.app.rows.mark_seen();
+        assert_eq!(first.app.rows.unseen(), 1, "new until the report is read");
+        assert!(first.app.report_line().is_some());
+        first.app.reports.line_hidden = true;
+        assert!(first.app.report_line().is_none(), "crossed out");
+
+        written("VK-1:1:0");
+        let mut second = start();
+        look(&mut second);
+        assert_eq!(said(&second).len(), 1, "after a start the row stands again: {:?}", said(&second));
+        assert_eq!(second.app.rows.unseen(), 1, "but still unread");
+        second.app.rows.clear();
+        assert_eq!(said(&second).len(), 1, "the eraser leaves it");
+        for i in 0..40 {
+            let text = Message::Plain(format!("Hinweis {i}"));
+            second.app.rows.push(Row::Hint { text, contract: None }, 3);
+        }
+        assert!(said(&second).iter().any(|s| s.contains("Karte leer")), "the row limit too: {:?}", said(&second));
+        second.app.rows.clear();
+        assert!(second.app.report_line().is_some(), "and the line is back");
+
+        write(vec![entry("VK-2", "Ton fehlt", 1, 0, false), entry("VK-1", "Karte leer", 1, 0, false)]);
+        look(&mut second);
+        assert_eq!(said(&second).len(), 1, "one row for both: {:?}", said(&second));
+        assert!(said(&second)[0].contains('2'), "{:?}", said(&second));
+        assert_eq!(second.app.rows.unseen(), 2);
+
+        write(vec![entry("VK-2", "Ton fehlt", 1, 1, false), entry("VK-1", "Karte leer", 1, 1, false)]);
+        look(&mut second);
+        assert_eq!((said(&second), second.app.rows.unseen()), (Vec::new(), 0), "read: gone");
+        assert!(second.app.report_line().is_none());
+
+        write(vec![entry("VK-1", "Karte leer", 1, 1, true)]);
+        look(&mut second);
+        look(&mut second);
+        assert_eq!((said(&second).len(), second.app.rows.unseen()), (1, 1), "done, said once: {:?}", said(&second));
+        assert!(said(&second)[0].contains("Karte leer"));
+        written("VK-1:1:1");
+        let mut third = start();
+        look(&mut third);
+        assert_eq!(said(&third).len(), 1, "not looked at: it stands after a start: {:?}", said(&third));
+        assert_eq!(third.app.rows.unseen(), 0, "but is not new again");
+
+        // Two done reports with the same title: looking at one takes away its row only.
+        let looked = |number: &str| Entry { end_seen: true, ..entry(number, "Karte leer", 1, 1, true) };
+        write(vec![entry("VK-4", "Karte leer", 1, 1, true), entry("VK-1", "Karte leer", 1, 1, true)]);
+        look(&mut third);
+        assert_eq!(said(&third).len(), 2, "one each: {:?}", said(&third));
+        write(vec![entry("VK-4", "Karte leer", 1, 1, true), looked("VK-1")]);
+        look(&mut third);
+        assert_eq!(said(&third).len(), 1, "only the other one stays: {:?}", said(&third));
+        let mut fourth = start();
+        look(&mut fourth);
+        assert_eq!(said(&fourth).len(), 1, "what was looked at stays away after a start: {:?}", said(&fourth));
+
+        // Opened again: the row goes. Closed once more: it is news once.
+        write(vec![entry("VK-4", "Karte leer", 1, 1, false), looked("VK-1")]);
+        look(&mut fourth);
+        assert_eq!(said(&fourth), Vec::<String>::new(), "open again");
+        fourth.app.rows.mark_seen();
+        write(vec![entry("VK-4", "Karte leer", 1, 1, true), looked("VK-1")]);
+        look(&mut fourth);
+        look(&mut fourth);
+        assert_eq!((said(&fourth).len(), fourth.app.rows.unseen()), (1, 1), "closed again: {:?}", said(&fourth));
+        // The same for a report without any answer.
+        write(vec![entry("VK-5", "Ohne Antwort", 0, 0, true)]);
+        let mut fifth = start();
+        look(&mut fifth);
+        write(vec![entry("VK-5", "Ohne Antwort", 0, 0, false)]);
+        look(&mut fifth);
+        fifth.app.rows.mark_seen();
+        write(vec![entry("VK-5", "Ohne Antwort", 0, 0, true)]);
+        look(&mut fifth);
+        assert_eq!((said(&fifth).len(), fifth.app.rows.unseen()), (1, 1), "news again: {:?}", said(&fifth));
+
+        write(vec![entry("VK-3", "Neu", 1, 0, true)]);
+        let mut off = start();
+        off.app.settings.sections = off.app.settings.sections.with(Section::Reports, false);
+        look(&mut off);
+        assert_eq!((said(&off), off.app.rows.unseen()), (Vec::new(), 0), "switched off");
+        assert!(off.app.report_line().is_none());
+    }
+
+    /// Hints count as seen only where their area is really in sight: nothing while the overlay is folded or hidden,
+    /// with tabs or without.
+    #[test]
+    fn hints_stay_new_while_their_area_is_not_in_sight() {
+        use versekit_core::overlay_tabs::Pane;
+        let mut bench = bench(Args::default(), false, None);
+        let inside = [Pane::Blueprints, Pane::Logs];
+        for (tabs, tab, open) in [(false, Pane::Logs, false), (true, Pane::Logs, false), (true, Pane::Blueprints, true)]
+        {
+            bench.app.rows.clear();
+            bench.app.rows.push(Row::Hint { text: Message::Plain("Neu".into()), contract: None }, 9);
+            bench.app.see_hints(tabs, &inside, tab, open);
+            assert_eq!(bench.app.rows.unseen(), 1, "tabs {tabs}, {tab:?}, open {open}");
+        }
+        for tabs in [false, true] {
+            bench.app.see_hints(tabs, &inside, Pane::Logs, true);
+            assert_eq!(bench.app.rows.unseen(), 0, "in sight (tabs {tabs})");
+        }
+    }
 
     /// What the Basetool waits for the member to do stands as one hint row, counts once per code, and goes with
     /// the answer and with the main window.
@@ -6171,6 +6509,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A click on the line about an answer asks the main window for the own reports, through the frame of the
+    /// program.
+    #[test]
+    fn a_click_on_the_line_about_an_answer_asks_the_main_window_for_the_reports() {
+        use versekit_core::my_reports::{Entry, List};
+        let _screens = screen::fixed(laptop());
+        let root = scratch("meldung-klick");
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).expect("folder");
+        let (root, data) = (root.to_string_lossy().into_owned(), data.to_string_lossy().into_owned());
+        let vars = [(versekit_core::envvars::ENV_HOME, data.as_str()), ("HOME", root.as_str())];
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &vars, &root).with_drives(&[]);
+        let paths = Paths::new(host.clone());
+        let target = versekit_core::report_send::Target::from_host(&host);
+        let mut list = List::load(&paths, &target).expect("list");
+        let entry = Entry { number: "VK-1".into(), sent: true, answers: 1, title: "Karte".into(), ..Entry::default() };
+        list.entries = vec![entry];
+        list.save(&paths).expect("saved");
+        let args = Args {
+            game: true,
+            probe: Some("probe.txt".into()),
+            main_program: Some(std::path::PathBuf::from("versekit-test.exe")),
+            counter: Some("im_bildfaden".into()),
+            ..Args::default()
+        };
+        let ctx = egui::Context::default();
+        versekit_ui::install(&ctx);
+        let mut bench = bench_at(args, true, Some(paths), 2.0);
+        let app = &mut bench.app;
+        app.pointer_override = Some(Pointer { hidden: false, x: -30_000, y: -30_000 });
+        // Without a window system the info bar is drawn into this very picture and lies over the line.
+        app.settings.info_bar = false;
+        app.file_settings.info_bar = false;
+        let frame = |app: &mut OverlayApp, events: Vec<egui::Event>| {
+            let info = egui::ViewportInfo { native_pixels_per_point: Some(2.0), ..Default::default() };
+            let input = egui::RawInput {
+                viewports: std::iter::once((egui::ViewportId::ROOT, info)).collect(),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        for _ in 0..3 {
+            frame(app, Vec::new());
+        }
+        let line = language::t("ov_meldung_zeile");
+        let at = frame(app, Vec::new())
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(text) if text.galley.text() == line => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .expect("the line is drawn");
+        app.pending_page = None;
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new()] {
+            frame(app, events);
+        }
+        assert!(matches!(app.pending_page, Some((Signal::OpenReports, _))), "{:?}", app.pending_page.map(|p| p.0));
+    }
+
     /// The info bar stands over the running game at first and goes and comes with its switch; the lock of the
     /// overlay locks it too and opens it again: one switch for both windows.
     #[test]
@@ -6309,6 +6715,7 @@ mod tests {
         let goals: Vec<String> = (1..=4).map(|n| format!("Ziel {n} mit einem etwas längeren Wortlaut")).collect();
         let contract = |n: usize| ContractLine {
             bounty: None,
+            contract: None,
             title: format!("Auftrag {n}"),
             text: Message::Plain(format!("Auftrag {n}  →  Baupläne 1/3 · dir fehlt: Helm")),
             goals: goals.clone(),
@@ -7009,6 +7416,34 @@ mod tests {
         assert_eq!(open.app.vis.shown(now), Shown::Open, "with the game, as without a remembered state");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&fresh);
+    }
+
+    /// The choice clicked in the head of the contracts is kept, and one made in the settings window is taken over.
+    #[test]
+    fn what_stands_behind_a_contract_is_kept_and_read_again() {
+        use versekit_core::live_contracts::Behind;
+        let root = scratch("hinter-dem-auftrag");
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy()).with_drives(&[]);
+        let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
+        let settings_window = Paths::new(paths.host.clone());
+        let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
+        let mut run = bench(args, true, Some(paths));
+        let ctx = egui::Context::default();
+        let saved = || settings_window.setting(keys::BEHIND_CONTRACT);
+        assert_eq!(run.app.settings.contract_behind, Behind::Blueprints);
+        run.app.choose_behind(Behind::Objective);
+        assert_eq!(run.app.settings.contract_behind, Behind::Objective);
+        let end = Instant::now() + Duration::from_secs(10);
+        while saved().is_none() && Instant::now() < end {
+            std::thread::yield_now();
+        }
+        assert_eq!(saved().as_deref(), Some("ziel"));
+        assert!(settings_window.set_setting(keys::BEHIND_CONTRACT, Value::str("bauplaene")));
+        run.app.settings_told.store(true, Ordering::Relaxed);
+        run.app.refresh_settings(&ctx);
+        assert_eq!(run.app.settings.contract_behind, Behind::Blueprints);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Switched off and on again in the settings: the line is back without a restart, with nought

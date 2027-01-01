@@ -213,6 +213,7 @@ pub fn item(entry: &Map<String, Value>, pools: Option<&Map<String, Value>>) -> I
         grade: whole(entry, "grade"),
         manufacturer: string(entry, "manufacturer"),
         manufacturer_record: None,
+        described_manufacturer: None,
         weapon: has_weapon.then(|| weapon(entry)),
         stats,
         beams: list(entry.get("beams"))
@@ -323,7 +324,9 @@ fn slot(entry: &Map<String, Value>) -> Slot {
             }
         })
         .collect();
-    Slot { name: string(entry, "name").unwrap_or_default(), options, modifiers: modifiers(entry.get("modifiers")) }
+    let name = string(entry, "name").unwrap_or_default();
+    // scmdb does not give the recipe tree.
+    Slot { name, options, modifiers: modifiers(entry.get("modifiers")), positions: Vec::new() }
 }
 
 /// One recipe of the recipe file, as scmdb gives it: the product is the one
@@ -336,6 +339,7 @@ pub fn recipe(entry: &Map<String, Value>) -> Recipe {
         product_missing: false,
         kind: string(entry, "type").unwrap_or_default(),
         subtype: string(entry, "subtype").unwrap_or_default(),
+        manufacturer: string(entry, "manufacturer"),
         tiers: list(entry.get("tiers"))
             .iter()
             .filter_map(Value::as_object)
@@ -390,6 +394,8 @@ pub fn values(build: Option<&str>, blueprints: &Value, items_file: &Value) -> Ga
                 source: "scmdb".into(),
             });
             recipe.product = Some(meant);
+            // The maker at the blueprint belongs to the product replaced.
+            recipe.manufacturer = None;
         }
         recipes.push(recipe);
     }
@@ -442,6 +448,18 @@ mod tests {
         assert_eq!(weapon.ammo.as_ref().unwrap().range(), Some(2000.0));
         assert_eq!(weapon.ammo.as_ref().unwrap().damage.unwrap().total(), 10.0);
         assert_eq!(item.stat(Stat::Health), Some(5.0));
+    }
+
+    #[test]
+    fn the_maker_at_a_blueprint_is_read_but_not_for_a_replaced_product() {
+        let blueprints = serde_json::json!({"blueprints": [
+            {"guid": "B1", "tag": "BP_A", "productEntityClass": "helmet", "manufacturer": "Caldera", "tiers": []},
+            {"guid": "B2", "tag": "BP_B", "productEntityClass": "wrong", "manufacturer": "Caldera",
+             "cigDataError": true, "suggestedProductEntityClass": "helmet", "tiers": []}]});
+        let kept = serde_json::json!({"helmet": {"entityClass": "helmet", "itemType": "armor"}});
+        let makers: Vec<Option<String>> =
+            values(None, &blueprints, &kept).recipes.into_iter().map(|recipe| recipe.manufacturer).collect();
+        assert_eq!(makers, [Some("Caldera".to_string()), None]);
     }
 
     #[test]

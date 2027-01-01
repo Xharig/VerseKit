@@ -39,7 +39,7 @@ pub(super) const KOFI_URL: &str = "https://ko-fi.com/xharig";
 
 /// The pages of the settings that became a card or a part of another page: (old page, text key of the title of that
 /// card or the heading of that part).
-pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
+pub(super) const MOVED_SETTINGS: [(&str, &str); 11] = [
     ("hf_darstellung", "hf_darstellung"),
     ("hf_spielwerte", "s_sw_im_overlay"),
     ("hf_tastenkuerzel", "s_ov_gruppe_kuerzel"),
@@ -49,8 +49,9 @@ pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
     ("hf_startprogramme", "s_pg_kopf"),
     ("hf_sichern", "s_si_sicherung"),
     ("hf_module", "hf_module"),
-    // The Basetool and the orgs have a tab of their own on the page Verbindungen: their first card.
+    // On the page Verbindungen: the first card of each connection.
     ("k_basetool_verbindung", "s_btv_verbindung"),
+    ("s_kw_seite", "s_kw_verbindung"),
     ("s_os_seite", "s_os_neu"),
 ];
 
@@ -63,11 +64,12 @@ pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
 /// "Kaufen & Verkaufen", which keeps its key). The pages of the statistics are tabs of the page "Statistik" (the
 /// former overview, which keeps its key). The pages of the settings that became cards or parts of another page of
 /// the settings lead there ([`MOVED_SETTINGS`] says which card is framed).
-const REMOVED_PAGES: [(&str, &str); 34] = [
+const REMOVED_PAGES: [(&str, &str); 35] = [
     // Parts that have a tab of their own but never were a page: their key opens the page at that tab.
     ("s_reiter_streamdeck", "hf_streamdeck"),
     ("s_reiter_touchportal", "hf_streamdeck"),
     ("s_dienste", "hf_verbindungen"),
+    ("s_kw_seite", "hf_verbindungen"),
     (super::SHOWING_PART, "hf_overlay"),
     (super::INFO_BAR_PART, "hf_overlay"),
     ("hf_darstellung", "hf_allgemein"),
@@ -241,8 +243,11 @@ impl SamplePage {
             self.show_view_of(old);
             if let Some((_, card)) = MOVED_SETTINGS.iter().find(|(page, _)| page == old) {
                 // The card or the part the old page became is framed and scrolled into view, unless the jump frames a
-                // row of it already.
-                if self.highlight.is_none() {
+                // row of it already. The frame of an earlier jump does not keep the page from moving.
+                let row = self.highlight.as_ref().is_some_and(|(text, since)| {
+                    now - since < 1.0 && !MOVED_SETTINGS.iter().any(|(_, card)| t(card) == *text)
+                });
+                if !row {
                     self.highlight = Some((t(card), now));
                 }
             } else if *old == "hf_shader" {
@@ -781,7 +786,13 @@ pub(in crate::sample) mod tests {
     }
 
     impl Bench {
-        pub(in crate::sample) fn new(page: SamplePage) -> Bench {
+        pub(in crate::sample) fn new(mut page: SamplePage) -> Bench {
+            // A window of the sample has no data of its own: a catalog build it saw would be the one of another test
+            // of this process, and its strip would move the page under a click.
+            if page.store.is_none() {
+                page.catalog_watch.hold();
+                page.blueprints.hold_build_progress();
+            }
             let ctx = egui::Context::default();
             crate::install(&ctx);
             Bench {
@@ -3121,6 +3132,7 @@ pub(in crate::sample) mod tests {
                         "s_ov_zeige_werkbank",
                         "s_ov_zeige_update",
                         "s_ov_zeige_schutzzone",
+                        "s_ov_zeige_meldungen",
                         "s_ov_auftraege_max",
                         "s_ov_zeige_kontostand",
                         "s_ov_zeige_heute_verdient",

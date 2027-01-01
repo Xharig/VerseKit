@@ -29,7 +29,7 @@ use versekit_core::language::{self, Lang};
 use versekit_core::streamdeck::{self, Action};
 
 use crate::paint;
-use crate::plugin::{PROFILE_DEVICES, PROFILE_EDITION, profile_base, profile_name, shipped_profile};
+use crate::plugin::{PROFILE_DEVICES, PROFILE_EDITION, edition_for, profile_name, shipped_profile};
 use crate::render::{Look, Tone, list_symbol};
 
 /// The licence of Lato, whose letters the key pictures carry.
@@ -77,22 +77,22 @@ pub fn version() -> String {
     format!("{}.{}", numbers_of(env!("CARGO_PKG_VERSION")), env!("VERSEKIT_PLUGIN_BUILD"))
 }
 
-/// A profile file of an edition (see [`PROFILE_EDITION`]): its name without extension, the kind of device and the
-/// language.
-fn profile_of(name: &str, edition: u32) -> Option<(u64, Lang)> {
+/// What the name (without extension) of a profile file of an edition says (see [`PROFILE_EDITION`]): the kind of
+/// device, the profile without the language, and the language.
+pub fn profile_of(name: &str, edition: u32) -> Option<(u64, &'static str, Lang)> {
     PROFILE_DEVICES.iter().find_map(|(kind, base, _)| {
         [Lang::De, Lang::En]
             .into_iter()
             .find(|lang| name == shipped_profile(base, *lang, edition))
-            .map(|lang| (*kind, lang))
+            .map(|lang| (*kind, *base, lang))
     })
 }
 
 /// The name a source profile (`streamdeck-plugin/profiles`, always named as the first edition) has in the package of
 /// an edition; `None` for a file that is no profile of a known device.
 pub fn packed_profile(source: &str, edition: u32) -> Option<String> {
-    let (kind, lang) = profile_of(source, 1)?;
-    Some(shipped_profile(profile_base(kind)?, lang, edition))
+    let (_, base, lang) = profile_of(source, 1)?;
+    Some(shipped_profile(base, lang, edition))
 }
 
 /// The device model written in a profile file (`Device.Model` of the manifest at the top of the archive).
@@ -224,7 +224,7 @@ pub fn with_edition(file: &[u8], edition: u32) -> std::io::Result<Vec<u8>> {
 
 /// Why a source profile file (named as the first edition) may not be shipped; `None` when it may.
 pub fn profile_problem(name: &str, file: &[u8]) -> Option<String> {
-    let Some((kind, _)) = profile_of(name, 1) else { return Some(format!("{name}: no known kind of device")) };
+    let Some((kind, ..)) = profile_of(name, 1) else { return Some(format!("{name}: no known kind of device")) };
     let wanted = PROFILE_DEVICES.iter().find(|(k, _, _)| *k == kind).and_then(|(_, _, model)| *model);
     let found = profile_model(file);
     match (wanted, found) {
@@ -290,7 +290,7 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
     let profiles: Vec<Value> = profiles
         .iter()
         .filter_map(|name| {
-            let (kind, _) = profile_of(name, edition)?;
+            let (kind, ..) = profile_of(name, edition)?;
             Some(json!({
                 "Name": profile_name(name),
                 "DeviceType": kind,
@@ -468,8 +468,8 @@ pub fn write(target: &Path) -> std::io::Result<PathBuf> {
                 // The edition goes into the name the manifest and the switches use (see PROFILE_EDITION).
                 let packed = packed_profile(stem, PROFILE_EDITION)
                     .ok_or_else(|| std::io::Error::other(format!("{stem}: no name")))?;
-                let marked = with_edition(&with_own_uuids(&bytes)?, PROFILE_EDITION)?;
                 let base = stem.rsplit_once('-').map_or(stem, |(base, _)| base);
+                let marked = with_edition(&with_own_uuids(&bytes)?, edition_for(base, PROFILE_EDITION))?;
                 profiles.push((packed, with_shipped_title(&marked, base)?));
             }
         }
@@ -504,27 +504,43 @@ mod tests {
     /// new name, that is with a new edition.
     #[test]
     fn a_changed_profile_has_a_new_edition() {
-        const SHIPPED: (u32, &str) = (11, "663af08f4e2bd57bd233d0c2e42e82095bb97ac40bd8e75035ccd7164cf09182");
+        // Per profile: its edition, the start of the SHA-256 over its German and its English file, and the same of
+        // the content it had in edition 11.
+        const SHIPPED: [(&str, u32, &str, &str); 14] = [
+            ("MK2", 13, "480dd455b04fcd73", "a65e36bbc9f001b0"),
+            ("Mini", 13, "492efc5f3ce0edfd", "e9dac6dd1944fc29"),
+            ("Mobile", 13, "e93da1e1c73145f7", "a89c8e9138c58042"),
+            ("Mobile3x2", 13, "11af085f51e9b87c", "542fb9a244f926c0"),
+            ("Mobile3x4", 13, "5ef6100530168490", "ed13c7e10fe7816d"),
+            ("Mobile5x3", 13, "07b80efc7cbf20de", "eb1de3cadb664fc0"),
+            ("Neo", 11, "c8b697515aae1520", "c8b697515aae1520"),
+            ("Plus", 11, "5ad384368b24d606", "5ad384368b24d606"),
+            ("PlusXL", 11, "e8db722b9facfe04", "e8db722b9facfe04"),
+            ("Virtual3x2", 13, "72bbfbc2bb82891b", "e1f542bea8f6c6ec"),
+            ("Virtual3x4", 13, "976160e7ef82ae79", "2960d73c7e39aa29"),
+            ("Virtual5x3", 13, "27a0cefc3ae83d43", "19c6dbc2e1ef474f"),
+            ("Virtual8x4", 13, "3e1cecf641440773", "eb650996fd4f8db0"),
+            ("XL", 13, "383be7ffeeba3a80", "06474e922b50ec0f"),
+        ];
         let folder = repository().join("streamdeck-plugin").join("profiles");
-        let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
-            .expect("profiles")
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|e| e == "streamDeckProfile"))
-            .collect();
-        files.sort();
-        let mut all = ring::digest::Context::new(&ring::digest::SHA256);
-        for file in files {
-            all.update(file.file_name().expect("name").to_string_lossy().as_bytes());
-            all.update(&[0]);
-            all.update(&std::fs::read(&file).expect("profile"));
+        let files = std::fs::read_dir(&folder).expect("profiles").flatten();
+        let count = files.filter(|e| e.path().extension().is_some_and(|x| x == "streamDeckProfile")).count();
+        assert_eq!(count, 2 * SHIPPED.len(), "every profile stands in the table");
+        for (name, edition, now, before) in SHIPPED {
+            let base = format!("VerseKit-StreamDeck-{name}");
+            let mut all = ring::digest::Context::new(&ring::digest::SHA256);
+            for lang in ["DE", "EN"] {
+                let file = folder.join(format!("{base}-{lang}.streamDeckProfile"));
+                all.update(&std::fs::read(file).expect("profile"));
+            }
+            let found: String = all.finish().as_ref().iter().take(8).map(|b| format!("{b:02x}")).collect();
+            assert_eq!(
+                (edition_for(&base, PROFILE_EDITION), found.as_str()),
+                (edition, now),
+                "{name}: a changed profile gets the newest edition in edition_for and its new row here"
+            );
+            assert_eq!(found == before, edition == 11, "{name}: another edition goes with other content");
         }
-        let found: String = all.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(
-            (PROFILE_EDITION, found.as_str()),
-            SHIPPED,
-            "a shipped profile changed: raise PROFILE_EDITION and write the new pair here"
-        );
     }
 
     /// The Stream Deck program shows the state picture of an action under its dial. The picture is one for every
@@ -822,11 +838,15 @@ mod tests {
                 }
             }
         }
-        // Edition 6 is shipped (the new layout of all devices): the package names carry it.
+        // A profile that changed carries the newest edition in its name, every other the one it last changed in.
         assert_eq!(
-            packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(),
-            Some("VerseKit-StreamDeck-MK2-DE-11")
+            packed_profile("VerseKit-StreamDeck-Neo-DE", PROFILE_EDITION).as_deref(),
+            Some("VerseKit-StreamDeck-Neo-DE-11")
         );
+        let changed = packed_profile("VerseKit-StreamDeck-XL-DE", PROFILE_EDITION);
+        assert_eq!(changed.as_deref(), Some("VerseKit-StreamDeck-XL-DE-13"));
+        let small = packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION);
+        assert_eq!(small.as_deref(), Some("VerseKit-StreamDeck-MK2-DE-13"));
         assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-3", 3), None, "sources are named as the first edition");
     }
 
@@ -1097,10 +1117,12 @@ mod tests {
         );
     }
 
-    /// Every profile installed is named after the version of this build, and the manifest watches the game.
+    /// Every profile installed is named after the version of this build, without a pre-release part, and the
+    /// manifest watches the game.
     #[test]
     fn a_shipped_profile_is_named_after_the_version() {
-        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!((numbers_of("5.15.0"), numbers_of("5.15.0-rc1")), ("5.15.0", "5.15.0"));
+        let version = numbers_of(env!("CARGO_PKG_VERSION"));
         assert_eq!(shipped_title("VerseKit-StreamDeck-PlusXL"), format!("VerseKit {version} · + XL"));
         assert_eq!(shipped_title("VerseKit-StreamDeck-Mobile"), format!("VerseKit {version} · Mobile"));
         for (name, source) in shipped() {

@@ -1,0 +1,50 @@
+# Cloudflare Worker: the TEST receiver of the VerseKit error reports. Its own name and so its own storage; the real
+# receiver (wrangler.toml) stays untouched. `einrichten.mjs` sets it up.
+name = "versekit-bericht-test"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+[vars]
+# Public text goes to a private test repository here, never to Xharig/VerseKit.
+OPEN_REPO = "Xharig/VerseKit-Testbau"
+INTERN_REPO = "Xharig/VerseKit-Berichte"
+OWNER = "Xharig"
+# `einrichten.mjs` writes these. They are no secrets.
+OPEN_APP_ID = "6480606"
+INTERN_APP_ID = "6480639"
+OPEN_APP_SLUG = "versekit-meldungen"
+INTERN_APP_SLUG = "versekit-berichte-intern"
+# Answers `GET /v2/check`, only here.
+CHECK = "ein"
+# Every issue of this receiver carries it.
+EXTRA_LABEL = "Testempfänger"
+OPEN_PER_HOUR = "10"
+OPEN_PER_DAY = "40"
+INTERN_PER_DAY = "200"
+REPLY_PER_REPORT = "10"
+REPLY_PER_DAY = "60"
+# Higher here: the measurement sends three at once from one sender (2 on the real one).
+UPLOADS_PER_SENDER = "4"
+# Higher here too: a second measurement on the same day is not turned away (10 on the real one).
+SENDER_PER_DAY = "50"
+
+[[durable_objects.bindings]]
+name = "DESK"
+class_name = "ReportDesk"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReportDesk"]
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "2001"
+simple = { limit = 3, period = 60 }
+
+[[ratelimits]]
+name = "LIMIT_STATUS"
+namespace_id = "2002"
+simple = { limit = 10, period = 60 }

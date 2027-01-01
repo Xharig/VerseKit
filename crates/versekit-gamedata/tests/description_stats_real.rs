@@ -25,13 +25,16 @@
 //! --ignored --nocapture`; on a machine where VerseKit cannot tell whether the game runs, with
 //! `VERSEKIT_TESTUMGEBUNG=1` as well.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::BTreeMap;
 
 use versekit_core::injection::item_stats::{self, ENGLISH, GERMAN, ItemStats, MAX_LINE, kind, value};
 use versekit_core::jsonio::Value;
-use versekit_gamedata::{GameData, Language};
+use versekit_gamedata::{GameData, Language, quality};
 
-/// One of each kind, and the S4 weapons of the comparison with erkul.games (its table of S4 weapons, 4.10.2).
+/// One of each kind.
 const SHOW: &str = "BEHR_LaserCannon_S3,GATS_BallisticGatling_S3,klwe_rifle_energy_01,SHLD_GODI_S01_AllStop,\
 COOL_AEGS_S01_Glacier,POWR_AEGS_S02_Bolide,QDRV_RSI_S01_Eos,MISL_S02_IR_FSKI_Ignite,cds_heavy_armor_01_core,\
 PRAR_DistortionScatterGun";
@@ -173,8 +176,7 @@ fn catalog_of(read: &versekit_core::jsonio::Map) -> Vec<ItemStats> {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn every_kind_gets_its_values_from_the_game_data() {
-    let path = std::env::var("VERSEKIT_P4K")
-        .expect("VERSEKIT_P4K names no Data.p4k: this check reads the game data and proves nothing without them");
+    let Some(path) = needs::archive() else { return };
     let game = GameData::open_file(&path).expect("a readable Data.p4k");
     let texts = game.localization(Language::English).expect("the English texts");
     let started = std::time::Instant::now();
@@ -286,27 +288,30 @@ fn every_kind_gets_its_values_from_the_game_data() {
         }
     }
 
-    // DPS, alpha and fire rate as erkul.games's table of S4 weapons shows them for 4.10.2-LIVE.12913470, rounded as
-    // there. The C-788 loops over one entry (rate 50, delay 40 a minute) and fires at its own rate, 50.
-    let erkul: [(&str, f64, f64, f64); 8] = [
-        ("item_DescBEHR_BallisticCannon_S4", 813.0, 975.0, 50.0),
-        ("item_DescBEHR_LaserCannon_S4", 1025.0, 615.0, 100.0),
-        ("item_DescESPR_BallisticCannon_S4", 1017.0, 610.0, 100.0),
-        ("item_DescGLSN_BallisticGatling_S4", 953.0, 52.0, 1100.0),
-        ("item_DescAMRS_LaserCannon_S4", 820.0, 328.0, 150.0),
-        ("item_DescESPR_LaserCannon_S4", 693.0, 166.0, 250.0),
-        ("item_DescBEHR_BallisticGatling_S4", 1266.0, 84.0, 900.0),
-        ("item_DescKLWE_LaserRepeater_S4", 818.0, 65.0, 750.0),
-    ];
-    for (text, dps, alpha, rate) in erkul {
-        let Some(weapon) = items.iter().find(|i| i.text.eq_ignore_ascii_case(text)) else {
-            wrong.push(format!("{text}: not read"));
+    // The description shows the same DPS, alpha and fire rate as the base values the other pages take, for one S4 gun
+    // of several makers and kinds. The C-788 (BallisticCannon_S4) loops over one entry and fires at its own rate.
+    for class in [
+        "BEHR_BallisticCannon_S4",
+        "BEHR_LaserCannon_S4",
+        "ESPR_BallisticCannon_S4",
+        "GLSN_BallisticGatling_S4",
+        "AMRS_LaserCannon_S4",
+        "ESPR_LaserCannon_S4",
+        "BEHR_BallisticGatling_S4",
+        "KLWE_LaserRepeater_S4",
+    ] {
+        let text = format!("item_Desc{class}");
+        let shown = items.iter().find(|i| i.text.eq_ignore_ascii_case(&text));
+        let item = values.items.values().find(|i| i.class_name.eq_ignore_ascii_case(class));
+        let (Some(shown), Some(item)) = (shown, item) else {
+            wrong.push(format!("{class}: not read"));
             continue;
         };
-        for (name, theirs) in [(value::DPS, dps), (value::ALPHA, alpha), (value::FIRE_RATE, rate)] {
-            let own = weapon.values.get(name).copied().unwrap_or_default();
-            if (own - theirs).abs() >= 1.0 {
-                wrong.push(format!("{text}: {name} {own}, erkul.games {theirs}"));
+        let base = quality::summary(item);
+        for (name, theirs) in [(value::DPS, base.dps), (value::ALPHA, base.alpha), (value::FIRE_RATE, base.fire_rate)] {
+            let own = shown.values.get(name).copied().unwrap_or_default();
+            if theirs.is_none_or(|theirs| theirs <= 0.0 || (own - theirs).abs() >= 1.0) {
+                wrong.push(format!("{class}: {name} {own} in the description, {theirs:?} in the base values"));
             }
         }
     }

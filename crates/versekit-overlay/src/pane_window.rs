@@ -42,6 +42,8 @@ pub struct Step {
     pub put_back: bool,
     /// A preset of the dashboard was chosen in the window.
     pub preset: Option<usize>,
+    /// A row about an own report was clicked in the window of the hints.
+    pub open_reports: bool,
 }
 
 /// What the window holds while a drag runs.
@@ -153,6 +155,7 @@ impl PaneWindow {
         });
         out.put_back = drawn.put_back;
         out.preset = drawn.preset;
+        out.open_reports = drawn.open_reports;
         if let Some(p) = pointer {
             match drawn.drag {
                 Some(Drag::Move) if movable => self.hold = Some(Hold::Move(p.x - shown.x, p.y - shown.y)),

@@ -25,7 +25,7 @@ use versekit_core::shops::{ITEM_TRAITS_FORMAT, ItemTraits};
 
 use crate::catalog::{class_line, described, starts_with_ignore_case};
 use crate::corrections::CatalogFixes;
-use crate::fields::{Trees, component, integer, locale_key, structure};
+use crate::fields::{Trees, class_name, component, integer, locale_key, structure};
 use crate::{Error, Localization};
 
 /// The record path prefix of the items.
@@ -62,13 +62,25 @@ pub fn from_dataforge(
         let description =
             locale_key(structure(definition, "Localization"), "Description").and_then(|key| texts.english(key));
         let id = tree.guid().to_string().to_ascii_lowercase();
-        let maker = trees.follow(definition, "Manufacturer").and_then(|maker| {
+        let maker = trees.follow(definition, "Manufacturer").map(|maker| {
             let record = maker.guid().to_string();
             let key = locale_key(structure(Some(maker.root()), "Localization"), "Name");
             let name = key.and_then(|key| texts.english(key));
             let shown = name.clone().unwrap_or_default();
-            fixes.maker(&id, Some(&record), &shown).map(str::to_string).or(name)
+            let meant = fixes.maker(&id, Some(&record), &shown).map(str::to_string);
+            (meant, name, class_name(&maker).to_string())
         });
+        let stated = description.as_deref().and_then(|d| described(d, "Manufacturer"));
+        let maker = match maker {
+            Some((Some(meant), ..)) => Some(meant),
+            Some((None, name, code)) => {
+                // A record without a name has only its code: no maker to show unless the description names one.
+                let named = name.is_some() || crate::makers::shown(None, stated.as_deref()).is_some();
+                let record = crate::makers::record_name(name.as_deref(), &code);
+                crate::makers::shown(Some(&record), stated.as_deref()).filter(|_| named)
+            }
+            None => crate::makers::shown(None, stated.as_deref()),
+        };
         let traits = ItemTraits {
             size: integer(definition, "Size"),
             class: description.as_deref().and_then(class_line).unwrap_or_default(),

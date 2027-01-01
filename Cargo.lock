@@ -2455,6 +2455,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.31.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+ "memoffset",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2907,8 +2920,8 @@ dependencies = [
 
 [[package]]
 name = "p4kx-archive"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "aes",
  "cbc",
@@ -2925,8 +2938,8 @@ dependencies = [
 
 [[package]]
 name = "p4kx-assembly"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "p4kx-archive",
  "p4kx-audio",
@@ -2940,36 +2953,40 @@ dependencies = [
  "p4kx-model",
  "rayon",
  "roxmltree",
+ "schemars",
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-audio"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "lewton",
  "opus-pure",
- "p4kx-foundation",
  "rayon",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-channels"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "dirs",
  "p4kx-archive",
+ "p4kx-settings",
+ "same-file",
  "serde_json",
 ]
 
 [[package]]
 name = "p4kx-character"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "crc32c",
  "crc32fast",
@@ -2982,8 +2999,8 @@ dependencies = [
 
 [[package]]
 name = "p4kx-chunks"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "p4kx-foundation",
  "thiserror 2.0.21",
@@ -2991,17 +3008,18 @@ dependencies = [
 
 [[package]]
 name = "p4kx-cryxml"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "p4kx-foundation",
+ "roxmltree",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-dataforge"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "p4kx-foundation",
  "rayon",
@@ -3010,8 +3028,8 @@ dependencies = [
 
 [[package]]
 name = "p4kx-export"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "crc32c",
  "p4kx-assembly",
@@ -3030,10 +3048,11 @@ dependencies = [
 
 [[package]]
 name = "p4kx-extraction"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "crc32c",
+ "crc32fast",
  "p4kx-archive",
  "p4kx-audio",
  "p4kx-chunks",
@@ -3047,23 +3066,28 @@ dependencies = [
  "p4kx-model",
  "p4kx-texture",
  "rayon",
+ "same-file",
  "schemars",
  "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-foundation"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
+ "dirs",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-gfx"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "base64",
  "flate2",
@@ -3080,39 +3104,44 @@ dependencies = [
 
 [[package]]
 name = "p4kx-gltf"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "gltf-json",
  "p4kx-model",
  "p4kx-texture",
  "rayon",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-guard"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
+ "nix",
  "p4kx-channels",
+ "rustix 1.1.6",
  "same-file",
+ "serde",
  "thiserror 2.0.21",
+ "zbus",
 ]
 
 [[package]]
 name = "p4kx-localization"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p4kx-model"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "half",
  "p4kx-chunks",
@@ -3124,16 +3153,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "p4kx-settings"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
+dependencies = [
+ "p4kx-foundation",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "p4kx-testkit"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "aes",
  "assert_cmd",
  "cbc",
  "crc32c",
  "crc32fast",
- "dirs",
  "flate2",
  "gltf",
  "half",
@@ -3142,18 +3181,22 @@ dependencies = [
  "p4kx-foundation",
  "png",
  "ruzstd",
+ "same-file",
+ "serde_json",
  "sha2",
 ]
 
 [[package]]
 name = "p4kx-texture"
-version = "0.4.2"
-source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.4.2#4dc2c5de56a18dc25c6b4f9ce6f1e1bd2628ce9a"
+version = "0.5.10"
+source = "git+https://github.com/p4kx-org/p4kx.git?tag=v0.5.10#0ea61247249711bfc23f7ec2a4e38e4018d01b51"
 dependencies = [
  "flate2",
  "p4kx-foundation",
  "png",
  "rayon",
+ "schemars",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -4571,10 +4614,12 @@ version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
+ "indexmap",
  "serde_core",
  "serde_spanned",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -4607,6 +4652,12 @@ checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tracing"
@@ -4902,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-app"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "eframe",
  "egui",
@@ -4915,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-core"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "argon2",
  "base64",
@@ -4929,6 +4980,7 @@ dependencies = [
  "ring",
  "roxmltree",
  "rustls",
+ "serde",
  "serde_json",
  "ureq",
  "versekit-orgserver",
@@ -4939,17 +4991,26 @@ dependencies = [
 
 [[package]]
 name = "versekit-gamedata"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "p4kx-archive",
  "p4kx-cryxml",
  "p4kx-dataforge",
  "p4kx-export",
+ "p4kx-extraction",
  "p4kx-localization",
  "p4kx-testkit",
+ "rayon",
  "serde",
  "serde_json",
  "versekit-core",
+]
+
+[[package]]
+name = "versekit-licences"
+version = "5.15.0-rc1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -4964,7 +5025,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "eframe",
  "egui",
@@ -4981,7 +5042,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay-proto"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "eframe",
  "egui",
@@ -4992,7 +5053,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-parity"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "p4kx-dataforge",
  "regex",
@@ -5004,7 +5065,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-streamdeck"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -5018,18 +5079,19 @@ dependencies = [
 
 [[package]]
 name = "versekit-touchportal"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "base64",
  "image",
  "resvg 0.51.0",
  "serde_json",
  "versekit-core",
+ "versekit-licences",
 ]
 
 [[package]]
 name = "versekit-ui"
-version = "5.14.0"
+version = "5.15.0-rc1"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -5043,6 +5105,7 @@ dependencies = [
  "serde_json",
  "versekit-core",
  "versekit-gamedata",
+ "versekit-licences",
  "versekit-orgserver",
  "windows-sys 0.101.0",
  "winit",
@@ -6066,9 +6129,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -6125,9 +6188,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -6307,9 +6370,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -6335,9 +6398,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

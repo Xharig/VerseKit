@@ -1238,12 +1238,10 @@ mod tests {
                         _ => Phase::Told { text: told.clone(), count: 9 },
                     };
                     let lines = draw(&mut page, width);
-                    let mine: Vec<&(String, egui::Rect)> = lines
-                        .iter()
-                        .filter(|(text, rect)| {
-                            !behind.iter().any(|(t, r)| t == text && (r.min - rect.min).length() < 1.0)
-                        })
-                        .collect();
+                    let phase = std::mem::take(&mut page.backup.phase);
+                    let after = draw(&mut page, width);
+                    page.backup.phase = phase;
+                    let mine = crate::lines_over(&lines, &behind, &after);
                     let at = format!("{lang:?} Breite {width} Fenster {which}");
                     if mine.is_empty() {
                         findings.push(format!("{at}: nothing drawn"));

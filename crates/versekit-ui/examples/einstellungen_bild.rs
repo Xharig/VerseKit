@@ -35,9 +35,9 @@ use versekit_ui::sample::SamplePage;
 /// Frames a page gets to settle before it is photographed.
 const SETTLE: u32 = 16;
 
-/// The pages of the settings, in the order of the menu.
-const PAGES: [&str; 6] =
-    ["hf_allgemein", "hf_toene", "hf_overlay", "hf_streamdeck", "hf_spieldaten", "hf_verbindungen"];
+/// The pages of the settings, in the order of the menu, then the second connection of the KRT.
+const PAGES: [&str; 7] =
+    ["hf_allgemein", "hf_toene", "hf_overlay", "hf_streamdeck", "hf_spieldaten", "hf_verbindungen", "s_kw_seite"];
 
 /// One picture: the page, the window, and the name of the file.
 struct Plan {

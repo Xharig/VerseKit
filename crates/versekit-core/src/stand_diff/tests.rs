@@ -265,6 +265,29 @@ fn an_older_reader_without_shapes_does_not_make_the_fields_look_gone() {
 }
 
 #[test]
+fn what_a_later_reader_writes_differently_about_a_ship_is_no_change_of_the_patch() {
+    let ships = |reader: &str, first: Entry, second: Entry| {
+        stand_of(reader, &[("schiffe.schiffe", vec![("a", first), ("b", second)])])
+    };
+    let zero = || entry(&[("name", text("A")), ("werte.fracht", Leaf::number(0.0))]);
+    let held = || entry(&[("name", text("B")), ("werte.fracht", Leaf::Int(8)), ("shop[0]", text("B"))]);
+    let unknown = || entry(&[("name", text("A"))]);
+    let named = || {
+        entry(&[("name", text("B")), ("werte.fracht", Leaf::Int(8)), ("shop[0]", text("B")), ("shop[1]", text("B2"))])
+    };
+    let old = ships("archiv-9", zero(), held());
+    let same = compare(&old, &ships("archiv-10", unknown(), named()));
+    assert!(same.reader_changed && same.rows.is_empty(), "{:?}", same.rows);
+    // The same difference read by one reader is the patch's doing.
+    let patch = compare(&old, &ships("archiv-9", unknown(), named()));
+    assert_eq!(patch.rows.len(), 2);
+    // A cargo value that went or changed stays a change, whatever the reader.
+    let gone = entry(&[("name", text("B")), ("shop[0]", text("B"))]);
+    let cargo = compare(&old, &ships("archiv-10", zero(), gone));
+    assert_eq!(changes_of(&cargo), [("werte.fracht".to_string(), Some(Leaf::Int(8)), None, Kind::Shape)]);
+}
+
+#[test]
 fn a_struct_without_fields_that_vanishes_counts_once() {
     let forms = |structs: Vec<(&str, Entry)>| stand_of("r", &[(stands::AREA_FORMS, structs)]);
     let before = forms(vec![("Empty", entry(&[])), ("Kept", entry(&[("k", text("Int"))]))]);

@@ -24,8 +24,8 @@
 //! the containers that name it (clusters, with the starmap object each hangs below). A raw material reaches the
 //! refined good a blueprint asks for by `ResourceType.refinedVersion`, so no list of names is needed.
 //!
-//! The records come from the whole Basetool catalog of p4kx (the places of the containers need the starmap and the
-//! presets together), the link to the refined good and the English names from the game database. A preset of placed
+//! The records come from the targeted queries of p4kx for the mining locations and the placed containers (the places
+//! of the containers need the starmap and the presets together), the link to the refined good and the English names from the game database. A preset of placed
 //! containers whose every rock is mined by ship and of one composition (the rock crackers of a station) is a place
 //! too: which rocks it holds comes from the game database, where it lies from the containers of the catalog. The result is kept
 //! as `fundorte-spieldaten.json` in the data folder, once per state of the `Data.p4k`, where the mining data read it
@@ -36,6 +36,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use p4kx_dataforge::{DataForge, Guid, RecordTree, TreeBuilder, Value};
+use p4kx_export::StarmapTraversalBudget;
+use p4kx_export::mining_locations::{MiningLocationOptions, MiningLocationSnapshot};
 use serde::Deserialize;
 use versekit_core::jsonio::{self, Newline, Value as Json};
 
@@ -410,7 +412,7 @@ fn folded(object: &RawObject, objects: &HashMap<String, &RawObject>) -> Option<S
 
 /// The layout of the names of the points: [`is_current`] reads the archive again where a file has an older one, while
 /// the file stays readable ([`FORMAT`]).
-const NAMING: i64 = 3;
+const NAMING: i64 = 4;
 
 /// Whether `word` is a serial number as the starmap writes them: `#0YX-O7Z`, `BGR-560`, `BRK-127`.
 fn serial(word: &str) -> bool {
@@ -503,6 +505,220 @@ fn clusters(
             groups: groups.to_vec(),
         });
     }
+}
+
+// ------------------------------------------------------------ the mining locations of p4kx 0.5
+
+/// A number of a source row as a plain number; `None` where the row holds none. The numbers keep their stored width
+/// (`{"type": "f32", "finite": ..}`), so the one reading of the number is through the JSON the row serializes to.
+fn plain(number: Option<&p4kx_export::mining_locations::ResourceNumber>) -> Option<f64> {
+    fn of(value: &serde_json::Value) -> Option<f64> {
+        match value {
+            serde_json::Value::Number(number) => number.as_f64(),
+            serde_json::Value::String(text) => text.parse().ok(),
+            // The stored width: `{"type": "f32", "rawBits": "40c00000", "finite": 6.0}`.
+            serde_json::Value::Object(map) => {
+                let found = map.get("finite").or_else(|| map.get("value")).and_then(of)?;
+                // A 32-bit number widened to 64 bits shows its binary noise (25.700000762939453): the shortest text of
+                // the 32-bit number is the value the data states (25.7), the one the catalog JSON of 0.4.2 held.
+                if map.get("type").and_then(serde_json::Value::as_str) == Some("f32") {
+                    #[allow(clippy::cast_possible_truncation)]
+                    return (found as f32).to_string().parse().ok();
+                }
+                Some(found)
+            }
+            _ => None,
+        }
+    }
+    of(&serde_json::to_value(number?).ok()?)
+}
+
+/// A GUID as the catalog writes it, in lower case.
+fn guid_text(guid: Option<&p4kx_dataforge::Guid>) -> Option<String> {
+    guid.map(|guid| guid.to_string().to_lowercase())
+}
+
+/// The English text of each text identifier of the snapshot, public names and game texts alike.
+fn english_texts(snapshot: &MiningLocationSnapshot) -> HashMap<String, String> {
+    let code = p4kx_localization::Language::English.code();
+    let mut found = HashMap::new();
+    for name in &snapshot.public_names {
+        let (Some(id), Some(forms)) = (name.id.value(), name.translations.value().and_then(|all| all.get(code))) else {
+            continue;
+        };
+        if let Some(text) = forms.display_text.value() {
+            found.insert(id.as_str().to_string(), text.to_string());
+        }
+    }
+    for text in &snapshot.game_texts {
+        let (Some(id), Some(forms)) = (text.id.value(), text.translations.value().and_then(|all| all.get(code))) else {
+            continue;
+        };
+        if let Some(shown) = forms.display_text.value() {
+            found.insert(id.as_str().to_string(), shown.clone());
+        }
+    }
+    found
+}
+
+/// The rows of a snapshot of the mining locations and of the placed containers (`containers`, the plain rows of the
+/// loot container list) in the form [`places_of`] reads: the targeted queries of p4kx in place of the whole catalog.
+///
+/// # Errors
+///
+/// When a container row does not have the expected form.
+fn raw_from_snapshot(
+    snapshot: &MiningLocationSnapshot,
+    containers: Vec<serde_json::Value>,
+) -> Result<RawCatalog, serde_json::Error> {
+    let texts = english_texts(snapshot);
+    let text_of = |id: Option<&str>| id.and_then(|id| texts.get(id)).cloned();
+    let raw_text = |text: Option<String>| text.map(|en| RawText { en: Some(en) });
+    let link = |reference: Option<&p4kx_export::mining_locations::CatalogRecordReference>| {
+        reference.and_then(|reference| guid_text(reference.guid().value()))
+    };
+
+    let mineable_elements = snapshot
+        .mineable_elements
+        .iter()
+        .filter_map(|element| {
+            Some(RawElement {
+                guid: guid_text(element.source.guid.value())?,
+                class_name: element.source.class_name.value().cloned().unwrap_or_default(),
+                resource_type_guid: guid_text(element.resource_type_guid().as_ref()),
+            })
+        })
+        .collect();
+
+    let mineable_compositions = snapshot
+        .mineable_compositions
+        .iter()
+        .filter_map(|composition| {
+            let parts = composition
+                .parts
+                .value()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part.value())
+                .map(|part| RawPart {
+                    mineable_element_guid: link(part.mineable_element.value().map(|reference| &**reference)),
+                    min_percentage: plain(part.min_percentage.value()),
+                    max_percentage: plain(part.max_percentage.value()),
+                    probability: plain(part.probability.value()),
+                })
+                .collect();
+            Some(RawComposition {
+                guid: guid_text(composition.source.guid.value())?,
+                class_name: composition.source.class_name.value().cloned().unwrap_or_default(),
+                deposit_name: raw_text(text_of(composition.deposit_name.value().map(|text| text.as_str()))),
+                parts,
+            })
+        })
+        .collect();
+
+    let harvestable_provider_presets = snapshot
+        .harvestable_provider_presets
+        .iter()
+        .filter_map(|preset| {
+            let groups = preset
+                .groups
+                .value()
+                .into_iter()
+                .flatten()
+                .filter_map(|group| group.value())
+                .map(|group| RawGroup {
+                    group_name: group.group_name.value().cloned(),
+                    group_probability: plain(group.group_probability.value()),
+                    harvestables: group
+                        .harvestables
+                        .value()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|element| element.value())
+                        .map(|element| RawHarvestable {
+                            harvestable: Some(RawSpawn {
+                                mineable_composition_guid: link(
+                                    element
+                                        .spawn
+                                        .entity
+                                        .value()
+                                        .and_then(|entity| entity.mining_params.value())
+                                        .and_then(|params| params.composition.value())
+                                        .map(|reference| &**reference),
+                                ),
+                            }),
+                            relative_probability: plain(element.relative_probability.value()),
+                        })
+                        .collect(),
+                })
+                .collect();
+            Some(RawPreset {
+                guid: guid_text(preset.source.guid.value())?,
+                class_name: preset.source.class_name.value().cloned().unwrap_or_default(),
+                groups,
+            })
+        })
+        .collect();
+
+    let harvestable_locations = snapshot
+        .harvestable_locations
+        .iter()
+        .map(|location| RawLocation {
+            preset_guid: location.preset_guid.to_string().to_lowercase(),
+            system: location.system.clone(),
+            starmap_object_guid: guid_text(location.starmap_object_guid.as_ref()),
+        })
+        .collect();
+
+    let starmap_objects = snapshot
+        .starmap_objects
+        .iter()
+        .filter_map(|object| {
+            Some(RawObject {
+                guid: guid_text(object.source.guid.value())?,
+                class_name: object.source.class_name.value().cloned().unwrap_or_default(),
+                name: raw_text(text_of(object.name.value().map(|text| text.as_str()))),
+                kind: object.type_name.clone(),
+                parent_guid: link(object.parent.value()),
+                system: object.system.value().cloned(),
+            })
+        })
+        .collect();
+
+    // A value that is not there is left out, so that the field takes its default.
+    let loot_containers = containers
+        .into_iter()
+        .map(|mut row| {
+            if let serde_json::Value::Object(map) = &mut row {
+                map.retain(|_, value| !value.is_null());
+            }
+            serde_json::from_value(row)
+        })
+        .collect::<Result<_, _>>()?;
+
+    Ok(RawCatalog {
+        mineable_elements,
+        mineable_compositions,
+        harvestable_provider_presets,
+        harvestable_locations,
+        starmap_objects,
+        loot_containers,
+    })
+}
+
+/// Where the raw materials lie, from a snapshot of the mining locations of p4kx (`read_mining_locations`), the placed
+/// containers (`read_loot_containers`, their plain rows) and the `goods` and the `rocks` of the game database.
+///
+/// # Errors
+///
+/// When a container row does not have the expected form.
+pub fn from_snapshot(
+    snapshot: &MiningLocationSnapshot,
+    containers: Vec<serde_json::Value>,
+    goods: &[Good],
+    rocks: &[RockPreset],
+) -> Result<Places, serde_json::Error> {
+    Ok(places_of(&raw_from_snapshot(snapshot, containers)?, goods, rocks))
 }
 
 fn places_of(raw: &RawCatalog, goods: &[Good], rocks: &[RockPreset]) -> Places {
@@ -736,7 +952,7 @@ pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Resu
     }
     let places = match read() {
         Ok(places) => places,
-        Err(error) => return Keep::Failed(error.to_string()),
+        Err(error) => return Keep::Failed(versekit_core::errors::chain_text(&error)),
     };
     if places.places.len() < MINIMUM {
         return Keep::TooFew(places.places.len());
@@ -748,14 +964,30 @@ pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Resu
     }
 }
 
-/// Keeps `file` current for the archive at `archive`: reads the whole catalog (half a minute and about 210 MB) only
-/// after a patch.
+/// Keeps `file` current for the archive at `archive`: reads the mining locations and the placed containers (targeted
+/// queries of p4kx, not the whole catalog) only after a patch.
 pub fn keep_current(archive: &Path, file: &str) -> Keep {
     keep_current_with(archive, file, || {
         let game = crate::GameData::open_file(archive)?;
-        let catalog = game.catalog_all()?;
         let (goods, rocks) = read_dataforge(&game.dataforge_bytes()?, &game.english_ini_bytes()?)?;
-        build(&catalog, &goods, &rocks).map_err(|source| Error::Places { source: Box::new(source) })
+        let failed = |source: Box<dyn std::error::Error + Send + Sync>| Error::Places { source };
+        let session = game.query_session()?;
+        let parsed = session.parsed(None).map_err(|source| failed(Box::new(source)))?;
+        let options = MiningLocationOptions::new(p4kx_localization::Language::English, None);
+        let snapshot = parsed.read_mining_locations(options).map_err(|source| failed(Box::new(source)))?;
+        // Without the English texts the places have no names: nothing is kept, the last file stays.
+        if !snapshot.coverage.language_available {
+            return Err(failed("the English texts of the mining locations were not read".into()));
+        }
+        let containers = parsed
+            .read_loot_containers(StarmapTraversalBudget::new(), None)
+            .map_err(|source| failed(Box::new(source)))?;
+        // The rock crackers lie where the containers are: without them their places would be missing.
+        if !rocks.is_empty() && containers.rows.is_empty() {
+            return Err(failed("the placed containers of the rocks were not read".into()));
+        }
+        let rows = crate::catalog_v3::plain_rows(&containers.rows).map_err(|source| failed(Box::new(source)))?;
+        from_snapshot(&snapshot, rows, &goods, &rocks).map_err(|source| failed(Box::new(source)))
     })
 }
 

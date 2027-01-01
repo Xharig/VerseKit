@@ -405,6 +405,61 @@ fn dial_cases() -> Vec<(String, String)> {
     out
 }
 
+/// The pager (the page key named `›`) shows a mark of at least a quarter of the key, above its dots.
+#[test]
+fn the_pager_key_shows_a_large_arrow() {
+    let picture = render(&side_key(&ctx(), "›", "", true, 6, 0), 144, 144).expect("picture");
+    // The dark pixels of the mark: inside the frame, above the dots.
+    let rows: Vec<u32> =
+        (16..104).filter(|y| (40..104).any(|x| picture.pixel(x, *y).is_some_and(|p| p.green() < 120))).collect();
+    let height = rows.last().map_or(0, |last| last - rows[0] + 1);
+    assert!(height >= 36, "the arrow is {height} pixels high");
+}
+
+/// The dots of a page key, from left to right: centre, radius and opacity of each.
+fn dots_of(svg: &str) -> Vec<(f64, f64, String)> {
+    svg.split("<circle ")
+        .skip(1)
+        .map(|circle| {
+            let of = |name: &str| circle.split(&format!("{name}=\"")).nth(1).and_then(|r| r.split('"').next());
+            let number = |name: &str| of(name).and_then(|v| v.parse::<f64>().ok()).expect("number");
+            (number("cx"), number("r"), of("opacity").expect("opacity").to_owned())
+        })
+        .collect()
+}
+
+/// The row of dots of a page key stays inside the key and clear of the corner bracket at the bottom right
+/// (its stroke starts at 134), no dot covers another, and up to eight dots stand 16 apart.
+#[test]
+fn the_dots_of_a_page_key_stay_inside_the_key() {
+    for count in 1..=12u8 {
+        for here in 0..count {
+            let dots = dots_of(&side_key(&ctx(), "Flug", "Kampf", true, count, here));
+            assert_eq!(dots.len(), usize::from(count));
+            for (at, (cx, r, opacity)) in dots.iter().enumerate() {
+                assert!(
+                    cx - r >= 11.0 && cx + r <= 133.0,
+                    "{count} dots: dot {at} reaches from {} to {}",
+                    cx - r,
+                    cx + r
+                );
+                assert_eq!(opacity == "1", at == usize::from(here), "{count} dots: dot {at}");
+                assert!(*r >= 3.4, "{count} dots: dot {at} is too small");
+            }
+            for pair in dots.windows(2) {
+                assert!(pair[1].0 - pair[0].0 - pair[0].1 - pair[1].1 >= 1.5, "{count} dots touch");
+            }
+            let middle = (dots[0].0 + dots[dots.len() - 1].0) / 2.0;
+            assert!((middle - 72.0).abs() < 0.1, "{count} dots: the row is centred at {middle}");
+            assert_eq!(dots[usize::from(here)].1, 4.5, "the current dot keeps its size");
+            if count <= 8 {
+                assert!(dots.iter().all(|d| d.1 == 4.5));
+                assert!(dots.windows(2).all(|p| (p[1].0 - p[0].0 - 16.0).abs() < 0.1));
+            }
+        }
+    }
+}
+
 /// The fields of the dials are the fields of the page.
 #[test]
 fn the_fields_of_the_dials_are_the_fields_of_the_page() {

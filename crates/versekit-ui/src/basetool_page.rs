@@ -44,6 +44,7 @@ use versekit_core::basetool::demo::{DemoBasetool, DemoSync};
 use versekit_core::basetool::error::error_text;
 use versekit_core::basetool::http::HttpTransport;
 use versekit_core::basetool::key::system_keys;
+use versekit_core::basetool::loadout_area::LoadoutArea;
 use versekit_core::basetool::loaners::SETTING_LOANERS;
 use versekit_core::basetool::orgstock::{OrgStock, OrgStockArea};
 use versekit_core::basetool::orgunits::{OrgUnit, OrgUnitsArea, label as unit_label};
@@ -51,9 +52,10 @@ use versekit_core::basetool::overview::{self, AreaCard, CARDS, DecisionCard, Dec
 use versekit_core::basetool::pacing;
 use versekit_core::basetool::refinery_area::RefineryArea;
 use versekit_core::basetool::scopes::{
-    ROUTES_PLAN, SCOPES_DEMAND_DETAILS, SCOPES_ORGSTOCK_DETAILS, SCOPES_ORGSTOCK_WRITE, SCOPES_ORGUNITS, SCOPES_ROUTES,
-    SETTING_DEMAND, SETTING_LABEL, SETTING_NEW_SHIP_UNIT, SETTING_ORGSTOCK, SETTING_ORGSTOCK_WRITE, SETTING_REFINERY,
-    SETTING_REFINERY_UNIT, SETTING_ROUTES, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
+    CATALOG_ITEMS, ROUTE_LOADOUTS, ROUTES_PLAN, SCOPES_DEMAND_DETAILS, SCOPES_LOADOUTS, SCOPES_ORGSTOCK_DETAILS,
+    SCOPES_ORGSTOCK_WRITE, SCOPES_ORGUNITS, SCOPES_ROUTES, SETTING_DEMAND, SETTING_LABEL, SETTING_LOADOUTS,
+    SETTING_NEW_SHIP_UNIT, SETTING_ORGSTOCK, SETTING_ORGSTOCK_WRITE, SETTING_REFINERY, SETTING_REFINERY_UNIT,
+    SETTING_ROUTES, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
 };
 use versekit_core::basetool::scopes::{
     SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
@@ -62,7 +64,7 @@ use versekit_core::basetool::scopes::{
 use versekit_core::basetool::secrets::{Backend, SystemSecrets};
 use versekit_core::basetool::ship_area::ShipArea;
 use versekit_core::basetool::stock_area::StockArea;
-use versekit_core::basetool::sync::{Login, Phase, Setup, Shared, Status, SyncHandle};
+use versekit_core::basetool::sync::{Change, Login, Phase, Setup, Shared, Status, SyncHandle};
 use versekit_core::basetool::{config, hold};
 use versekit_core::formats;
 use versekit_core::jsonio::{Map, Value};
@@ -226,6 +228,10 @@ impl Wire {
         };
         let mut ships = ShipArea::new(unit_list.clone());
         ships.on_names = Some(crate::ship_names::names_hook(paths.host.clone()));
+        let cache = paths.app_file(versekit_gamedata::values_store::CACHE_FILE);
+        let (recipes, build, names) = crate::loadout_sync_box::hooks(cache);
+        let loadouts =
+            LoadoutArea { recipes: Some(recipes), build: Some(build), names: Some(names), ..LoadoutArea::default() };
         let sync = SyncHandle::start(Setup {
             conn,
             paths,
@@ -241,6 +247,8 @@ impl Wire {
                 Box::new(StockArea),
                 Box::new(units),
                 Box::new(ships),
+                // After the ships: the loadouts go to the ships that are linked.
+                Box::new(loadouts),
                 Box::new(DemandArea { store: demand.clone() }),
                 Box::new(OrgStockArea { store: org_stock.clone() }),
                 Box::new(RefineryArea::new(unit_list.clone())),
@@ -293,6 +301,7 @@ impl Wire {
                 Box::new(StockArea),
                 Box::new(units),
                 Box::new(ShipArea::new(unit_list.clone())),
+                Box::new(LoadoutArea::default()),
                 Box::new(DemandArea { store: demand.clone() }),
                 Box::new(OrgStockArea { store: org_stock.clone() }),
                 Box::new(RefineryArea::new(unit_list.clone())),
@@ -408,7 +417,10 @@ enum Act {
     Switch(&'static str, bool),
     SyncNow,
     ConfirmAccount,
+    Loadouts(crate::loadout_sync_box::LoadoutAct),
     Decide(DecisionKind, bool, Vec<String>),
+    /// An answer about storage amounts, with the amounts the card showed: `true` for this side's.
+    DecideStock(bool, Map),
     NewShipUnit(String),
     RefineryUnit(String),
     Label,
@@ -508,6 +520,11 @@ impl ConnectionState {
                 sync.confirm_account();
             }
             Act::Decide(kind, first, keys) => self.decide(&wire, kind, first, keys, now),
+            Act::DecideStock(mine, amounts) => {
+                let keys = amounts.iter().map(|(key, _)| key.clone()).collect();
+                let change = decisions::stock_decide(amounts.clone(), if mine { "mine" } else { "theirs" });
+                self.answer(&wire, DecisionKind::StockAmounts, keys, amounts, change, now);
+            }
             Act::NewShipUnit(id) => {
                 sync.set_setting(SETTING_NEW_SHIP_UNIT, Value::str(id));
             }
@@ -516,18 +533,24 @@ impl ConnectionState {
                 sync.request_now();
             }
             Act::Label => self.keep_label(&wire),
+            Act::Loadouts(act) => {
+                if sync.decide(act.change()) {
+                    self.state_stale = true;
+                    self.tell(t("s_btv_vorgemerkt"), now);
+                }
+            }
         }
     }
 
     /// A decision of the player: written into the state, a pass follows.
     /// `first` is the first button of the card.
     fn decide(&mut self, wire: &Wire, kind: DecisionKind, first: bool, keys: Vec<String>, now: f64) {
-        let sync = &wire.sync;
-        let done = match (kind, first) {
-            (DecisionKind::BlueprintsGone, _) => sync.decide(decisions::override_conflicts(keys)),
-            (DecisionKind::BlueprintsRemovedHere, true) => sync.decide(decisions::release_removals(keys)),
+        let asked = keys.clone();
+        let change = match (kind, first) {
+            (DecisionKind::BlueprintsGone, _) => decisions::override_conflicts(keys),
+            (DecisionKind::BlueprintsRemovedHere, true) => decisions::release_removals(keys),
             (DecisionKind::BlueprintsRemovedHere, false) => {
-                let Some(state) = sync.state() else { return };
+                let Some(state) = wire.sync.state() else { return };
                 // Taking them back needs the collection: without the way
                 // to it the blueprints would leave the list and be lost.
                 let Some(restore) = wire.restore.clone() else { return };
@@ -535,20 +558,42 @@ impl ConnectionState {
                 // First back into the collection, then the decision: it wakes a pass, which must not meet the
                 // blueprints as removed once more.
                 restore(names);
-                sync.decide(change)
+                change
             }
-            (DecisionKind::StockAmounts, mine) => {
-                sync.decide(decisions::stock_decide(keys, if mine { "mine" } else { "theirs" }))
-            }
-            (DecisionKind::ShipsMissing, true) => sync.decide(decisions::ships_release(keys)),
-            (DecisionKind::ShipsMissing, false) => sync.decide(decisions::ships_keep(keys)),
-            (DecisionKind::ShipsGone, _) => sync.decide(decisions::ships_override(keys)),
+            // Answered with its amounts: `Act::DecideStock`.
+            (DecisionKind::StockAmounts, _) => return,
+            (DecisionKind::ShipsMissing, true) => decisions::ships_release(keys),
+            (DecisionKind::ShipsMissing, false) => decisions::ships_keep(keys),
+            (DecisionKind::ShipsGone, _) => decisions::ships_override(keys),
         };
+        self.answer(wire, kind, asked, Map::new(), change, now);
+    }
+
+    /// Hands an answer to the sync and says what became of it: noted, or out of date because no card asks about
+    /// any of `keys` with these `amounts` any more.
+    fn answer(&mut self, wire: &Wire, kind: DecisionKind, keys: Vec<String>, amounts: Map, change: Change, now: f64) {
+        // Told by the first use of the change, the one on the state as it is stored now.
+        let counted = Arc::new(OnceLock::new());
+        let seen = counted.clone();
+        let done = wire.sync.decide(Arc::new(move |state: &mut Map| {
+            seen.get_or_init(|| still_asked(state, kind, &keys, &amounts));
+            change(state);
+        }));
         if done {
             self.state_stale = true;
-            self.tell(t("s_btv_vorgemerkt"), now);
+            let counts = counted.get() == Some(&true);
+            self.tell(t(if counts { "s_btv_vorgemerkt" } else { "s_btv_ueberholt" }), now);
         }
     }
+}
+
+/// Whether a card of `kind` still asks about one of `keys`, with the amounts it was answered with (storage only,
+/// the others have none).
+fn still_asked(state: &Map, kind: DecisionKind, keys: &[String], amounts: &Map) -> bool {
+    let amount = |map: &Map, key: &str| map.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    overview::decision_cards(state).iter().filter(|card| card.kind == kind).any(|card| {
+        card.keys.iter().any(|key| keys.contains(key) && amount(&card.amounts, key) == amount(amounts, key))
+    })
 }
 
 // ---------------------------------------------------------------- drawing
@@ -917,7 +962,7 @@ fn login_box(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState, code: &st
 
 /// An address in the accent that wraps anywhere and opens on a click,
 /// underlined while the mouse is over it.
-fn wrapping_link(ui: &mut Ui, scheme: &Scheme, address: &str) -> egui::Response {
+pub(crate) fn wrapping_link(ui: &mut Ui, scheme: &Scheme, address: &str) -> egui::Response {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let icon_room = 18.0;
     let width = (ui.available_width() - icon_room).max(40.0);
@@ -1097,6 +1142,7 @@ fn area_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, 
                 new_ship_unit(ui, scheme, wire, f, acts);
                 let on = wire.sync.paths().on(SETTING_LOANERS);
                 switch_row(ui, scheme, on, ("s_btv_leihschiffe", "s_btv_leihschiffe_h"), SETTING_LOANERS, acts);
+                loadouts(ui, scheme, wire, f, state, acts);
             }
             SETTING_STOCK => {
                 consent(ui, scheme, wire, f, SCOPES_ORGUNITS, "s_btv_einheit_recht_lager", acts);
@@ -1139,6 +1185,24 @@ fn area_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, 
     });
 }
 
+/// The loadouts, part of the hangar: the switch, the rights they need and what waits for the member.
+fn loadouts(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, acts: &mut Vec<Act>) {
+    let on = wire.sync.paths().on(SETTING_LOADOUTS);
+    switch_row(ui, scheme, on, ("s_btv_ausst", "s_btv_ausst_h"), SETTING_LOADOUTS, acts);
+    if !on {
+        return;
+    }
+    let mut wanted: Vec<&str> = SCOPES_LOADOUTS.to_vec();
+    wanted.push(CATALOG_ITEMS);
+    if consent(ui, scheme, wire, f, &wanted, "s_btv_ausst_recht", acts) {
+        return;
+    }
+    held_note_route(ui, scheme, wire, state, ROUTE_LOADOUTS, f.now, acts);
+    let mut chosen = Vec::new();
+    crate::loadout_sync_box::show(ui, scheme, state, &mut chosen);
+    acts.extend(chosen.into_iter().map(Act::Loadouts));
+}
+
 /// The name the sync gives an area (`Area::name`).
 fn area_name(setting: &str) -> &'static str {
     overview::area_of(setting)
@@ -1148,6 +1212,10 @@ fn area_name(setting: &str) -> &'static str {
 /// valid, the button to the confirmation.
 fn held_note(ui: &mut Ui, scheme: &Scheme, wire: &Wire, state: &Map, setting: &str, now: f64, acts: &mut Vec<Act>) {
     let Some(route) = overview::route_of(setting) else { return };
+    held_note_route(ui, scheme, wire, state, route, now, acts);
+}
+
+fn held_note_route(ui: &mut Ui, scheme: &Scheme, wire: &Wire, state: &Map, route: &str, now: f64, acts: &mut Vec<Act>) {
     let Some((_, how)) = hold::held_routes(state, now).into_iter().find(|(r, _)| r == route) else { return };
     if how == "expired" {
         small(ui, &t("s_btv_gesperrt_alt"), scheme.yellow);
@@ -1448,9 +1516,13 @@ fn decision_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, card: &DecisionCard,
                 ((t("s_btv_auch_dort"), ButtonKind::Danger), Some((t("s_btv_hangar_behalten"), ButtonKind::Normal)))
             }
         };
+        let answer = |first: bool| match card.kind {
+            DecisionKind::StockAmounts => Act::DecideStock(first, card.amounts.clone()),
+            kind => Act::Decide(kind, first, card.keys.clone()),
+        };
         ui.horizontal_wrapped(|row| {
             if row.add(button(&first.0, first.1, scheme).blocked(reason)).clicked() {
-                acts.push(Act::Decide(card.kind, true, card.keys.clone()));
+                acts.push(answer(true));
             }
             // Taking blueprints back also needs the way into the collection.
             let reason_second = reason.or_else(|| {
@@ -1459,7 +1531,7 @@ fn decision_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, card: &DecisionCard,
             if let Some((text, kind)) = &second
                 && row.add(button(text, *kind, scheme).blocked(reason_second)).clicked()
             {
-                acts.push(Act::Decide(card.kind, false, card.keys.clone()));
+                acts.push(answer(false));
             }
         });
     });
@@ -1759,6 +1831,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A button of a card that asks about something else by now says so; only an answer that counts is noted.
+    #[test]
+    fn an_answer_from_an_old_card_is_not_reported_as_noted() {
+        let (mut page, dir) = page("veraltet");
+        let wire = wire_of(&page);
+        let ctx = egui::Context::default();
+        page.apply(Act::Switch(SETTING_ORGSTOCK, true), &ctx, 0.0);
+        connect(&mut page);
+        wire.sync.pass_now().expect("pass");
+        let amounts =
+            |there: f64| -> Map { vec![("s1".into(), Value::Array(vec![Value::Float(1.0), Value::Float(there)]))] };
+        let conflicts = amounts(7.0);
+        let seed: versekit_core::basetool::sync::Change = Arc::new(move |state: &mut Map| {
+            map_set(state, "local_removed", Value::Object(vec![("k1".into(), Value::str("bt1"))]));
+            map_set(state, "stock", Value::Object(vec![("conflicts".into(), Value::Object(conflicts.clone()))]));
+        });
+        assert!(wire.sync.decide(seed));
+        let mut said = |act: Act| {
+            page.notice = None;
+            page.apply(act, &ctx, 1.0);
+            page.notice.as_ref().map(|(text, _)| text.clone())
+        };
+        let (stale, noted) = (Some(t("s_btv_ueberholt")), Some(t("s_btv_vorgemerkt")));
+        let gone = |key: &str| Act::Decide(DecisionKind::BlueprintsRemovedHere, true, vec![key.into()]);
+        assert_eq!(said(Act::Decide(DecisionKind::ShipsMissing, true, vec!["e1".into()])), stale, "no such ship");
+        assert_eq!(said(gone("k9")), stale, "not asked about");
+        assert_eq!(said(Act::DecideStock(true, amounts(2.0))), stale, "other amounts by now");
+        assert_eq!(said(gone("k1")), noted);
+        assert_eq!(said(Act::DecideStock(true, amounts(7.0))), noted);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The stop of the account check gets its own card; only the unknown
     /// account has a button to confirm.
     #[test]
@@ -1845,12 +1949,39 @@ mod tests {
                 help: "Hilfe".into(),
                 listing: "Liste".into(),
                 keys: vec!["k1".into()],
+                amounts: Map::new(),
             };
             for tabs in 1..=3 {
                 let acts = keyed(900.0, tabs, |ui, scheme, acts| decision_card(ui, scheme, &wire, &card, acts));
                 assert!(acts.is_empty(), "{kind:?} answered while its area is not built");
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The buttons of the storage card answer with the amounts the card shows.
+    #[test]
+    fn a_storage_answer_carries_the_amounts_shown() {
+        let (wire, dir, _) = own_wire("amounts", &[]);
+        let shown: Map = vec![("k1".into(), Value::Array(vec![Value::Float(1.0), Value::Float(2.0)]))];
+        let card = DecisionCard {
+            kind: DecisionKind::StockAmounts,
+            title: "Titel".into(),
+            help: "Hilfe".into(),
+            listing: "Liste".into(),
+            keys: vec!["k1".into()],
+            amounts: shown.clone(),
+        };
+        let mine: Vec<bool> = (1..=2)
+            .map(|tabs| {
+                let acts = keyed(900.0, tabs, |ui, scheme, acts| decision_card(ui, scheme, &wire, &card, acts));
+                match acts.as_slice() {
+                    [Act::DecideStock(mine, amounts)] if amounts == &shown => *mine,
+                    _ => panic!("no answer with the amounts shown at tab {tabs}"),
+                }
+            })
+            .collect();
+        assert_eq!(mine, [true, false]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2566,5 +2697,98 @@ mod tests {
         assert!(!reload_label(true, true, false), "typing");
         assert!(!reload_label(false, true, false), "the frame in which Tab took the focus away");
         assert!(!reload_label(false, false, true), "while the error of a wrong name stands");
+    }
+
+    /// The loadouts on the hangar card: the preview with its button, the question after a removal over there, the
+    /// answer, and the note while their rights are missing; nothing leaves the card at the smallest width.
+    #[test]
+    fn the_loadouts_show_a_preview_and_ask_before_anything_goes() {
+        use versekit_core::basetool::exchange_double::ExchangeDouble;
+        use versekit_core::basetool::loadout_sync::Answer;
+        use versekit_core::basetool::scopes::{CATALOG_ITEMS, SCOPES_HANGAR, SCOPES_LOADOUTS};
+        use versekit_core::language::{Choice, set_thread_language};
+        use versekit_core::{equipment, hangar};
+
+        let dir = folder("ausstattungen");
+        let double = Arc::new(ExchangeDouble::new());
+        let mut rights: Vec<&str> = vec!["exchange.connect", "exchange.catalog.ships.read", CATALOG_ITEMS];
+        rights.extend(SCOPES_HANGAR.iter().copied().chain(SCOPES_LOADOUTS.iter().copied()));
+        double.set_rights(&rights);
+        double.add_part("gun-stock", "bt-gun-stock", &[]);
+        double.add_part("gun-new", "bt-gun-new", &[]);
+        let id = double.add_ship("Avenger Titan", None, Value::Object(vec![("kind".into(), Value::str("LTI"))]), "");
+        let type_bt = double.ships().iter().find(|s| s.id == id).map(|s| s.type_bt.clone()).expect("ship");
+        double.add_type_ports(&type_bt, &[("hardpoint_Gun", "gun-stock", true)]);
+        set_thread_language(Choice::De);
+        let wire = Wire::over_double(&double, &dir);
+        for switch in [SETTING_SHIPS, SETTING_LOADOUTS] {
+            assert!(wire.sync.paths().set_setting(switch, Value::Bool(true)));
+        }
+        let file = wire.sync.paths().app_file(hangar::FILE);
+        let mut data = hangar::load(&file);
+        let list = r#"[{"name": "Kampf", "active": true,
+            "slots": [{"portPath": "hardpoint_Gun", "itemGuid": "gun-new", "acquisition": "bought"}]}]"#;
+        let list = versekit_core::jsonio::loads(list).expect("json");
+        let rest: Map = vec![("lti".into(), Value::Bool(true))];
+        hangar::add_ship(&mut data, "Avenger Titan", "Aegis Dynamics", "pledge", &rest);
+        hangar::edit_ships(&mut data, |ships| {
+            let entry = ships.last_mut().expect("entry");
+            map_set(entry, equipment::KEY, list);
+            entry.retain(|(k, _)| k != "belegung");
+            equipment::restore_loadout(entry, &|g| g.to_string(), &[]);
+            versekit_core::basetool::ship_sync::keep_ids(ships)
+        });
+        assert!(hangar::save(&file, &mut data));
+
+        let mut page = ConnectionState::new(Some(wire.clone()));
+        let pass = || wire.sync.pass_now().expect("a pass");
+        pass();
+        let (overflow, texts) = drawn(&mut page, 900.0);
+        assert_eq!(overflow, 0.0);
+        assert!(shows(&texts, "s_btv_ausst_vorschau"), "{texts:#?}");
+        assert!(shows_alone(&texts, "s_btv_ausst_start"));
+        assert!(double.loadouts().is_empty(), "nothing goes before the yes");
+
+        let ctx = egui::Context::default();
+        let state = wire.sync.state().expect("state");
+        let area = state.iter().find(|(k, _)| k == "loadouts").expect("loadouts").1.clone();
+        let shown = area.get("preview").expect("preview").clone();
+        page.apply(Act::Loadouts(crate::loadout_sync_box::LoadoutAct::Approve(shown)), &ctx, 0.0);
+        pass();
+        assert_eq!(double.loadouts().len(), 1);
+        let (_, texts) = drawn(&mut page, 900.0);
+        assert!(!shows(&texts, "s_btv_ausst_vorschau") && !shows_alone(&texts, "s_btv_ausst_start"));
+
+        let there = double.loadouts()[0].iter().find(|(k, _)| k == "loadoutId").expect("id").1.clone();
+        let there = there.as_str().expect("text").to_string();
+        double.delete_loadout(&there);
+        pass();
+        let (overflow, texts) = drawn(&mut page, 560.0);
+        assert_eq!(overflow, 0.0);
+        for button in ["s_btv_ausst_hier_loeschen", "s_btv_ausst_hier_behalten", "s_btv_ausst_wieder"] {
+            assert!(shows_alone(&texts, button), "{button}: {texts:#?}");
+        }
+        let kept = std::fs::read_to_string(&file).expect("hangar");
+        assert!(kept.contains("Kampf"), "asked first, nothing gone yet");
+
+        let state = wire.sync.state().expect("state");
+        let area = state.iter().find(|(k, _)| k == "loadouts").expect("loadouts").1.clone();
+        let Some(Value::Array(questions)) = area.get("questions") else { panic!("no questions: {area:?}") };
+        let question = questions[0].get("id").and_then(Value::as_str).expect("id").to_string();
+        let seen = versekit_core::basetool::loadout_area::seen_of(&questions[0]);
+        let act = crate::loadout_sync_box::LoadoutAct::Answer(question, Answer::Remove, seen);
+        page.apply(Act::Loadouts(act), &ctx, 0.0);
+        pass();
+        assert!(!std::fs::read_to_string(&file).expect("hangar").contains("Kampf"));
+        let (_, texts) = drawn(&mut page, 900.0);
+        assert!(!shows_alone(&texts, "s_btv_ausst_hier_loeschen"));
+
+        double.set_rights(&["exchange.connect", "exchange.hangar.read", "exchange.hangar.write"]);
+        let short = Wire::over_double(&double, &dir);
+        short.sync.pass_now().expect("a pass");
+        let mut page = ConnectionState::new(Some(short));
+        let (_, texts) = drawn(&mut page, 900.0);
+        assert!(shows(&texts, "s_btv_ausst_recht"), "{texts:#?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

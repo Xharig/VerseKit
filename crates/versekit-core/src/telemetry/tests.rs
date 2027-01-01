@@ -19,6 +19,7 @@ use super::board::{Board, Kind, MOST, Preset, SIZES};
 use super::catalog::{CATALOG, Group, Reading, shown_in};
 use super::http2::{self, End};
 use super::passphrase::{Offer, Passphrase};
+use super::warnings::Limits;
 use super::wire::{self, Raw, Writer};
 use super::*;
 use crate::jsonio::Value;
@@ -846,6 +847,41 @@ fn the_ten_warning_lamps_are_one_value_with_the_state_of_each() {
     assert_eq!(on_foot.read_key("warn_tafel", now), None);
 }
 
+/// A ship with the cooling lamp in `lamp`; the power switch of the coolers is `switch`, or not sent without one.
+/// The quantum drive is out and its switch on.
+fn cooling(lamp: i64, switch: Option<bool>) -> State {
+    let lamps = Writer::new().int(5, lamp).int(6, 2);
+    let mut ship = Writer::new().message(7, lamps);
+    if let Some(on) = switch {
+        ship = ship.message(9, Writer::new().flag(4, on).flag(6, true));
+    }
+    let message = Writer::new().message(3, Writer::new().message(2, ship)).finish();
+    state_of(&[message], Instant::now())
+}
+
+#[test]
+fn a_cooling_lamp_that_is_off_with_the_coolers_switched_on_reads_as_normal() {
+    let now = Instant::now();
+    let lamp = |state: &State| catalog::lamp_state(state.read_key("warn_cool", now).as_ref());
+    let on = cooling(2, Some(true));
+    assert_eq!(lamp(&on), 1);
+    // The board of all lamps and its count say the same; no other lamp is touched.
+    let board = on.read_key("warn_tafel", now).expect("the board of lamps");
+    assert_eq!(board, Reading::Text("0000120000".into()));
+    assert_eq!(on.read_key("warn_qdrv", now), Some(Reading::Choice("tm_c_aus")));
+    // Off stays off without a switch that is on.
+    assert_eq!(lamp(&cooling(2, Some(false))), 2);
+    assert_eq!(lamp(&cooling(2, None)), 2);
+    // Normal and every warning stay as sent, whatever the switch says.
+    for sent in [1, 3, 4, 5, 6] {
+        for switch in [Some(true), Some(false), None] {
+            assert_eq!(lamp(&cooling(sent, switch)), sent as u8, "lamp {sent}, switch {switch:?}");
+        }
+    }
+    // No value stays no value.
+    assert_eq!(cooling(0, Some(true)).read_key("warn_cool", now), None);
+}
+
 fn secret() -> Passphrase {
     Passphrase::new("open-sesame").expect("takes it")
 }
@@ -1393,4 +1429,146 @@ fn the_reader_connects_to_the_port_of_the_offer_and_waits_at_least_a_second_betw
     assert!(came, "the offer's port was used");
     // The game locks out a wrong passphrase for one second.
     assert!(RETRY >= Duration::from_secs(1));
+}
+
+/// A ship in flight at `height` metres over ground with the vertical speed `vertical` (upwards positive).
+fn coming_down(height: f32, vertical: f32, landed: bool) -> Vec<Vec<u8>> {
+    let flight = Writer::new()
+        .message(1, Writer::new().flag(1, landed))
+        .message(3, Writer::new().float(7, height).float(8, vertical));
+    let ship = Writer::new().int(4, 1).message(8, flight);
+    vec![Writer::new().message(3, Writer::new().message(2, ship)).finish()]
+}
+
+#[test]
+fn the_landing_aid_works_out_the_time_to_the_ground_from_height_and_sink_speed() {
+    use super::catalog::{Landing, entry, landing_lines, row_text, shown, whole_text};
+    use super::look::{Tone, gauge};
+    use crate::language::{Choice, set_thread_language};
+    set_thread_language(Choice::De);
+    let now = Instant::now();
+    let aid = entry("landehilfe").unwrap();
+    let read = |height, vertical, landed| state_of(&coming_down(height, vertical, landed), now).read(aid, now);
+    let down = read(96.0, -12.0, false).unwrap();
+    assert_eq!(down, Reading::Landing(Landing::Sinking { distance: 96.0, speed: 12.0 }));
+    assert_eq!((down.number(), shown(aid, &down).as_str()), (Some(8.0), "8 s"));
+    // The height and the speed are written as their own tiles write them.
+    let height = shown(entry("radarhoehe").unwrap(), &Reading::Number(96.0));
+    let speed = shown(entry("steigrate").unwrap(), &Reading::Number(-12.0));
+    let lines = landing_lines(Lang::De, aid, &down).unwrap();
+    assert_eq!(lines, ["Boden in 8 s".to_string(), format!("Abstand {height}"), format!("Sinkrate {speed}")]);
+    assert_eq!(row_text(aid, &down), Some(format!("{height} · 8 s")));
+    assert_eq!(whole_text(aid, &down), Some(lines.join(" · ")));
+    for (vertical, what) in [(3.0, "climbing"), (-0.3, "hovering")] {
+        let level = read(96.0, vertical, false).unwrap();
+        assert_eq!((level.number(), shown(aid, &level).as_str()), (None, "–"), "{what}");
+        assert_eq!(row_text(aid, &level), None);
+    }
+    assert_eq!(read(0.4, 0.0, true), Some(Reading::Landing(Landing::Landed)));
+    assert_eq!(shown(aid, &Reading::Landing(Landing::Landed)), "Gelandet");
+    assert_eq!(read(f32::MAX, -12.0, false), None, "no ground below");
+    assert_eq!(state_of(&sample::on_foot(), now).read(aid, now), None, "no ship");
+    let tone = |seconds: f64| {
+        let reading = Reading::Landing(Landing::Sinking { distance: seconds * 10.0, speed: 10.0 });
+        gauge(aid, &reading, &Limits::default()).unwrap().tone()
+    };
+    assert_eq!([tone(4.9), tone(5.0), tone(9.9), tone(10.0)], [Tone::Red, Tone::Yellow, Tone::Yellow, Tone::Accent]);
+}
+
+#[test]
+fn a_tile_appears_when_the_player_chose() {
+    use super::board::{Tile, When, stands};
+    let now = Instant::now();
+    let limits = Limits::default();
+    let down = state_of(&coming_down(40.0, -10.0, false), now);
+    let high = state_of(&coming_down(400.0, -10.0, false), now);
+    let level = state_of(&coming_down(40.0, 2.0, false), now);
+    let landed = state_of(&coming_down(0.0, -10.0, true), now);
+    let tile = |key: &str, when| Tile { when, ..Tile::new(key) };
+    let sinking = tile("radarhoehe", When::Sinking);
+    assert!(stands(&sinking, &down, now, &limits, true));
+    assert!(!stands(&sinking, &level, now, &limits, true));
+    assert!(!stands(&sinking, &landed, now, &limits, true));
+    let warning = tile("landehilfe", When::Warning);
+    assert!(stands(&warning, &down, now, &limits, true), "4 seconds to the ground");
+    assert!(!stands(&warning, &high, now, &limits, true), "40 seconds");
+    let health = tile("gesundheit", When::Warning);
+    assert!(stands(&health, &state_of(&sample::on_foot_with(20.0, 80.0, 80.0), now), now, &limits, true));
+    assert!(!stands(&health, &state_of(&sample::on_foot_with(100.0, 80.0, 80.0), now), now, &limits, true));
+    // Without a value the switch of the empty tiles still decides for a tile that always stands.
+    let always = tile("gesundheit", When::Always);
+    assert!(!stands(&always, &down, now, &limits, true) && stands(&always, &down, now, &limits, false));
+    let offered = |key: &str| When::choices(super::catalog::entry(key).unwrap()).collect::<Vec<_>>();
+    assert_eq!(offered("tempo"), [When::Always, When::Sinking], "a speed never warns");
+    assert_eq!(offered("landehilfe"), When::ALL);
+}
+
+#[test]
+fn when_a_tile_appears_is_saved_beside_the_values() {
+    use super::board::When;
+    let mut board = Board::shipped();
+    assert!(!crate::jsonio::dumps(&board.to_value(), None, false).contains("wann"), "as before without a choice");
+    board.presets[1].tiles[1].when = When::Sinking;
+    let read = Board::of_value(Some(&board.to_value()));
+    assert_eq!(read.presets, board.presets);
+}
+
+#[test]
+fn a_preset_goes_into_a_file_and_comes_back_as_a_new_one() {
+    use super::board::{Tile, When};
+    use super::preset_file::{EXTENSION, file_name, of_text, to_text};
+    use crate::language::{Choice, set_thread_language};
+    set_thread_language(Choice::De);
+    let mut preset = Preset::shipped(Kind::Flight);
+    preset.tiles[1] = Tile { cells: (2, 1), when: When::Sinking, ..Tile::new("landehilfe") };
+    let text = to_text(&preset);
+    for private in ["overlay", "art", "Xharig", "C:"] {
+        assert!(!text.contains(private), "{private} in {text}");
+    }
+    let opened = of_text(&text).unwrap();
+    assert!(opened.skipped.is_empty(), "{:?}", opened.skipped);
+    assert_eq!((opened.preset.kind, opened.preset.name.clone()), (Kind::Own, preset.title()));
+    assert_eq!(opened.preset.tiles, preset.tiles);
+    let mut board = Board::shipped();
+    let before = board.presets.clone();
+    assert_eq!(board.add(opened.preset.clone()), Some(3));
+    assert_eq!(board.presets[..3], before[..], "nothing there is replaced");
+    while board.presets.len() < MOST {
+        board.add(opened.preset.clone());
+    }
+    assert_eq!(board.add(opened.preset), None);
+    preset.name = "Anflug: tief / schnell".into();
+    assert_eq!(file_name(&preset), format!("anflug-tief-schnell.{EXTENSION}"));
+    preset.name = "..//".into();
+    assert_eq!(file_name(&preset), format!("preset.{EXTENSION}"));
+}
+
+#[test]
+fn a_file_of_someone_else_is_read_with_care() {
+    use super::board::When;
+    use super::preset_file::{MOST_BYTES, MOST_NAME, Refused, of_text, open};
+    let long = "a".repeat(200);
+    let text = format!(
+        r#"{{"versekit_preset": 1, "name": "An\u202eflug\n{long}", "werte": ["tempo:9x9", "warpkern", 7, "tempo",
+            "radarhoehe"], "wann": {{"tempo": "warnung", "radarhoehe": "montags", "warpkern": "immer"}}}}"#
+    );
+    let opened = of_text(&text).unwrap();
+    assert_eq!(opened.preset.name.chars().count(), MOST_NAME);
+    assert!(opened.preset.name.starts_with("Anflugaaa"), "{}", opened.preset.name);
+    let keys: Vec<&str> = opened.preset.tiles.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(keys, ["tempo", "radarhoehe"]);
+    assert!(opened.preset.tiles.iter().all(|t| t.when == When::Always));
+    assert_eq!(opened.skipped, ["tempo:9x9", "warpkern", "?", "warnung", "montags"]);
+    assert_eq!(of_text(r#"{"versekit_preset": 2, "werte": []}"#), Err(Refused::Newer));
+    for wrong in ["", "[]", "{}", r#"{"versekit_preset": 1}"#, r#"{"versekit_preset": "1", "werte": []}"#, "null"] {
+        assert_eq!(of_text(wrong), Err(Refused::NotAPreset), "{wrong}");
+    }
+    assert_eq!(of_text(&"[".repeat(60_000)), Err(Refused::NotAPreset), "deeply nested");
+    let folder = crate::testdir::Dir::new("preset-datei");
+    let big = folder.path().join("big.json");
+    std::fs::write(&big, vec![b' '; MOST_BYTES as usize + 1]).unwrap();
+    assert_eq!(open(&big), Err(Refused::TooLarge));
+    std::fs::write(&big, [0xff, 0xfe, 0x00]).unwrap();
+    assert_eq!(open(&big), Err(Refused::NotAPreset));
+    assert_eq!(open(&folder.path().join("none.json")), Err(Refused::Unreadable));
 }

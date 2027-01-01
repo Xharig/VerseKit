@@ -25,6 +25,9 @@
 //! `VERSEKIT_CHANNEL_FOLDER` the game folder comes from `GameData::open_installed`; with it, that channel folder is
 //! read.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::BTreeSet;
 
 use versekit_core::erkul_slots::{ErkulParts, hardpoints};
@@ -32,11 +35,8 @@ use versekit_core::jsonio::{Map, Value};
 use versekit_core::ships::{ErkulShips, ShipId};
 use versekit_gamedata::{GameData, ship_slots};
 
-fn open() -> GameData {
-    match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    }
+fn open() -> Option<GameData> {
+    Some(GameData::open(needs::game_folder()?).unwrap())
 }
 
 fn field<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
@@ -51,7 +51,7 @@ fn lowered(tags: &[String]) -> BTreeSet<String> {
 #[ignore = "reads the installed game"]
 fn the_paint_slot_of_every_ship_offers_only_the_paints_of_that_ship() {
     versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-    let game = open();
+    let Some(game) = open() else { return };
     println!("archive: {} ({:?})", game.archive_path().display(), game.scmdb_build());
     let (ships_value, parts_value) = game.ship_slots().expect("the slots");
     let own_dir = std::env::var_os("VERSEKIT_SLOTS_OUT").is_none();

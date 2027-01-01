@@ -73,6 +73,8 @@ pub(crate) struct Found {
     pub(crate) scenario_tiers: usize,
     /// Every released contract entry, also those without blueprints.
     pub(crate) entries: Vec<ContractEntry>,
+    /// The ids of the contracts and sub contracts without any blueprint reward.
+    pub(crate) barren: BTreeSet<String>,
 }
 
 /// A reward pool: its record name and the blueprints it lists.
@@ -129,6 +131,16 @@ pub(crate) fn collect(
                     if is_released(handler) && is_released(contract) {
                         let unsure: Vec<Guid> = uncertain.iter().map(|(pool, ..)| *pool).collect();
                         list_entries(&mut found.entries, id, handler, contract, &unsure, &pools, facts, trees, texts);
+                    }
+                    // A contract without a blueprint reward at any result, its own or an inherited one, gives
+                    // none under any of its ids, released or not.
+                    let subs: Vec<_> = structs(Some(contract), "subContracts").filter_map(identity).collect();
+                    let rewarded = results(contract).any(|result| result.type_name() == "BlueprintRewards")
+                        || std::iter::once(None)
+                            .chain(subs.iter().copied().map(Some))
+                            .any(|sub| facts.get(id, sub).is_some_and(|facts| !facts.rewards.is_empty()));
+                    if !rewarded {
+                        found.barren.extend(std::iter::once(&id).chain(&subs).map(ToString::to_string));
                     }
                     // The entries p4kx lists, the contract's and each sub
                     // contract's, that hand out a pool of blueprints.

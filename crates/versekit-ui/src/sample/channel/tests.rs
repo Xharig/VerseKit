@@ -183,7 +183,11 @@ fn the_connection_pages_say_that_nothing_is_sent_on_a_test_channel() {
     let _language = crate::language_lock();
     let games = Games::new("seiten", &["LIVE", "PTU"]);
     let (mut bench, data) = games.window("kanal-seiten");
-    let pages = [("k_basetool_verbindung", "s_btv_testkanal"), ("s_os_seite", "s_os_f_testkanal")];
+    let pages = [
+        ("k_basetool_verbindung", "s_btv_testkanal"),
+        ("s_os_seite", "s_os_f_testkanal"),
+        ("s_kw_seite", "s_kw_f_testkanal"),
+    ];
     for channel in ["LIVE", "PTU", "LIVE"] {
         bench.page.switch_channel(channel);
         for (page, note) in pages {
@@ -362,6 +366,7 @@ fn every_text_of_the_switch_is_there_in_both_languages() {
         "kw_daten_weg_h",
         "s_btv_testkanal",
         "s_os_f_testkanal",
+        "s_kw_f_testkanal",
         "s_ov_zeige_kanalfrage",
         "s_ov_zeige_kanalfrage_h",
     ];

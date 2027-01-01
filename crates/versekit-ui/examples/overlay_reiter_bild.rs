@@ -18,7 +18,7 @@
 //! A picture of the overlay with the tabs, the dot with the count at the tab of the hints and the waiting dashboard
 //! (dimmed tiles, no line over them), 498 px wide, in German or English.
 //!
-//! `cargo run -p versekit-ui --example overlay_reiter_bild -- <folder> [en] [tab]`
+//! `cargo run -p versekit-ui --example overlay_reiter_bild -- <folder> [en] [tab] [points]`
 //!
 //! `tab` shows the tab of the hints instead of the dashboard. The window is for the picture only and has to run on an
 //! own desktop (`tools/eigener_desktop.py`), never on the screen of whoever works. Nothing is read from or written to
@@ -64,6 +64,7 @@ impl eframe::App for Shot {
             rows: &self.rows,
             contracts: &[],
             contracts_max: 10,
+            behind: Default::default(),
             bounty_line: true,
             hidden: None,
             cooldowns: &[],
@@ -80,6 +81,7 @@ impl eframe::App for Shot {
             update_days: None,
             zone: None,
             channel: None,
+            report_line: None,
             game: true,
             locked: false,
             bar: BarSide::Top,
@@ -132,6 +134,8 @@ fn main() -> eframe::Result {
     let rest: Vec<String> = args.collect();
     let english = rest.iter().any(|word| word == "en");
     let hints_tab = rest.iter().any(|word| word == "tab");
+    // The size of the writing in points over `klein`; `normal` without a number.
+    let points = rest.iter().find_map(|word| word.parse().ok()).unwrap_or(1);
     std::fs::create_dir_all(&folder).expect("folder");
     theme::set_current(theme::DEFAULT);
     let choice = if english { Choice::En } else { Choice::De };
@@ -142,6 +146,7 @@ fn main() -> eframe::Result {
         [("gesundheit", "heart-pulse"), ("sauerstoff", "gauge"), ("hunger", "utensils"), ("durst", "glass-water")]
             .into_iter()
             .map(|(key, icon)| DashTile {
+                row: None,
                 icon,
                 name: t(&format!("tm_w_{key}")),
                 value: "–".into(),
@@ -171,7 +176,7 @@ fn main() -> eframe::Result {
     } else {
         Pane::Dashboard
     };
-    let path = folder.join(format!("PRUEFBILD-overlay-reiter-{what}-{lang}.png"));
+    let path = folder.join(format!("PRUEFBILD-overlay-reiter-{what}-{lang}-stufe{points}.png"));
     let (send, receive) = channel();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -187,6 +192,7 @@ fn main() -> eframe::Result {
             language::set_language(choice);
             versekit_ui::install(&cc.egui_ctx);
             versekit_ui::apply(&cc.egui_ctx, theme::by_id(theme::DEFAULT).expect("scheme"));
+            cc.egui_ctx.set_zoom_factor(versekit_ui::window_zoom(points, 100));
             Ok(Box::new(Shot { board, rows, shown, frames: 0, asked: false, done: false, path, send, receive }))
         }),
     )

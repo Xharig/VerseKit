@@ -45,8 +45,9 @@ const SEVERE: u8 = 1;
 const UNIT: f32 = 220.0;
 /// How far a healthy figure leans from the accent to the surface, where the accent is no colour of a warning.
 const PALE: f64 = 0.12;
-/// How far it leans to a text colour, where the accent stands next to a warning and could be taken for one.
-const MUTED: f64 = 0.6;
+/// Where the accent stands next to a warning, the figure is a light grey instead: so far from the muted text to the
+/// plain one.
+const NEUTRAL: f64 = 0.5;
 
 /// The tone of a tier of the medical bed: tier 3 yellow, tier 2 orange, tier 1 red.
 pub fn tier_tone(tier: u8) -> Tone {
@@ -127,18 +128,15 @@ impl Piece {
     }
 }
 
-/// The colour of a figure that is well: the accent of the scheme, a little paler.
+/// The colour of a figure that is well: the accent of the scheme, a little paler, or a light grey where the accent
+/// could be taken for a warning.
 pub fn healthy_colour(scheme: &Scheme) -> Color32 {
     let accent = scheme.accent;
     let warnings = scheme.warnings();
     color(if accent.apart_from(&warnings) {
         accent.mix(scheme.surface, PALE)
     } else {
-        // Toward the muted or the plain text colour, whichever stands farther from every warning.
-        let farthest =
-            |c: &versekit_core::theme::Color| warnings.map(|w| c.distance(w)).into_iter().fold(f64::MAX, f64::min);
-        let (muted, plain) = (accent.mix(scheme.sub, MUTED), accent.mix(scheme.fg, MUTED));
-        if farthest(&muted) > farthest(&plain) { muted } else { plain }
+        scheme.sub.mix(scheme.fg, NEUTRAL)
     })
 }
 
@@ -656,12 +654,28 @@ fn alone_hint(body: &Body, health: Option<f64>, values: &[StripValue]) -> String
     lines.join("\n")
 }
 
-/// A body with injuries for the sample of the preview: the left arm tier 3, the torso tier 2.
-pub fn sample_body() -> Body {
+/// How badly the body of the sample page is hurt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SampleBody {
+    /// Nothing is hurt.
+    Healthy,
+    /// Only the left arm, tier 3.
+    Slight,
+    /// The left arm tier 3 and the torso tier 2.
+    #[default]
+    Severe,
+}
+
+/// The body of the sample page in the state `state`.
+pub fn sample_body(state: SampleBody) -> Body {
     let mut body = Body::default();
-    body.hurt(Part::LeftArm, 3, Some(0.8));
-    body.hurt(Part::Chest, 2, Some(0.8));
-    body.hurt(Part::Belly, 2, Some(0.8));
+    if state != SampleBody::Healthy {
+        body.hurt(Part::LeftArm, 3, Some(0.8));
+    }
+    if state == SampleBody::Severe {
+        body.hurt(Part::Chest, 2, Some(0.8));
+        body.hurt(Part::Belly, 2, Some(0.8));
+    }
     body
 }
 
@@ -686,6 +700,20 @@ mod tests {
     fn scheme_of(colour: Color32) -> versekit_core::theme::Color {
         let [r, g, b, _] = colour.to_srgba_unmultiplied();
         versekit_core::theme::Color { r, g, b }
+    }
+
+    /// The three bodies of the sample page hurt nothing, the left arm alone, and the arm with the torso.
+    #[test]
+    fn the_sample_bodies_differ_in_their_hurt_pieces() {
+        use super::{SampleBody, sample_body};
+        let hurt = |state| {
+            let body = sample_body(state);
+            Piece::ALL.into_iter().filter(|p| p.tier(&body).is_some()).count()
+        };
+        assert_eq!(hurt(SampleBody::Healthy), 0);
+        assert_eq!(hurt(SampleBody::Slight), 1);
+        assert!(hurt(SampleBody::Severe) > 1);
+        assert_eq!(SampleBody::default(), SampleBody::Severe);
     }
 
     /// A hurt part is painted in the colour of its bed and filled, the others stay in the colour of a healthy figure.
@@ -737,6 +765,22 @@ mod tests {
                 assert!(apart >= versekit_core::theme::GOOD_APART, "{} tier {tier}: {apart:.1}", scheme.id);
             }
         }
+    }
+
+    /// Where the accent stands next to a warning, a healthy figure is a plain grey, not a brown mixed from the accent.
+    #[test]
+    fn a_healthy_figure_is_grey_where_the_accent_is_near_a_warning() {
+        let mut seen = Vec::new();
+        for scheme in versekit_core::theme::schemes() {
+            if scheme.accent.apart_from(&scheme.warnings()) {
+                continue;
+            }
+            seen.push(scheme.id);
+            let c = scheme_of(healthy_colour(scheme));
+            let spread = c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
+            assert!(spread <= 16, "{}: {} is no grey", scheme.id, c.to_hex());
+        }
+        assert_eq!(seen, ["krt", "glut", "kontrast"]);
     }
 
     /// The contour of the armpits is body, not bone: under a low health it warns with the rest of the body.

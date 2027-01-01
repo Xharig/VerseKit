@@ -351,8 +351,10 @@ impl Area for BlueprintArea {
         // Keys the collection gave anew (version 4 joins bracketed class codes) are taken over here, in the state of
         // this very pass: a state written beside the pass would be written over at its end.
         plan_mod::rekey_state(pass.state, &local_all.keys().cloned().collect());
-        let state_view = BlueprintState::from_map(pass.state);
+        let mut state_view = BlueprintState::from_map(pass.state);
         let local = plan_mod::own_blueprints(&local_all, &foreign, &state_view.links);
+        // A blueprint that is here again is not removed over there, and its next going is asked about anew.
+        state_view.pending_removals.retain(|key| !local.contains_key(key));
         let mut guids: BTreeSet<String> = texts(pass.state, "guids").into_iter().collect();
         guids.extend(server.values().filter_map(|item| feed::guid_of(item.get("ref"))).map(str::to_string));
         let mut checked: BTreeMap<String, f64> = match get(pass.state, "rechecked") {
@@ -575,6 +577,7 @@ impl Area for BlueprintArea {
         let old_pending: BTreeSet<String> = texts(pass.state, "pending_removals").into_iter().collect();
         let pending: BTreeSet<String> = old_pending
             .difference(&done)
+            .filter(|k| !local.contains_key(*k))
             .filter(|k| linked.get(*k).is_some_and(|bt| server.contains_key(bt)))
             .cloned()
             .collect();

@@ -24,6 +24,9 @@
 //! the installed game). While the game runs, `VERSEKIT_TESTUMGEBUNG` and `VERSEKIT_P4K_TROTZ_SPIEL=1` let a copy of
 //! the archive be read.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Value as Json, json};
@@ -63,25 +66,27 @@ struct Catalogs {
     starters: HashMap<String, Vec<String>>,
 }
 
-fn scmdb() -> Json {
-    let path = std::env::var_os("VERSEKIT_SCMDB_MERGED").expect("set VERSEKIT_SCMDB_MERGED");
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+/// The readings of the game and scmdb's file.
+fn both() -> Option<(Catalogs, Json)> {
+    let path = needs::var("VERSEKIT_SCMDB_MERGED")?;
+    let folder = needs::game_folder()?;
+    let scmdb = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    Some((read(folder), scmdb))
 }
 
-fn read() -> Catalogs {
-    let game = match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    };
+fn read(folder: std::path::PathBuf) -> Catalogs {
+    let game = GameData::open(folder).unwrap();
     let parse = |bytes: Vec<u8>| -> Json { serde_json::from_slice(&bytes).unwrap() };
     let blueprints = game.blueprints(&game.localization(Language::English).unwrap()).unwrap();
     let contracts = game.contract_catalog().unwrap();
+    // One catalog holds the faction reputations and the scales.
+    let reputation = parse(game.reputation_catalog().unwrap());
     Catalogs {
         contracts: parse(reputation::with_listed_ranks(&contracts, &blueprints.listed_ranks()).unwrap()),
         keys: blueprints.shown_keys,
         starters: blueprints.starters,
-        factions: parse(game.catalog_of("libs/foundry/records/factions/factionreputation/").unwrap()),
-        reputation: parse(game.catalog_of("libs/foundry/records/reputation/").unwrap()),
+        factions: reputation.clone(),
+        reputation,
     }
 }
 
@@ -245,7 +250,8 @@ fn compare(catalogs: &Catalogs, scmdb: &Json) -> Vec<String> {
 #[test]
 #[ignore = "reads the game archive and scmdb's file"]
 fn the_ranks_match_scmdb() {
-    let lines = compare(&read(), &scmdb());
+    let Some((catalogs, scmdb)) = both() else { return };
+    let lines = compare(&catalogs, &scmdb);
     for line in &lines {
         println!("  {line}");
     }
@@ -267,7 +273,7 @@ fn starter_counts(table: &versekit_core::jsonio::Map) -> BTreeMap<String, i64> {
 #[test]
 #[ignore = "reads the game archive and scmdb's file"]
 fn the_starter_contracts_match_scmdb() {
-    let (catalogs, scmdb) = (read(), scmdb());
+    let Some((catalogs, scmdb)) = both() else { return };
     let standings = reputation::standings(&catalogs.reputation);
     let scales = reputation::scales(&catalogs.reputation);
     let factions = reputation::names(&catalogs.factions, "factionReputations");
@@ -306,7 +312,7 @@ fn the_starter_contracts_match_scmdb() {
 #[test]
 #[ignore = "reads the game archive and scmdb's file"]
 fn a_dropped_requirement_is_found() {
-    let (mut catalogs, scmdb) = (read(), scmdb());
+    let Some((mut catalogs, scmdb)) = both() else { return };
     let asked: BTreeSet<String> = scmdb["contracts"]
         .as_array()
         .into_iter()

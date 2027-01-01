@@ -20,6 +20,9 @@
 //! Run with `VERSEKIT_CHANNEL_FOLDER=<LIVE folder> cargo test -p versekit-gamedata --release --test enemies_real --
 //! --ignored --nocapture`; the game must not run. Reads the archive only.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::{BTreeMap, HashMap};
 
 use versekit_core::contract_enemies::{self as stored, Entry};
@@ -29,10 +32,8 @@ use versekit_gamedata::contract_enemies::{self, Side};
 #[test]
 #[ignore = "reads the game data"]
 fn census_of_the_enemies_of_the_contracts() {
-    let game = match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    };
+    let Some(folder) = needs::game_folder() else { return };
+    let game = GameData::open(folder).unwrap();
     let catalog: serde_json::Value = serde_json::from_slice(&game.contract_catalog().unwrap()).unwrap();
     let census = contract_enemies::census(&catalog);
     let mut by_side: BTreeMap<String, (usize, usize)> = BTreeMap::new();

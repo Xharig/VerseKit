@@ -17,7 +17,9 @@ p4kx-archive.workspace = true
 p4kx-cryxml.workspace = true
 p4kx-dataforge.workspace = true
 p4kx-export.workspace = true
+p4kx-extraction.workspace = true
 p4kx-localization.workspace = true
+rayon.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 versekit-core.workspace = true

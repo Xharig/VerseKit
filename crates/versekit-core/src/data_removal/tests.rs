@@ -416,6 +416,8 @@ fn the_known_files_are_the_names_of_the_program_and_the_copies_it_makes_beside_t
         "bestand.bak.json.4711-1.tmp",
         "einstellungen.kaputt-20261101-120000.json",
         "einstellungen.kaputt-20261101-120000-3.json",
+        "hangar.vor-kartell-20261230-120000.json",
+        "hangar.vor-entfernen-20261230-120000-02.json",
         "update-helfer.1.txt",
         "injektion-urtext@PTU.json", // privacy-ok: file name with a channel after the @, not an e-mail
         "absturz-overlay.txt",
@@ -437,6 +439,7 @@ fn the_known_files_are_the_names_of_the_program_and_the_copies_it_makes_beside_t
         "bericht.2026.txt",
         "bestand.privat.json",
         "einstellungen.kaputt-gestern.json",
+        "hangar.vor-entfernen-gestern.json",
         "bestand.json.alt.tmp",
         // The state of the Basetool needs its content; a channel that is none.
         "basetool-inst_7.json",
@@ -444,6 +447,20 @@ fn the_known_files_are_the_names_of_the_program_and_the_copies_it_makes_beside_t
     ] {
         assert!(!known_file(name), "{name}");
     }
+}
+
+/// A damaged list of the own reports that was put aside holds their secrets: it goes with the data, from where the
+/// list lay.
+#[test]
+fn a_damaged_list_of_reports_put_aside_goes_with_the_data() {
+    let nowhere = Path::new("gibt-es-nicht");
+    for name in ["beschaedigt-1798000000-meldungen.json", "beschaedigt-1798000000-meldungen-test.json"] {
+        assert!(known_file(name), "{name}");
+        let home = crate::paths::subfolder(name.trim_start_matches("beschaedigt-1798000000-"));
+        assert!(owned_named(home, name, nowhere), "{name} in {home}");
+    }
+    assert!(!known_file("beschaedigt-meine-meldungen.json"));
+    assert!(!known_file("beschaedigt-1798000000-notizen.privat.json"));
 }
 
 /// The flight log is a movement profile: it goes with the data, with its copies, and only from `Intern`.
@@ -584,7 +601,8 @@ fn a_known_name_goes_only_in_the_subfolder_the_program_puts_it_in() {
 #[test]
 fn every_file_name_of_the_program_is_known_or_named_as_no_data() {
     // Names that are no data of the program in its own subfolders, each with where it lies.
-    const NO_DATA: [&str; 15] = [
+    const NO_DATA: [&str; 21] = [
+        "scan-bilder.zip", // the name of what goes out with a report, never a file of the program
         // The build a test channel had, in its folder `Kanaele/<channel>`, which is cleared whole.
         "stand.txt",
         // The admin password of the org server: in the data folder of that server, which an org hosts on its own
@@ -606,6 +624,11 @@ fn every_file_name_of_the_program_is_known_or_named_as_no_data() {
         "SHA256SUMS.txt",
         // Shipped with the program, read from its own folder.
         "signatur-ziffern.json",
+        // The licence texts of the libraries, shipped beside the program and removed with it.
+        "LIZENZEN-Bibliotheken.txt",
+        // Two of those texts in the repository, read while building only.
+        "crates/versekit-licences/texts/egui-MIT.txt",
+        "crates/versekit-licences/texts/Apache-2.0.txt",
         // The note of the original texts beside a translated file in the game folder.
         ".urtext.json",
         // Files of the parity checks in their scratch folders.
@@ -614,6 +637,10 @@ fn every_file_name_of_the_program_is_known_or_named_as_no_data() {
         "ergebnis.json",
         // The layout of the dials inside the Stream Deck plugin, written into its package, never into a data folder.
         "layouts/regler.json",
+        // The ending of a preset file, which the player saves where he likes and keeps.
+        crate::telemetry::preset_file::EXTENSION,
+        // The file of a release that counts the active installations: fetched and thrown away, never stored.
+        crate::active_count::FILE_NAME,
     ];
     let pattern =
         regex::Regex::new(r#"const [A-Z_0-9]+: &(?:'static )?str = "([^"]+\.(?:json|txt|bin|log|zip))""#).unwrap();

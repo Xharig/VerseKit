@@ -212,11 +212,17 @@ pub struct Stamp {
     /// Which values of the items the reading gave ([`ITEM_VALUES_MARK`]); 0 in a cache without the field.
     #[serde(default)]
     values_mark: i64,
+    /// Whether the reading of the archive gave no mining equipment and there was none before: its missing file is no
+    /// reason to read the archive again.
+    #[serde(default)]
+    no_mining: bool,
 }
 
 /// Which values of the items the archive reading gives (1: cooling, power, drive speed and fuel use of coolers,
-/// power plants and quantum drives). A cache of the archive with another mark is read again once.
-const ITEM_VALUES_MARK: i64 = 1;
+/// power plants and quantum drives; 2: the makers of products that name none; 3: the makers the descriptions name;
+/// 4: the positions of the recipe slots; 5: the time of taking apart, whose seconds were lost). A cache with another
+/// mark is read again once.
+const ITEM_VALUES_MARK: i64 = 5;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Stored {
@@ -237,7 +243,12 @@ fn archive_stamp(channel_folder: Option<&Path>) -> (String, u64, u128) {
 
 fn read_cache(file: &str) -> Option<Stored> {
     let text = fs::read_to_string(file).ok()?;
-    let stored: Stored = serde_json::from_str(&text).ok()?;
+    let mut stored: Stored = serde_json::from_str(&text).ok()?;
+    // An earlier reading kept 0 seconds for taking apart. The reading again waits for the game to close, so the
+    // default stands in until then.
+    if stored.values.dismantle.seconds <= 0 {
+        stored.values.dismantle.seconds = crate::values::Dismantle::default().seconds;
+    }
     (stored.stamp.format == CACHE_FORMAT).then_some(stored)
 }
 
@@ -446,7 +457,7 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                     versekit_core::refining::game_file_outdated(&file.to_string_lossy())
                 });
             // The mining equipment came with the answer whether a rock cracks, the same way.
-            let mining_missing = missing_beside(versekit_core::mining_gear::FILE);
+            let mining_missing = !stamp.no_mining && missing_beside(versekit_core::mining_gear::FILE);
             // The size, class, grade and maker of the items for the catalog of the shops, the same way.
             let traits_missing = missing_beside(versekit_core::shops::ITEM_TRAITS_FILE);
             // The parts of 5.2.1 carry the class names and what a paint requires: a file of an older format is
@@ -467,11 +478,10 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                     let file = folder.join(crate::ship_slots::SHIPS_FILE);
                     file.exists() && values_mark_of(&file) != Some(crate::ship_slots::VALUES_MARK)
                 });
-            // The same for the item values that came later: the cache itself says which it holds.
-            let item_values_outdated = stamp.source == "archive"
-                && !archive.is_empty()
-                && supply.game_closed()
-                && stamp.values_mark != ITEM_VALUES_MARK;
+            // The same for the item values that came later: the cache itself says which it holds. Values of scmdb
+            // are asked for again, which needs the network instead of the archive.
+            let source_there = if stamp.source == "archive" { !archive.is_empty() } else { !supply.is_off() };
+            let item_values_outdated = stamp.values_mark != ITEM_VALUES_MARK && source_there && supply.game_closed();
             // The files beside the cache cannot be written either where the cache cannot: held values are not due
             // for what is missing beside them, or the archive would be read at every ask.
             if held {
@@ -563,6 +573,7 @@ impl Rebuild {
         let game = folder.map(GameData::open);
         drop(topic);
         let build = game.as_ref().and_then(|g| g.as_ref().ok()).and_then(GameData::scmdb_build);
+        let mut no_mining = false;
         let archive: Result<GameValues, Error> = match game {
             Some(game) => game.and_then(|game| {
                 if cancelled() {
@@ -585,7 +596,7 @@ impl Rebuild {
                 if cancelled() {
                     return Err(Error::Cancelled);
                 }
-                self.keep_slots(&game, Ok(forge));
+                no_mining = self.keep_slots(&game, Ok(forge));
                 Ok(values)
             }),
             None => Err(Error::NoGameFolder),
@@ -624,6 +635,7 @@ impl Rebuild {
         }
         let (list, _error) = self.supply.corrections(values.build.as_deref().or(build.as_deref()));
         corrections::apply(&mut values, &list);
+        crate::craft_book::complete_makers(&mut values);
         let (archive_path, size, modified) = archive_stamp(folder);
         let filled = source == Source::Scmdb || scmdb_error.is_none() && cross_check.is_some();
         let asked = !self.supply.is_off();
@@ -637,6 +649,7 @@ impl Rebuild {
                 attempt: if asked { now() } else { 0 },
                 source: if source == Source::Archive { "archive" } else { "scmdb" }.into(),
                 values_mark: ITEM_VALUES_MARK,
+                no_mining,
             },
             values,
         };
@@ -744,38 +757,21 @@ impl Rebuild {
     /// Keeps the slots of the ships and the parts with slots of the archive beside the cache, where the hangar
     /// finds them before erkul's ([`crate::ship_slots`]). A reading or a write that fails leaves the files as they
     /// were: the hangar then reads erkul's, and a parts file of an older format stays in use (and due again).
-    fn keep_slots(&self, game: &GameData, forge: Result<Vec<u8>, Error>) {
-        let Some(folder) = Path::new(&self.cache_file).parent() else { return };
+    /// Whether the archive gave no mining equipment and there is none ([`write_slot_files`]).
+    fn keep_slots(&self, game: &GameData, forge: Result<Vec<u8>, Error>) -> bool {
+        let Some(folder) = Path::new(&self.cache_file).parent() else { return false };
         // While the game runs the slots wait for the next start with the game closed: the files stay missing
         // or as they were, and the hangar reads what it has.
         if !self.supply.game_closed() {
-            return;
+            return false;
         }
-        let bytes = match forge {
-            Ok(bytes) => bytes,
-            Err(error) => return versekit_core::errors::record("values.slots", &error),
-        };
-        match game.slots_and_mining_from(bytes) {
-            Ok((ships, parts, mining)) => {
-                for (name, value) in [
-                    (crate::ship_slots::SHIPS_FILE, ships),
-                    (crate::ship_slots::PARTS_FILE, parts),
-                    (versekit_core::mining_gear::FILE, mining),
-                ] {
-                    let file = folder.join(name).to_string_lossy().into_owned();
-                    // A reading that finds no or far fewer ships keeps the list of ships there was.
-                    if name == crate::ship_slots::SHIPS_FILE && fewer_ships(&file, &value) {
-                        continue;
-                    }
-                    let text = jsonio::dumps(&value, None, false);
-                    if let Err(error) = jsonio::write_text_atomic(&file, &text, Newline::Native)
-                        && !writeguard::refused(&error)
-                    {
-                        versekit_core::errors::record("values.slots_write", &error);
-                    }
-                }
+        let read = forge.and_then(|bytes| game.slots_and_mining_from(bytes));
+        match read {
+            Ok((ships, parts, mining)) => write_slot_files(folder, &ships, &parts, &mining),
+            Err(error) => {
+                versekit_core::errors::record_chain("values.slots", &error);
+                false
             }
-            Err(error) => versekit_core::errors::record("values.slots", &error),
         }
     }
 
@@ -793,6 +789,38 @@ impl Rebuild {
         }
         pending
     }
+}
+
+/// Writes the files of one reading of the slots into `folder`. The ships come last and only after the others are
+/// written: their mark alone asks for a new reading. A mining file without laser heads was read without the values of
+/// the parts and is not written; the one before stays. Whether there is no mining file then.
+fn write_slot_files(folder: &Path, ships: &jsonio::Value, parts: &jsonio::Value, mining: &jsonio::Value) -> bool {
+    let write = |name: &str, value: &jsonio::Value| {
+        let file = folder.join(name).to_string_lossy().into_owned();
+        let text = jsonio::dumps(value, None, false);
+        match jsonio::write_text_atomic(&file, &text, Newline::Native) {
+            Err(error) if !writeguard::refused(&error) => {
+                versekit_core::errors::record_chain("values.slots_write", &error);
+                false
+            }
+            _ => true,
+        }
+    };
+    let mut written = write(crate::ship_slots::PARTS_FILE, parts);
+    let heads = matches!(mining.get("koepfe"), Some(jsonio::Value::Array(heads)) if !heads.is_empty());
+    let mut no_mining = false;
+    if heads {
+        written &= write(versekit_core::mining_gear::FILE, mining);
+    } else {
+        versekit_core::errors::record("values.mining", &"the reading of the archive gave no mining laser heads");
+        no_mining = !folder.join(versekit_core::mining_gear::FILE).exists();
+    }
+    let file = folder.join(crate::ship_slots::SHIPS_FILE).to_string_lossy().into_owned();
+    // A reading that finds no or far fewer ships keeps the list of ships there was.
+    if written && !fewer_ships(&file, ships) {
+        write(crate::ship_slots::SHIPS_FILE, ships);
+    }
+    no_mining
 }
 
 /// Whether the ships read (`new`, the content of the ships file) are none or far fewer than those the file at `file`
@@ -994,6 +1022,63 @@ mod tests {
     }
 
     #[test]
+    fn a_mining_file_the_archive_gave_none_of_is_no_reason_to_read_it_again() {
+        let dir = folder("no-mining");
+        let file = dir.join(CACHE_FILE).to_string_lossy().into_owned();
+        fs::write(dir.join(ARCHIVE_NAME), b"archive").unwrap();
+        let (path, size, modified) = archive_stamp(Some(&dir));
+        fs::write(dir.join(crate::refining_processes::FILE), b"{}").unwrap();
+        fs::write(dir.join(versekit_core::shops::ITEM_TRAITS_FILE), b"{}").unwrap();
+        let ships = format!(r#"{{"format": 4, "werte_stand": {}, "schiffe": {{}}}}"#, crate::ship_slots::VALUES_MARK);
+        fs::write(dir.join(crate::ship_slots::SHIPS_FILE), ships).unwrap();
+        let due = |no_mining: bool| {
+            let stamp = Stamp {
+                format: CACHE_FORMAT,
+                archive: path.clone(),
+                size,
+                modified,
+                filled: true,
+                attempt: 1,
+                source: "archive".into(),
+                values_mark: ITEM_VALUES_MARK,
+                no_mining,
+            };
+            write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
+            start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some()
+        };
+        assert!(due(false), "the mining equipment is missing");
+        assert!(!due(true), "the archive gave none");
+    }
+
+    #[test]
+    fn the_slot_files_are_written_with_the_ships_last_and_a_mining_file_without_heads_is_told() {
+        use jsonio::Value as J;
+        let object = |key: &str, value: J| J::Object(vec![(key.into(), value)]);
+        let (ships, parts) = (object("schiffe", J::Object(Vec::new())), object("teile", J::Object(Vec::new())));
+        let heads = object("koepfe", J::Array(vec![J::str("laser")]));
+        let none = object("koepfe", J::Array(Vec::new()));
+        let dir = folder("slot-files");
+        let ships_file = dir.join(crate::ship_slots::SHIPS_FILE);
+        let mining_file = dir.join(versekit_core::mining_gear::FILE);
+        let write = |mining: &J| versekit_core::errors::captured(|| write_slot_files(&dir, &ships, &parts, mining));
+        let (no_mining, caught) = write(&none);
+        assert!(no_mining && !mining_file.exists() && ships_file.exists());
+        assert_eq!(caught.iter().map(|line| line.label.as_str()).collect::<Vec<_>>(), ["values.mining"]);
+        let (no_mining, caught) = write(&heads);
+        assert!(!no_mining && mining_file.exists() && caught.is_empty());
+        let (no_mining, _) = write(&none);
+        assert!(!no_mining, "the mining file from before stays");
+        // The parts cannot be written: the ships stay as they were, so that the archive is read again.
+        fs::remove_file(&ships_file).unwrap();
+        fs::remove_file(dir.join(crate::ship_slots::PARTS_FILE)).unwrap();
+        fs::create_dir(dir.join(crate::ship_slots::PARTS_FILE)).unwrap();
+        let (_, caught) = write(&heads);
+        assert!(!ships_file.exists(), "the ships are not written over parts that failed");
+        assert_eq!(caught.iter().map(|line| line.label.as_str()).collect::<Vec<_>>(), ["values.slots_write"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn without_a_cache_the_reading_is_due_and_there_are_no_values() {
         let dir = folder("none");
         let file = dir.join(CACHE_FILE).to_string_lossy().into_owned();
@@ -1018,6 +1103,7 @@ mod tests {
             attempt: 1,
             source: "archive".into(),
             values_mark: ITEM_VALUES_MARK,
+            no_mining: false,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         // A cache from before 5.2.0 has no slots of the ships beside it: they are read once.
@@ -1096,6 +1182,7 @@ mod tests {
                 attempt: 1,
                 source: source.into(),
                 values_mark,
+                no_mining: false,
             };
             write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         };
@@ -1107,7 +1194,10 @@ mod tests {
         assert!(old.rebuild.is_some(), "read again once");
         assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "but not while the game runs");
         write("scmdb", 0);
-        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_none(), "scmdb gives these values itself");
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_none(), "scmdb cannot be asked");
+        assert!(start(Some(&dir), &file, Arc::new(Brings)).rebuild.is_some(), "scmdb is asked again");
+        write("scmdb", ITEM_VALUES_MARK);
+        assert!(start(Some(&dir), &file, Arc::new(Brings)).rebuild.is_none(), "but only once");
         // A cache written without the field at all.
         write("archive", ITEM_VALUES_MARK);
         let without = fs::read_to_string(&file).unwrap().replace(&format!(",\"values_mark\":{ITEM_VALUES_MARK}"), "");
@@ -1250,6 +1340,7 @@ mod tests {
             attempt: 0,
             source: source.into(),
             values_mark: ITEM_VALUES_MARK,
+            no_mining: false,
         };
         write_cache(&file, &Stored { stamp: stamp("archive"), values: values.clone() }).unwrap();
         let kept = kept_for_archive(&dir, &file).expect("the values of this archive");
@@ -1281,6 +1372,7 @@ mod tests {
             attempt: 1,
             source: "archive".into(),
             values_mark: ITEM_VALUES_MARK,
+            no_mining: false,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         // The slot file is missing, but the game runs: nothing is read now.
@@ -1302,6 +1394,121 @@ mod tests {
         fn corrections(&self, _build: Option<&str>) -> (Vec<Correction>, Option<String>) {
             (Vec::new(), None)
         }
+    }
+
+    /// The values handed on name the maker at the product where only the blueprint has it.
+    #[test]
+    fn the_values_read_name_the_maker_of_a_product_that_has_none() {
+        struct Helmet;
+        impl Supply for Helmet {
+            fn scmdb_values(&self, _build: &str) -> Result<GameValues, String> {
+                let mut values = GameValues::default();
+                values.items.insert("h".into(), crate::values::ItemValues { guid: "h".into(), ..Default::default() });
+                values.recipes.push(crate::values::Recipe {
+                    tag: "BP_CRAFT_clda_helmet".into(),
+                    product: Some("h".into()),
+                    manufacturer: Some("Caldera".into()),
+                    ..Default::default()
+                });
+                Ok(values)
+            }
+            fn current_build(&self) -> Result<String, String> {
+                Ok("5.0.0-live.1".into())
+            }
+            fn corrections(&self, _build: Option<&str>) -> (Vec<Correction>, Option<String>) {
+                (Vec::new(), None)
+            }
+        }
+        let file = folder("makers").join(CACHE_FILE).to_string_lossy().into_owned();
+        let maker = |values: &GameValues| values.items["h"].manufacturer.clone();
+        let built = start(None, &file, Arc::new(Helmet)).rebuild.expect("a reading").run().expect("values");
+        assert_eq!(maker(&built.values).as_deref(), Some("Caldera"));
+        // The cache as the version before kept it, of the same build: shown without the maker, then read again once.
+        let mut kept = read_cache(&file).expect("a cache");
+        kept.stamp.values_mark = 1;
+        kept.values.recipes[0].manufacturer = None;
+        kept.values.items.get_mut("h").unwrap().manufacturer = None;
+        write_cache(&file, &kept).unwrap();
+        let updated = start(None, &file, Arc::new(Helmet));
+        assert_eq!(maker(&updated.values.expect("the old values")), None);
+        assert!(updated.rebuild.expect("read again").run().is_some());
+        let after = start(None, &file, Arc::new(Helmet));
+        assert_eq!(maker(&after.values.expect("the new values")).as_deref(), Some("Caldera"));
+        assert!(after.rebuild.is_none(), "only once");
+    }
+
+    /// A cache with the mark before the positions of the recipe slots is read again once and has them then.
+    #[test]
+    fn a_cache_with_the_makers_of_the_descriptions_gets_the_slot_positions_once() {
+        struct Positions;
+        impl Supply for Positions {
+            fn scmdb_values(&self, _build: &str) -> Result<GameValues, String> {
+                let slot = crate::values::Slot {
+                    name: "Barrel".into(),
+                    options: Vec::new(),
+                    modifiers: Vec::new(),
+                    positions: vec![versekit_core::recipe_position::Position::mandatory(0)],
+                };
+                let mut values = GameValues::default();
+                values.recipes.push(crate::values::Recipe {
+                    tag: "BP_CRAFT_gun".into(),
+                    tiers: vec![crate::values::RecipeTier { craft_time_seconds: None, slots: vec![slot] }],
+                    ..Default::default()
+                });
+                Ok(values)
+            }
+            fn current_build(&self) -> Result<String, String> {
+                Ok("5.0.0-live.1".into())
+            }
+            fn corrections(&self, _build: Option<&str>) -> (Vec<Correction>, Option<String>) {
+                (Vec::new(), None)
+            }
+        }
+        let file = folder("positions").join(CACHE_FILE).to_string_lossy().into_owned();
+        let positions = |values: &GameValues| values.recipes[0].tiers[0].slots[0].positions.len();
+        let built = start(None, &file, Arc::new(Positions)).rebuild.expect("a reading").run().expect("values");
+        assert_eq!(positions(&built.values), 1);
+        let mut kept = read_cache(&file).expect("a cache");
+        kept.stamp.values_mark = 3;
+        kept.values.recipes[0].tiers[0].slots[0].positions.clear();
+        write_cache(&file, &kept).unwrap();
+        let updated = start(None, &file, Arc::new(Positions));
+        assert_eq!(positions(&updated.values.expect("the old values")), 0);
+        assert!(updated.rebuild.expect("read again").run().is_some());
+        let after = start(None, &file, Arc::new(Positions));
+        assert_eq!(positions(&after.values.expect("the new values")), 1);
+        assert!(after.rebuild.is_none(), "only once");
+    }
+
+    /// A cache with 0 seconds for taking apart shows the default at once and is read again once.
+    #[test]
+    fn a_cache_without_the_time_of_taking_apart_shows_the_default_and_is_read_again_once() {
+        struct Longer;
+        impl Supply for Longer {
+            fn scmdb_values(&self, _build: &str) -> Result<GameValues, String> {
+                let mut values = GameValues::default();
+                values.dismantle.seconds = 40;
+                Ok(values)
+            }
+            fn current_build(&self) -> Result<String, String> {
+                Ok("5.0.0-live.1".into())
+            }
+            fn corrections(&self, _build: Option<&str>) -> (Vec<Correction>, Option<String>) {
+                (Vec::new(), None)
+            }
+        }
+        let file = folder("dismantle").join(CACHE_FILE).to_string_lossy().into_owned();
+        start(None, &file, Arc::new(Longer)).rebuild.expect("a reading").run().expect("values");
+        let mut kept = read_cache(&file).expect("a cache");
+        kept.stamp.values_mark = 4;
+        kept.values.dismantle.seconds = 0;
+        write_cache(&file, &kept).unwrap();
+        let updated = start(None, &file, Arc::new(Longer));
+        assert_eq!(updated.values.expect("the old values").dismantle.seconds, 15);
+        assert!(updated.rebuild.expect("read again").run().is_some());
+        let after = start(None, &file, Arc::new(Longer));
+        assert_eq!(after.values.expect("the new values").dismantle.seconds, 40);
+        assert!(after.rebuild.is_none(), "only once");
     }
 
     /// A cache file that cannot be written (a read-only folder, a full disk): the values are read once per run and
@@ -1336,6 +1543,7 @@ mod tests {
                 attempt: 0,
                 source: "scmdb".into(),
                 values_mark: ITEM_VALUES_MARK,
+                no_mining: false,
             },
             values: GameValues::default(),
         };
@@ -1357,6 +1565,7 @@ mod tests {
             attempt: now().saturating_sub(RETRY_SECONDS + 10),
             source: "archive".into(),
             values_mark: ITEM_VALUES_MARK,
+            no_mining: false,
         };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         assert!(start(None, &file, Arc::new(Offline)).rebuild.is_none(), "no network: asking again is pointless");

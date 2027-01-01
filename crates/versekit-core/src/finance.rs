@@ -521,7 +521,7 @@ pub fn play_seconds(spans: &[(i64, i64)], window: Window) -> i64 {
 
 /// aUEC per hour of play; `None` below [`MIN_PLAY_SECONDS`] of play, where the quotient says nothing.
 pub fn per_hour(amount: f64, play_seconds: i64) -> Option<f64> {
-    (play_seconds >= MIN_PLAY_SECONDS).then(|| amount / (play_seconds as f64 / 3600.0))
+    (play_seconds >= MIN_PLAY_SECONDS).then_some(amount / (play_seconds as f64 / 3600.0))
 }
 
 // ---------------------------------------------------------------------------

@@ -82,18 +82,24 @@ fn only_the_steps_that_count_records_know_their_part() {
     let run = begin(None);
     let report = reporter();
     assert_eq!(run.snapshot().step_fraction, None, "opening the archive does not count");
-    step(Step::Reputation);
+    step(Step::Places);
+    assert_eq!(run.snapshot().step_fraction, None, "the places are read with the contracts");
+    step(Step::Blueprints);
     assert_eq!(run.snapshot().step_fraction, Some(0.0));
     report.reading_begins();
     report.records(1, 5000, 5000);
     let first = run.snapshot().step_fraction.unwrap();
-    assert!((first - 0.5).abs() < 1e-9, "one reading of two is half the step: {first}");
+    assert!((first - 1.0 / 3.0).abs() < 1e-9, "one reading of three is a third of the step: {first}");
     report.reading_ends();
-    assert!((run.snapshot().step_fraction.unwrap() - 0.5).abs() < 1e-9, "the reading ended, the half stays");
-    report.reading_begins();
-    report.records(1, 5000, 5000);
-    report.reading_ends();
+    assert!((run.snapshot().step_fraction.unwrap() - 1.0 / 3.0).abs() < 1e-9, "the reading ended, the third stays");
+    for _ in 0..2 {
+        report.reading_begins();
+        report.records(1, 5000, 5000);
+        report.reading_ends();
+    }
     assert!((run.snapshot().step_fraction.unwrap() - 1.0).abs() < 1e-9);
+    step(Step::Reputation);
+    assert_eq!(run.snapshot().step_fraction, None, "the reputation is read with the contracts");
     step(Step::Scmdb);
     assert_eq!(run.snapshot().step_fraction, None, "scmdb's fetch has no total");
 }

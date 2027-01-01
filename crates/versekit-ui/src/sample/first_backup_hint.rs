@@ -121,6 +121,11 @@ mod tests {
         (dir, file)
     }
 
+    /// Waits for the writes the page handed to the thread of the late writes, as the end of the program does.
+    fn written() {
+        versekit_core::late_write::finish(std::time::Duration::from_secs(120));
+    }
+
     fn page_on(dir: &Path) -> SamplePage {
         versekit_core::theme::set_current("original");
         language::set_thread_language(language::Choice::De);
@@ -145,6 +150,7 @@ mod tests {
         bench.click(&language::t("hf_schliessen"));
         assert!(!bench.page.first_backup_hint_open());
         // The next start of the window: no note.
+        written();
         let mut again = page_on(&dir);
         assert!(!again.open_first_backup_hint(), "once");
         let _ = std::fs::remove_dir_all(dir);
@@ -165,6 +171,7 @@ mod tests {
         bench.page.setup = None;
         let texts = bench.settle();
         assert!(shows(&texts, &language::t("erst_sich_hinweis_titel")), "after the assistant: {texts:?}");
+        written();
         assert!(!page_on(&dir).open_first_backup_hint(), "now it is told");
         let _ = std::fs::remove_dir_all(dir);
     }

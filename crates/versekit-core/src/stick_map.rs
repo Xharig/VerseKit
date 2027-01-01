@@ -34,6 +34,8 @@ use std::collections::BTreeMap;
 use crate::controls::{Devices, Profile, Source};
 use crate::key_map::Scene;
 
+pub mod learned;
+
 /// The vendor number of Virpil in the id of a device, as the game writes it (`43F43344-…`: product, then vendor).
 pub const VIRPIL_VENDOR: &str = "3344";
 
@@ -134,14 +136,28 @@ pub enum Grip {
     GladiatorRight,
     /// The VKB Gladiator NXT EVO for the left hand.
     GladiatorLeft,
+    /// The throttle Virpil MongoosT-50CM3; its numbers are taught in, as are those of the devices below.
+    MongoostThrottle,
+    /// The Logitech X52: the throttle and the stick are one device with two pictures.
+    X52,
+    /// The stick of the Logitech X56.
+    X56Stick,
+    /// The throttle of the Logitech X56.
+    X56Throttle,
 }
 
 /// Which of the pictures of the maps the base of the SOL-R 2 wears (see [`Grip::picture_index`]).
 pub const SOL_BASE_PICTURE: usize = 5;
+/// Which of the pictures of the maps the stick of the X52 wears.
+pub const X52_STICK_PICTURE: usize = 15;
+/// Which of the pictures of the maps the finger side of the MongoosT throttle wears.
+pub const MONGOOST_SIDE_PICTURE: usize = 18;
+/// Which of the pictures of the maps the finger side of the X52 throttle wears.
+pub const X52_SIDE_PICTURE: usize = 19;
 
 impl Grip {
     /// Every grip: the grip, the word the setting keeps, the key of its name.
-    pub const ALL: [(Grip, &'static str, &'static str); 12] = [
+    pub const ALL: [(Grip, &'static str, &'static str); 16] = [
         (Grip::AlphaPrimeLeft, "alpha_prime_l", "s_jk_g_alpha_l"),
         (Grip::AlphaPrimeRight, "alpha_prime_r", "s_jk_g_alpha_r"),
         (Grip::AcePedals, "ace_pedals", "s_jk_g_ace_pedals"),
@@ -154,6 +170,10 @@ impl Grip {
         (Grip::WarthogThrottle, "warthog_throttle", "s_jk_g_warthog_throttle"),
         (Grip::GladiatorRight, "gladiator_r", "s_jk_g_gladiator_r"),
         (Grip::GladiatorLeft, "gladiator_l", "s_jk_g_gladiator_l"),
+        (Grip::MongoostThrottle, "mongoost_throttle", "s_jk_g_mongoost"),
+        (Grip::X52, "x52", "s_jk_g_x52"),
+        (Grip::X56Stick, "x56_stick", "s_jk_g_x56_stick"),
+        (Grip::X56Throttle, "x56_throttle", "s_jk_g_x56_schub"),
     ];
 
     /// Whether the map is that of pedals.
@@ -169,6 +189,33 @@ impl Grip {
     /// Whether the map is that of the Thrustmaster SOL-R 2.
     pub fn is_sol_r(self) -> bool {
         matches!(self, Grip::SolRLeft | Grip::SolRRight)
+    }
+
+    /// Whether the numbers of the device are taught in by the player ([`crate::stick_learn`]): its controls carry
+    /// slots, not inputs.
+    pub fn is_learned(self) -> bool {
+        matches!(self, Grip::MongoostThrottle | Grip::X52 | Grip::X56Stick | Grip::X56Throttle)
+    }
+
+    /// The picture that lies at [`Layout::base`], by its place among the pictures of the maps.
+    pub fn second_picture(self) -> Option<usize> {
+        match self {
+            Grip::SolRLeft | Grip::SolRRight => Some(SOL_BASE_PICTURE),
+            Grip::X52 => Some(X52_STICK_PICTURE),
+            Grip::MongoostThrottle => Some(MONGOOST_SIDE_PICTURE),
+            _ => None,
+        }
+    }
+
+    /// The picture that lies at [`Layout::third`], by its place among the pictures of the maps.
+    pub fn third_picture(self) -> Option<usize> {
+        (self == Grip::X52).then_some(X52_SIDE_PICTURE)
+    }
+
+    /// Every picture beside the first: its place among the pictures of the maps and where it lies.
+    pub fn more_pictures(self) -> impl Iterator<Item = (usize, (f32, f32, f32, f32))> {
+        let layout = self.layout();
+        [self.second_picture().zip(layout.base), self.third_picture().zip(layout.third)].into_iter().flatten()
     }
 
     /// Whether the grip is the one of the right hand (the left grip stands before it where both are shown).
@@ -187,6 +234,10 @@ impl Grip {
                 | Grip::WarthogThrottle
                 | Grip::GladiatorRight
                 | Grip::GladiatorLeft
+                | Grip::MongoostThrottle
+                | Grip::X52
+                | Grip::X56Stick
+                | Grip::X56Throttle
         )
     }
 
@@ -202,13 +253,19 @@ impl Grip {
             Grip::WarthogStick => WARTHOG_STICK_PIC.pixels,
             Grip::WarthogThrottle => WARTHOG_THROTTLE_PIC.pixels,
             Grip::GladiatorRight | Grip::GladiatorLeft => GLADIATOR_PIC.pixels,
+            Grip::MongoostThrottle => learned::MONGOOST_PIC.pixels,
+            Grip::X52 => learned::X52_PIC.pixels,
+            Grip::X56Stick => learned::X56_STICK_PIC.pixels,
+            Grip::X56Throttle => learned::X56_THROTTLE_PIC.pixels,
         }
     }
 
     /// Which of the pictures of the maps the grip wears: 0 and 1 the left and the right Alpha, 2 the pedals, 3 and
     /// 4 the left and the right grip of the SOL-R 2 (its base is picture [`SOL_BASE_PICTURE`]), then the T.16000M
-    /// for the left hand and for the right hand, the TWCS, the Warthog stick, the Warthog throttle and the Gladiator
-    /// for the right hand and for the left hand.
+    /// for the left hand and for the right hand, the TWCS, the Warthog stick, the Warthog throttle, the Gladiator
+    /// for the right hand and for the left hand, the MongoosT throttle, the throttle of the X52 (its stick is picture
+    /// [`X52_STICK_PICTURE`]), the stick and the throttle of the X56. Behind them lie the finger sides
+    /// ([`MONGOOST_SIDE_PICTURE`], [`X52_SIDE_PICTURE`]).
     pub fn picture_index(self) -> usize {
         match self {
             Grip::AlphaPrimeLeft => 0,
@@ -223,6 +280,10 @@ impl Grip {
             Grip::WarthogThrottle => 10,
             Grip::GladiatorRight => 11,
             Grip::GladiatorLeft => 12,
+            Grip::MongoostThrottle => 13,
+            Grip::X52 => 14,
+            Grip::X56Stick => 16,
+            Grip::X56Throttle => 17,
         }
     }
 
@@ -241,6 +302,10 @@ impl Grip {
             Grip::WarthogThrottle => ("s_jk_g_warthog_throttle", "s_jk_g_warthog_throttle_h"),
             Grip::GladiatorRight => ("s_jk_g_gladiator_r", "s_jk_g_gladiator_r_h"),
             Grip::GladiatorLeft => ("s_jk_g_gladiator_l", "s_jk_g_gladiator_l_h"),
+            Grip::MongoostThrottle => ("s_jk_g_mongoost", "s_jk_g_mongoost_h"),
+            Grip::X52 => ("s_jk_g_x52", "s_jk_g_x52_h"),
+            Grip::X56Stick => ("s_jk_g_x56_stick", "s_jk_g_x56_stick_h"),
+            Grip::X56Throttle => ("s_jk_g_x56_schub", "s_jk_g_x56_schub_h"),
         }
     }
 
@@ -253,6 +318,9 @@ impl Grip {
             Grip::WarthogStick => "s_jk_g_modell_warthog_stick",
             Grip::WarthogThrottle => "s_jk_g_modell_warthog_throttle",
             Grip::GladiatorRight | Grip::GladiatorLeft => "s_jk_g_modell_gladiator",
+            Grip::MongoostThrottle => "s_jk_g_modell_mongoost",
+            Grip::X52 => "s_jk_g_modell_x52",
+            Grip::X56Stick | Grip::X56Throttle => "s_jk_g_modell_x56",
             Grip::AlphaPrimeLeft | Grip::AlphaPrimeRight | Grip::AcePedals => "s_jk_g_modell",
         }
     }
@@ -266,6 +334,7 @@ impl Grip {
             Grip::T16000mLeft | Grip::T16000mRight | Grip::Twcs | Grip::WarthogStick | Grip::WarthogThrottle => {
                 Some("s_jk_g_hinweis_handbuch")
             }
+            Grip::MongoostThrottle | Grip::X52 | Grip::X56Stick | Grip::X56Throttle => Some("s_jk_g_hinweis_anlernen"),
             Grip::AlphaPrimeLeft | Grip::AlphaPrimeRight | Grip::AcePedals => None,
         }
     }
@@ -332,8 +401,12 @@ impl Grip {
     }
 
     /// The grip a name of the base suggests: Virpil names the bases of a pair `LEFT …` and `RIGHT …` (or `L-…`,
-    /// `R-…`). Only a guess: the player confirms it.
+    /// `R-…`). Only a guess: the player confirms it. A throttle or pedals wear no grip, whatever their name begins
+    /// with (`L-VPC Throttle MT-50CM3`).
     pub fn guess(base: &str) -> Option<Grip> {
+        if !is_stick(base) {
+            return None;
+        }
         let name = base.trim().to_ascii_uppercase();
         if name.starts_with("LEFT") || name.starts_with("L-") {
             Some(Grip::AlphaPrimeLeft)
@@ -359,6 +432,10 @@ impl Grip {
             Grip::WarthogThrottle => &WARTHOG_THROTTLE_LAYOUT,
             Grip::GladiatorRight => &GLADIATOR_LAYOUT,
             Grip::GladiatorLeft => &GLADIATOR_LEFT_LAYOUT,
+            Grip::MongoostThrottle => &learned::MONGOOST,
+            Grip::X52 => &learned::X52,
+            Grip::X56Stick => &learned::X56_STICK,
+            Grip::X56Throttle => &learned::X56_THROTTLE,
         }
     }
 
@@ -374,6 +451,10 @@ impl Grip {
         const WARTHOG_THROTTLE: [Grip; 1] = [Grip::WarthogThrottle];
         const GLADIATOR: [Grip; 1] = [Grip::GladiatorRight];
         const GLADIATOR_LEFT: [Grip; 1] = [Grip::GladiatorLeft];
+        const MONGOOST: [Grip; 1] = [Grip::MongoostThrottle];
+        const MONGOOST_OR_ALPHA: [Grip; 3] = [Grip::AlphaPrimeLeft, Grip::AlphaPrimeRight, Grip::MongoostThrottle];
+        const X52: [Grip; 1] = [Grip::X52];
+        const X56: [Grip; 2] = [Grip::X56Stick, Grip::X56Throttle];
         if sol_r_grip(name, id).is_some() {
             return &SOL;
         }
@@ -386,6 +467,15 @@ impl Grip {
             Some(Grip::WarthogThrottle) => &WARTHOG_THROTTLE,
             Some(Grip::GladiatorRight) => &GLADIATOR,
             Some(Grip::GladiatorLeft) => &GLADIATOR_LEFT,
+            Some(Grip::MongoostThrottle) => &MONGOOST,
+            Some(Grip::X52) => &X52,
+            Some(Grip::X56Stick | Grip::X56Throttle) => &X56,
+            _ if is_x52(name, id) => &X52,
+            _ if is_x56(name, id) => &X56,
+            // `MongoosT-50CM3` is the name of a base for a stick and of a throttle.
+            _ if is_virpil(id) && is_stick(name) && name.to_ascii_uppercase().contains("MONGOOST") => {
+                &MONGOOST_OR_ALPHA
+            }
             _ => &VIRPIL,
         }
     }
@@ -393,6 +483,20 @@ impl Grip {
 
 /// The vendor number of VKB in the id of a device.
 pub const VKB_VENDOR: &str = "231D";
+
+/// The vendor numbers an X52 or X56 may carry: Saitek, Mad Catz, Logitech.
+pub const SAITEK_VENDORS: [&str; 3] = ["06A3", "0738", "046D"];
+
+/// Whether the device is an X52 of Saitek or Logitech, the plain one or the Pro.
+fn is_x52(name: &str, id: &str) -> bool {
+    SAITEK_VENDORS.iter().any(|vendor| vendor_fits(id, vendor)) && name.to_ascii_uppercase().contains("X52")
+}
+
+/// Whether the device is a part of an X56 of Saitek or Logitech (`Saitek Pro Flight X-56 Rhino Stick`).
+fn is_x56(name: &str, id: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    SAITEK_VENDORS.iter().any(|vendor| vendor_fits(id, vendor)) && (name.contains("X-56") || name.contains("X56"))
+}
 
 /// Whether the id is without a vendor (a binding file that carries none) or names `vendor`.
 fn vendor_fits(id: &str, vendor: &str) -> bool {
@@ -408,8 +512,10 @@ pub fn is_t16000m(name: &str, id: &str) -> bool {
 
 /// The grip of a device that has one picture only and is told by its name: the TWCS throttle, the stick and the
 /// throttles of the Warthog (`Joystick - HOTAS Warthog`, `Throttle - HOTAS Warthog`) and the VKB Gladiator, whose
-/// hand is in its name (`VKBsim Gladiator NXT EVO R`, `… L`). A device of another vendor than the one the name says,
-/// or a Gladiator that names no hand, is none of them.
+/// hand is in its name (`VKBsim Gladiator NXT EVO R`, `… L`), the throttle MongoosT-50CM3 of Virpil (`L-VPC Throttle
+/// MT-50CM3`), the X52 and the two parts of the X56. A device of another vendor than the one the name says, a
+/// Gladiator that names no hand, an X52 Pro (its base has other controls) or another throttle of Virpil is none of
+/// them.
 pub fn known_grip(name: &str, id: &str) -> Option<Grip> {
     let upper = name.to_ascii_uppercase();
     if upper.contains("TWCS") {
@@ -427,6 +533,19 @@ pub fn known_grip(name: &str, id: &str) -> Option<Grip> {
         return match (words.contains(&"L"), words.contains(&"R")) {
             (true, false) => Some(Grip::GladiatorLeft),
             (false, true) => Some(Grip::GladiatorRight),
+            _ => None,
+        };
+    }
+    if is_virpil(id) && upper.contains("THROTTLE") && upper.contains("50CM3") {
+        return Some(Grip::MongoostThrottle);
+    }
+    if is_x52(name, id) {
+        return (!upper.contains("PRO")).then_some(Grip::X52);
+    }
+    if is_x56(name, id) {
+        return match (upper.contains("THROTTLE"), upper.contains("STICK")) {
+            (true, false) => Some(Grip::X56Throttle),
+            (false, true) => Some(Grip::X56Stick),
             _ => None,
         };
     }
@@ -477,6 +596,16 @@ pub enum Motion {
     Pull,
     /// A foot pedal pressed down.
     Tread,
+    /// A knob turned to the left.
+    TurnLeft,
+    /// A knob turned to the right.
+    TurnRight,
+    /// The positions of a rotary switch.
+    Position1,
+    Position2,
+    Position3,
+    Position4,
+    Position5,
 }
 
 impl Motion {
@@ -500,6 +629,13 @@ impl Motion {
             Motion::Second => "s_jk_m_zweite",
             Motion::Pull => "s_jk_m_ziehen",
             Motion::Tread => "s_jk_m_treten",
+            Motion::TurnLeft => "s_jk_m_drehen_links",
+            Motion::TurnRight => "s_jk_m_drehen_rechts",
+            Motion::Position1 => "s_jk_m_stellung1",
+            Motion::Position2 => "s_jk_m_stellung2",
+            Motion::Position3 => "s_jk_m_stellung3",
+            Motion::Position4 => "s_jk_m_stellung4",
+            Motion::Position5 => "s_jk_m_stellung5",
         }
     }
 
@@ -530,6 +666,11 @@ impl Motion {
             Motion::Pull if left_hand => "arrow-big-right",
             Motion::Pull => "arrow-big-left",
             Motion::Tread => "chevrons-down",
+            Motion::TurnLeft => "rotate-ccw",
+            Motion::TurnRight => "rotate-cw",
+            Motion::Position1 | Motion::Position2 | Motion::Position3 | Motion::Position4 | Motion::Position5 => {
+                "circle-dot"
+            }
         }
     }
 }
@@ -570,6 +711,8 @@ pub enum Element {
     Throttle,
     /// The control for the little finger: a button or a lever at the foot of the grip.
     Pinkie,
+    /// A lever on the base beside the throttles.
+    HandLever,
 }
 
 impl Element {
@@ -584,6 +727,7 @@ impl Element {
             Element::Slider => "s_jk_e_schieber",
             Element::Throttle => "s_jk_e_schubhebel",
             Element::Pinkie => "s_jk_e_kleiner_finger",
+            Element::HandLever => "s_jk_e_handhebel",
             Element::Button => "s_jk_e_knopf",
             Element::Hat => "s_jk_e_hat",
             Element::MiniStick => "s_jk_e_ministick",
@@ -600,7 +744,8 @@ impl Element {
     }
 }
 
-/// One input of a control: the input as the game names it (`button8`, `x`), the label of the template, the motion.
+/// One input of a control: the input as the game names it (`button8`, `x`) or, where the numbers are taught in, its
+/// slot (`@mt_kipp1_oben`), the label of the template, the motion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Control {
     pub input: &'static str,
@@ -642,8 +787,12 @@ pub struct Mark {
 pub struct Layout {
     /// Left, top, right, bottom of the picture.
     pub picture: (f32, f32, f32, f32),
-    /// Left, top, right, bottom of a second picture under the first (the base of the SOL-R 2), if there is one.
+    /// Left, top, right, bottom of a second picture beside or under the first (the base of the SOL-R 2, the stick of
+    /// the X52), if there is one ([`Grip::second_picture`]).
     pub base: Option<(f32, f32, f32, f32)>,
+    /// Left, top, right, bottom of a third picture (the finger side of the X52 throttle), if there is one
+    /// ([`Grip::third_picture`]).
+    pub third: Option<(f32, f32, f32, f32)>,
     /// The number and the sign stand right of the name (the boxes of a left-hand grip face the grip that way).
     pub left_hand: bool,
     pub groups: &'static [Group],
@@ -660,7 +809,7 @@ impl Layout {
     /// Left, top, right, bottom of everything the map draws with all rows shown.
     pub fn extent(&self) -> (f32, f32, f32, f32) {
         let mut out = self.picture;
-        if let Some(base) = self.base {
+        for base in [self.base, self.third].into_iter().flatten() {
             out = (out.0.min(base.0), out.1.min(base.1), out.2.max(base.2), out.3.max(base.3));
         }
         for group in self.groups {
@@ -788,6 +937,7 @@ pub const PICTURE_PIXELS: (u32, u32) = (636, 1236);
 pub const ALPHA_PRIME_RIGHT: Layout = Layout {
     picture: PICTURE,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Button, (411.9, 88.1), (129.0, 74.8), &TOP),
@@ -810,6 +960,7 @@ pub const ALPHA_PRIME_RIGHT: Layout = Layout {
 pub const ALPHA_PRIME_LEFT: Layout = Layout {
     picture: PICTURE,
     base: None,
+    third: None,
     left_hand: true,
     groups: &[
         g(Element::Button, (438.0, 86.4), (571.0, 74.8), &TOP),
@@ -843,6 +994,7 @@ pub const PEDALS_PICTURE_PIXELS: (u32, u32) = (864, 576);
 pub const ACE_PEDALS: Layout = Layout {
     picture: PEDALS_PICTURE,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::PedalLeft, (263.3, 97.4), (46.0, 85.0), &PEDAL_LEFT),
@@ -905,6 +1057,7 @@ pub const SOL_BASE_PIXELS: (u32, u32) = (960, 640);
 pub const SOL_R_LEFT: Layout = Layout {
     picture: SOL_GRIP_PICTURE,
     base: Some(SOL_BASE_PICTURE_RECT),
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::MiniStick, (428.3, 41.1), (129.0, 28.7), &SOL_THUMB_STICK),
@@ -933,6 +1086,7 @@ pub const SOL_R_LEFT: Layout = Layout {
 pub const SOL_R_RIGHT: Layout = Layout {
     picture: SOL_GRIP_PICTURE,
     base: Some(SOL_BASE_PICTURE_RECT),
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Hat, (380.4, 57.0), (129.0, 20.0), &SOL_HAT_LEFT),
@@ -1154,6 +1308,7 @@ pub const T16000M_LEFT_PIC: Pic = Pic { rect: (271.2, 100.0, 571.2, 490.0), pixe
 pub const TWCS_LAYOUT: Layout = Layout {
     picture: TWCS_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Hat, TWCS_PIC.at(350.4, 79.9), (98.0, 158.8), &HAT1),
@@ -1173,6 +1328,7 @@ pub const TWCS_LAYOUT: Layout = Layout {
 pub const WARTHOG_STICK_LAYOUT: Layout = Layout {
     picture: WARTHOG_STICK_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Button, WARTHOG_STICK_PIC.at(258.4, 47.8), (98.0, 62.2), &PRESS_2),
@@ -1192,6 +1348,7 @@ pub const WARTHOG_STICK_LAYOUT: Layout = Layout {
 pub const WARTHOG_THROTTLE_LAYOUT: Layout = Layout {
     picture: WARTHOG_THROTTLE_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Toggle, WARTHOG_THROTTLE_PIC.at(160.5, 152.1), (98.0, 151.0), &WT_PIN),
@@ -1218,6 +1375,7 @@ pub const WARTHOG_THROTTLE_LAYOUT: Layout = Layout {
 pub const GLADIATOR_LAYOUT: Layout = Layout {
     picture: GLADIATOR_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Hat, GLADIATOR_PIC.at(226.1, 93.7), (98.0, 68.8), &HAT1),
@@ -1241,6 +1399,7 @@ pub const GLADIATOR_LAYOUT: Layout = Layout {
 pub const GLADIATOR_LEFT_LAYOUT: Layout = Layout {
     picture: GLADIATOR_PIC.rect,
     base: None,
+    third: None,
     left_hand: true,
     groups: &[
         g(Element::Hat, GLADIATOR_PIC.at(493.9, 93.7), (602.4, 68.8), &HAT1),
@@ -1263,6 +1422,7 @@ pub const GLADIATOR_LEFT_LAYOUT: Layout = Layout {
 pub const T16000M_RIGHT: Layout = Layout {
     picture: T16000M_RIGHT_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Trigger, T16000M_RIGHT_PIC.at(344.1, 24.0), (98.0, 90.8), &PRESS_1),
@@ -1281,6 +1441,7 @@ pub const T16000M_RIGHT: Layout = Layout {
 pub const T16000M_LEFT: Layout = Layout {
     picture: T16000M_LEFT_PIC.rect,
     base: None,
+    third: None,
     left_hand: false,
     groups: &[
         g(Element::Trigger, T16000M_LEFT_PIC.at(355.9, 24.0), (98.0, 90.8), &PRESS_1),
@@ -1498,8 +1659,15 @@ mod tests {
         assert_eq!(Grip::from_word(Grip::AcePedals.word()), Some(Grip::AcePedals));
         assert!(Grip::AcePedals.is_pedals() && !Grip::AlphaPrimeLeft.is_pedals());
         let pictures: Vec<usize> = Grip::ALL.iter().map(|(grip, ..)| grip.picture_index()).collect();
-        assert_eq!(pictures, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12], "each grip has a picture of its own");
-        assert!(pictures.iter().all(|index| *index != SOL_BASE_PICTURE), "the base of the SOL-R 2 is picture 5");
+        assert_eq!(
+            pictures,
+            [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17],
+            "each grip has a picture of its own"
+        );
+        assert!(
+            pictures.iter().all(|index| ![SOL_BASE_PICTURE, X52_STICK_PICTURE].contains(index)),
+            "the base of the SOL-R 2 is picture 5, the stick of the X52 picture 15"
+        );
     }
 
     /// The pedals have three inputs, each with its box; the boxes and the lines stay on the page of the map, the
@@ -1561,6 +1729,150 @@ mod tests {
         assert_eq!(Grip::guess("VPC Stick WarBRD-D"), None);
         for (grip, word, _) in Grip::ALL {
             assert_eq!(Grip::from_word(word), Some(grip));
+        }
+    }
+
+    /// The devices whose numbers are taught in: told by name and vendor, never by a guess; no number is claimed.
+    #[test]
+    fn the_devices_that_are_taught_in_are_told_by_their_names() {
+        let virpil = "81943344-0000-0000-0000-504944564944";
+        let saitek = "075C06A3-0000-0000-0000-504944564944";
+        let mad_catz = "22210738-0000-0000-0000-504944564944";
+        for (name, id, grip) in [
+            ("L-VPC Throttle MT-50CM3", virpil, Some(Grip::MongoostThrottle)),
+            ("VPC MongoosT-50CM3 Throttle", virpil, Some(Grip::MongoostThrottle)),
+            ("L-VPC Throttle MT-50CM2", virpil, None),
+            ("L-VPC Stick MT-50CM3", virpil, None),
+            ("L-VPC Throttle MT-50CM3", mad_catz, None),
+            ("Saitek X52 Flight Control System", saitek, Some(Grip::X52)),
+            ("Saitek X52 Pro Flight Control System", saitek, None),
+            ("X52 Professional H.O.T.A.S.", saitek, None),
+            ("Saitek X52 Flight Control System", virpil, None),
+            ("Saitek Pro Flight X-56 Rhino Stick", mad_catz, Some(Grip::X56Stick)),
+            ("Saitek Pro Flight X-56 Rhino Throttle", mad_catz, Some(Grip::X56Throttle)),
+            ("Logitech X56", mad_catz, None),
+        ] {
+            assert_eq!(known_grip(name, id), grip, "{name} {id}");
+        }
+        assert_eq!(Grip::guess("L-VPC Throttle MT-50CM2"), None, "a throttle wears no grip");
+        assert_eq!(Grip::offered("X52 Professional H.O.T.A.S.", saitek), [Grip::X52]);
+        assert_eq!(Grip::offered("Logitech X56", mad_catz), [Grip::X56Stick, Grip::X56Throttle]);
+        assert!(Grip::offered("L-VPC MongoosT-50CM3", virpil).contains(&Grip::MongoostThrottle));
+        assert!(!Grip::offered("RIGHT VPC Stick WarBRD-D", virpil).contains(&Grip::MongoostThrottle));
+    }
+
+    /// A control of a device that is taught in carries a slot of its own and no number; every other one an input.
+    #[test]
+    fn a_device_that_is_taught_in_claims_no_number() {
+        let mut slots = std::collections::BTreeSet::new();
+        for (grip, ..) in Grip::ALL {
+            for control in grip.layout().inputs() {
+                assert_eq!(crate::stick_learn::is_slot(control.input), grip.is_learned(), "{grip:?} {}", control.input);
+                if grip.is_learned() {
+                    assert_eq!(control.label, learned::NO_NUMBER, "{grip:?} {}", control.input);
+                    assert!(slots.insert(control.input), "{grip:?}: {} is there twice", control.input);
+                    assert!(!control.only_bound, "{grip:?}: {} shows always", control.input);
+                }
+            }
+            assert_eq!(grip.layout().base.is_some(), grip.second_picture().is_some(), "{grip:?}");
+        }
+        assert!(slots.len() > 150, "{}", slots.len());
+    }
+
+    /// Every place of a device that is taught in lies on one of its pictures and nowhere twice; no box covers another
+    /// box or a picture, and no picture covers another.
+    #[test]
+    fn every_place_of_a_device_that_is_taught_in_lies_on_a_picture_and_nothing_covers_anything() {
+        let apart = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
+            a.2 <= b.0 + 0.01 || b.2 <= a.0 + 0.01 || a.3 <= b.1 + 0.01 || b.3 <= a.1 + 0.01
+        };
+        for (grip, ..) in Grip::ALL.into_iter().filter(|(grip, ..)| grip.is_learned()) {
+            let layout = grip.layout();
+            let mut pictures = vec![layout.picture];
+            pictures.extend(grip.more_pictures().map(|(_, rect)| rect));
+            for (n, a) in pictures.iter().enumerate() {
+                for b in &pictures[n + 1..] {
+                    assert!(apart(*a, *b), "{grip:?}: the picture {a:?} covers {b:?}");
+                }
+            }
+            let places: Vec<(f32, f32)> = layout.groups.iter().flat_map(Group::places).collect();
+            for (n, place) in places.iter().enumerate() {
+                assert!(
+                    pictures.iter().any(|p| place.0 > p.0 && place.0 < p.2 && place.1 > p.1 && place.1 < p.3),
+                    "{grip:?}: the place {place:?} lies on no picture"
+                );
+                for other in &places[n + 1..] {
+                    let distance = (place.0 - other.0).hypot(place.1 - other.1);
+                    assert!(distance > 8.0, "{grip:?}: two places at {place:?} and {other:?}");
+                }
+            }
+            // No line runs through the place of another control.
+            for (n, group) in layout.groups.iter().enumerate() {
+                let from = group.anchor;
+                let to = line_end(from, layout.box_of(group, group.controls.len()));
+                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                for (m, other) in layout.groups.iter().enumerate().filter(|(m, _)| *m != n) {
+                    let at = other.anchor;
+                    let along = ((at.0 - from.0) * dx + (at.1 - from.1) * dy) / (dx * dx + dy * dy);
+                    let along = along.clamp(0.0, 1.0);
+                    let off = (from.0 + dx * along - at.0).hypot(from.1 + dy * along - at.1);
+                    assert!(off > 6.0, "{grip:?}: line {n} runs through the place of group {m}");
+                }
+            }
+            let boxes: Vec<_> = layout.groups.iter().map(|group| layout.box_of(group, group.controls.len())).collect();
+            for (n, a) in boxes.iter().enumerate() {
+                for b in &boxes[n + 1..] {
+                    assert!(apart(*a, *b), "{grip:?}: the box {a:?} covers {b:?}");
+                }
+                for picture in &pictures {
+                    assert!(apart(*a, *picture), "{grip:?}: the box {a:?} covers a picture");
+                }
+            }
+        }
+    }
+
+    /// The controls follow the sheets of the makers: the end of the right grip of the MongoosT has its seven
+    /// controls, its first four switches report one button each, the trigger of
+    /// the X52 has two stages and the wheel of its throttle clicks while its hat does not.
+    #[test]
+    fn the_controls_follow_the_sheets_of_the_makers() {
+        let slots = |grip: Grip, start: &str| -> Vec<&'static str> {
+            grip.layout().inputs().map(|c| c.input).filter(|input| input.starts_with(start)).collect()
+        };
+        let mongoost = Grip::MongoostThrottle;
+        for (start, count) in [
+            ("@mt_rad_oben_", 2),
+            ("@mt_rad_hat_", 5),
+            ("@mt_hat_oben_", 5),
+            ("@mt_hat_unten_", 5),
+            ("@mt_taste_links_", 1),
+            ("@mt_taste_rechts_", 1),
+            ("@mt_knopf_rot_", 1),
+            ("@mt_ministick_", 3),
+            ("@mt_hat_finger_", 5),
+            ("@mt_rad_finger_", 1),
+            ("@mt_schalter_", 3),
+            ("@mt_taste_rund_", 1),
+            ("@mt_kipp1_", 1),
+            ("@mt_kipp2_", 1),
+            ("@mt_kipp3_", 1),
+            ("@mt_kipp4_", 1),
+            ("@mt_kipp5_", 2),
+            ("@mt_kipp6_", 2),
+            ("@mt_kipp7_", 2),
+        ] {
+            assert_eq!(slots(mongoost, start).len(), count, "{start}");
+        }
+        assert_eq!(slots(Grip::X52, "@x52_abzug_"), ["@x52_abzug_stufe1", "@x52_abzug_stufe2"]);
+        assert_eq!(slots(Grip::X52, "@x52_schub_rad_").len(), 3, "up, down and press");
+        assert_eq!(slots(Grip::X52, "@x52_schub_hat_").len(), 4, "no press");
+        // The wheel and the hat of the X52 throttle show on its finger side.
+        let side = learned::X52_SIDE_PIC.rect;
+        for group in Grip::X52.layout().groups {
+            let on_side = group.anchor.0 < side.2 && group.anchor.1 > side.1;
+            let finger = group.controls[0].input.starts_with("@x52_schub_rad_")
+                || group.controls[0].input.starts_with("@x52_schub_hat_");
+            assert_eq!(on_side, finger, "{}", group.controls[0].input);
         }
     }
 

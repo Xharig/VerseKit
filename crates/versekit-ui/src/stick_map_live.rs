@@ -69,6 +69,8 @@ pub struct Live {
     reading: bool,
     source: Option<Box<dyn Source>>,
     lit: Vec<Lit>,
+    /// The presses that came with the last [`Live::poll`].
+    fresh: Vec<StickPress>,
     /// A stick is connected (asked every [`LOOK_EVERY`] seconds, not every frame).
     present: bool,
     looked_at: Option<f64>,
@@ -102,10 +104,12 @@ impl Live {
             self.looked_at = Some(now);
             self.present = input_device::sticks_present();
         }
+        self.fresh.clear();
         if let Some(source) = &mut self.source {
-            for press in source.take() {
+            self.fresh = source.take();
+            for press in &self.fresh {
                 self.lit.retain(|lit| !(lit.device == press.device && lit.input == press.input));
-                self.lit.push(Lit { device: press.device, input: press.input, at: now });
+                self.lit.push(Lit { device: press.device, input: press.input.clone(), at: now });
             }
             if !source.running() {
                 self.source = None;
@@ -121,6 +125,11 @@ impl Live {
         if self.source.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(if self.lit.is_empty() { 250 } else { 60 }));
         }
+    }
+
+    /// What was pressed since the frame before: each press is there for one frame.
+    pub fn fresh(&self) -> &[StickPress] {
+        &self.fresh
     }
 
     /// Whether the input `input` of the device `ident` (an id of the game) is lit at `now`.

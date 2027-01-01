@@ -1761,6 +1761,11 @@ impl TabSize {
         }
     }
 
+    /// The room it keeps at the sides of its name, left and right together.
+    pub fn inset(self) -> f32 {
+        self.style().1.x
+    }
+
     /// The width a tab with `text` takes in `ui`.
     pub fn width(self, ui: &Ui, text: &str) -> f32 {
         let (style, room) = self.style();
@@ -1771,26 +1776,39 @@ impl TabSize {
 /// A [`tab`] of the size `size`, at most `most` wide: a longer name ends with an ellipsis (the whole name is the name
 /// of the tab for screen readers).
 pub fn tab_in(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, size: TabSize, most: f32) -> Response {
-    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate, None)
+    tab_drawn(ui, scheme, on, text, size, TabFit::at_most(size, most), egui::TextWrapMode::Truncate, None)
 }
 
-/// A mark at the right of the name of a tab: a dot in the accent, with a short count in it where `shown` is not empty.
+/// How wide a tab stands: at most `most` (a longer name ends with an ellipsis), with `inset` of room at the sides of
+/// its name together, and never narrower than `least`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabFit {
+    pub most: f32,
+    pub inset: f32,
+    pub least: f32,
+}
+
+impl TabFit {
+    /// The usual room of `size` at the sides, at most `most` wide.
+    pub fn at_most(size: TabSize, most: f32) -> TabFit {
+        TabFit { most, inset: size.inset(), least: 0.0 }
+    }
+}
+
+/// A mark at the right of the name of a tab: a dot in the accent with a short count in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabMark<'a> {
-    /// The count written in the dot (`"3"`, `"9+"`); empty: the dot alone.
+    /// The count written in the dot (`"3"`, `"9+"`).
     pub shown: &'a str,
     /// What a screen reader says besides the name ("3 new notes").
     pub spoken: &'a str,
-    /// The dot stands in the padding at the right edge of the tab and takes no room (for the count, never): where
-    /// the names would have to be cut to make room for it.
-    pub in_padding: bool,
 }
 
 /// The gap between the name of a tab and its mark.
 const TAB_MARK_GAP: f32 = 3.0;
 
-/// The width a [`TabMark`] takes beside the name in a tab of `size`: the dot (as high as the line, a little wider for
-/// a count) and the gap before it; `0` without a mark.
+/// The width a [`TabMark`] takes beside the name in a tab of `size`: the dot (as high as the line, wider for a long
+/// count) and the gap before it; `0` without a mark.
 pub fn tab_mark_width(ui: &Ui, size: TabSize, shown: Option<&str>) -> f32 {
     let Some(shown) = shown else { return 0.0 };
     TAB_MARK_GAP + tab_mark_diameter(ui, size, shown)
@@ -1799,31 +1817,28 @@ pub fn tab_mark_width(ui: &Ui, size: TabSize, shown: Option<&str>) -> f32 {
 fn tab_mark_diameter(ui: &Ui, size: TabSize, shown: &str) -> f32 {
     let (style, _) = size.style();
     let line = line_galley(ui, "0", style.clone());
-    if shown.is_empty() {
-        (line.size().y * 0.55).round().max(6.0)
-    } else {
-        (line_galley(ui, shown, style).size().x + 6.0).max(line.size().y)
-    }
+    (line_galley(ui, shown, style).size().x + 6.0).max(line.size().y)
 }
 
 /// A [`tab_in`] with a [`TabMark`] after its name; the mark takes `tab_mark_width` of the `most`, the name keeps what
-/// is left.
+/// is left. Where not even one letter of the name fits beside the count, the count stands alone.
 pub fn tab_marked(
     ui: &mut Ui,
     scheme: &Scheme,
     on: bool,
     text: &str,
     size: TabSize,
-    most: f32,
+    fit: TabFit,
     mark: Option<TabMark<'_>>,
 ) -> Response {
-    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate, mark)
+    tab_drawn(ui, scheme, on, text, size, fit, egui::TextWrapMode::Truncate, mark)
 }
 
 /// A [`tab`] at most `most` wide whose longer name wraps into more lines (a name that has to stand whole, such as
 /// the name of a device).
 pub fn tab_wrapped(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, most: f32) -> Response {
-    tab_drawn(ui, scheme, on, text, TabSize::Page, most, egui::TextWrapMode::Wrap, None)
+    let fit = TabFit::at_most(TabSize::Page, most);
+    tab_drawn(ui, scheme, on, text, TabSize::Page, fit, egui::TextWrapMode::Wrap, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1833,19 +1848,30 @@ fn tab_drawn(
     on: bool,
     text: &str,
     size: TabSize,
-    most: f32,
+    fit: TabFit,
     wrap: egui::TextWrapMode,
     mark: Option<TabMark<'_>>,
 ) -> Response {
+    let TabFit { most, inset, least } = fit;
     let (style, room) = size.style();
-    let mark_room = tab_mark_width(ui, size, mark.filter(|m| !m.in_padding).map(|m| m.shown));
-    let galley = WidgetText::from(text).into_galley(
+    let room = vec2(inset, room.y);
+    let mark_room = tab_mark_width(ui, size, mark.map(|m| m.shown));
+    let name_room = most - room.x - mark_room;
+    // A letter and the ellipsis take about twice the ellipsis.
+    let bare = mark.is_some() && name_room < 2.0 * line_galley(ui, "…", style.clone()).size().x;
+    let galley = WidgetText::from(if bare { "" } else { text }).into_galley(
         ui,
         Some(wrap),
-        (most - room.x - mark_room).max(1.0),
+        name_room.max(1.0),
         FontSelection::Style(style.clone()),
     );
-    let (rect, response) = ui.allocate_exact_size(galley.size() + room + vec2(mark_room, 0.0), Sense::click());
+    let mut wanted = galley.size() + room + vec2(mark_room, 0.0);
+    // A cut name ends between two letters: the tab with a mark takes all of its width anyway.
+    if let Some(mark) = mark.filter(|_| most.is_finite() && (bare || galley.elided)) {
+        wanted.x = most.max(tab_mark_diameter(ui, size, mark.shown));
+    }
+    wanted.x = wanted.x.max(least);
+    let (rect, response) = ui.allocate_exact_size(wanted, Sense::click());
     let enabled = ui.is_enabled();
     let spoken = match mark {
         Some(mark) => format!("{text}, {}", mark.spoken),
@@ -1869,29 +1895,18 @@ fn tab_drawn(
         let name_width = galley.size().x;
         painter.galley(pos, galley, color(colors.text));
         if let Some(mark) = mark {
-            let (d, center) = if mark.in_padding {
-                let d = tab_mark_diameter(ui, size, "").min(room.x / 2.0 - 1.0);
-                (d, pos2(rect.right() - d / 2.0 - 0.5, rect.center().y))
-            } else {
-                let d = tab_mark_diameter(ui, size, mark.shown);
-                (d, pos2(left + name_width + TAB_MARK_GAP + d / 2.0, rect.center().y))
-            };
+            let d = tab_mark_diameter(ui, size, mark.shown);
+            let x = if bare { rect.center().x } else { left + name_width + TAB_MARK_GAP + d / 2.0 };
+            let center = pos2(x, rect.center().y);
             ui.painter().circle_filled(center, d / 2.0, color(scheme.accent));
-            if !mark.shown.is_empty() {
-                // The count in the color of the scheme that reads better on the accent.
-                let ink = if scheme.bg.contrast(scheme.accent) >= scheme.fg.contrast(scheme.accent) {
-                    scheme.bg
-                } else {
-                    scheme.fg
-                };
-                ui.painter().text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    mark.shown,
-                    style.resolve(ui.style()),
-                    color(ink),
-                );
-            }
+            // The count in the color of the scheme that reads better on the accent.
+            let ink = if scheme.bg.contrast(scheme.accent) >= scheme.fg.contrast(scheme.accent) {
+                scheme.bg
+            } else {
+                scheme.fg
+            };
+            let font = style.resolve(ui.style());
+            ui.painter().text(center, egui::Align2::CENTER_CENTER, mark.shown, font, color(ink));
         }
     }
     focus_ring(ui, &response, scheme, control_radius(scheme));
@@ -2578,17 +2593,19 @@ pub fn new_badge(ui: &mut Ui, scheme: &Scheme, text: &str) -> Response {
 }
 
 /// The pages visited, for going back and forward (like 4.x). The same page twice in a row counts once; a new page
-/// after going back drops what lay ahead.
+/// after going back drops what lay ahead. Each visit keeps the tab and the sub-tab the page was left in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
     pages: Vec<String>,
+    /// The (tab, sub-tab) of each of `pages`.
+    tabs: Vec<(usize, usize)>,
     at: usize,
 }
 
 impl History {
     /// A history that starts at `page`.
     pub fn new(page: &str) -> Self {
-        History { pages: vec![page.to_string()], at: 0 }
+        History { pages: vec![page.to_string()], tabs: vec![(0, 0)], at: 0 }
     }
 
     pub fn current(&self) -> &str {
@@ -2601,8 +2618,20 @@ impl History {
             return;
         }
         self.pages.truncate(self.at + 1);
+        self.tabs.truncate(self.at + 1);
         self.pages.push(page.to_string());
+        self.tabs.push((0, 0));
         self.at += 1;
+    }
+
+    /// Notes the tab and the sub-tab the current page shows.
+    pub fn note_tabs(&mut self, tabs: (usize, usize)) {
+        self.tabs[self.at] = tabs;
+    }
+
+    /// The tab and the sub-tab the current page was left in.
+    pub fn tabs(&self) -> (usize, usize) {
+        self.tabs[self.at]
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -3586,35 +3615,36 @@ pub fn scroll_style() -> ScrollStyle {
 /// grip, light grip while hovered or dragged. The content keeps the normal
 /// colors. A long area gets the button back to the top
 /// ([`crate::scrolling::to_top`]) and room for it below its last row.
+#[track_caller]
 pub fn scroll_area<R>(
     ui: &mut Ui,
     scheme: &Scheme,
     area: ScrollArea,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> ScrollAreaOutput<R> {
-    let mut content = ui.scope_id();
+    let key = crate::scrolling::area_key(ui);
+    let area = crate::scrolling::from_top(ui, area, key);
     let shown = scroll_area_bare(ui, scheme, area, |ui| {
-        let added = crate::scrolling::in_view(ui, |ui| crate::scrolling::with_foot(ui, add_contents));
-        content = crate::scrolling::follow_to_top(ui);
-        added
+        crate::scrolling::in_view(ui, |ui| crate::scrolling::with_foot(ui, add_contents))
     });
-    crate::scrolling::to_top(ui, scheme, &shown, content);
+    crate::scrolling::to_top(ui, scheme, &shown, key);
     shown
 }
 
 /// [`scroll_area`] for a list that draws only what is in sight: the closure gets the part in sight as well.
+#[track_caller]
 pub fn scroll_viewport<R>(
     ui: &mut Ui,
     scheme: &Scheme,
     area: ScrollArea,
     add_contents: impl FnOnce(&mut Ui, Rect) -> R,
 ) -> ScrollAreaOutput<R> {
-    let mut content = ui.scope_id();
+    let key = crate::scrolling::area_key(ui);
+    let area = crate::scrolling::from_top(ui, area, key);
     let shown = scroll_styled(ui, scheme, |ui, visuals| {
         area.show_viewport(ui, |ui, viewport| {
             *ui.visuals_mut() = visuals;
             let added = crate::scrolling::in_view(ui, |ui| add_contents(ui, viewport));
-            content = crate::scrolling::follow_to_top(ui);
             // The rows are placed by the list itself: the room below them is added to its height.
             let height = ui.min_rect().height();
             let room = crate::scrolling::foot_room(height, viewport.height());
@@ -3622,7 +3652,7 @@ pub fn scroll_viewport<R>(
             added
         })
     });
-    crate::scrolling::to_top(ui, scheme, &shown, content);
+    crate::scrolling::to_top(ui, scheme, &shown, key);
     shown
 }
 

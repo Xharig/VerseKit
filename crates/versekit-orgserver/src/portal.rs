@@ -750,8 +750,8 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
             eprintln!("portal: login through Discord failed: {why}");
             let text = pick(
                 de,
-                "Discord hat die Anmeldung nicht bestätigt. Versuch es noch einmal; klappt es wieder nicht, sieht die Orga-Leitung im Log nach.",
-                "Discord did not confirm the login. Try again; if it fails again, the org's leadership looks into the log.",
+                "Discord hat die Anmeldung nicht bestätigt. Versuch es noch einmal. Klappt es wieder nicht, sieht die Orga-Leitung im Log nach.",
+                "Discord did not confirm the login. Try again. If it fails again, the org's leadership looks into the log.",
             );
             return message(server, de, 502, Tone::Warn, text).with_header("Set-Cookie", &clear_login);
         }
@@ -957,15 +957,15 @@ pub(crate) fn access_page(ctx: &Ctx) -> Response {
     let body = format!(
         "{note}<p class=\"einleitung\">{intro}</p>{search}{count}{card}<p class=\"hinweis\">{hint}</p>",
         intro = ctx.say(
-            "Wer sich mit Discord angemeldet hat. Die Rolle kommt aus den Discord-Rollen oder von Hand; „Gesperrt“ hält jemanden draußen, was Discord auch sagt.",
-            "Who logged in with Discord. The role comes from the Discord roles or by hand; \"Blocked\" keeps someone out whatever Discord says.",
+            "Wer sich mit Discord angemeldet hat. Die Rolle kommt aus den Discord-Rollen oder von Hand. „Gesperrt“ hält jemanden draußen, was Discord auch sagt.",
+            "Who logged in with Discord. The role comes from the Discord roles or by hand. \"Blocked\" keeps someone out whatever Discord says.",
         ),
         search = search_form(ctx, &ctx.at("/access"), &q, &select, !q.is_empty() || wanted != "all", ctx.say("Name oder Discord-ID", "Name or Discord id")),
         count = count_line(ctx, rows.len(), total),
         card = list_card("user-check", ctx.say("Zugang zum Portal", "Access to the portal"), &rows, ctx.say("Noch niemand.", "Nobody yet.")),
         hint = ctx.say(
-            "Rollen aus Discord gelten ab der nächsten Anmeldung; eine Sitzung dauert höchstens 8 Stunden. Sperren und Rollen von Hand gelten sofort. „Vergessen“ löscht den Eintrag; wer gesperrt bleiben soll, bleibt besser gesperrt.",
-            "Roles from Discord count from the next login; a session lasts at most 8 hours. Blocking and roles by hand count at once. \"Forget\" deletes the entry; whoever should stay out had better stay blocked.",
+            "Rollen aus Discord gelten ab der nächsten Anmeldung. Eine Sitzung dauert höchstens 8 Stunden. Sperren und Rollen von Hand gelten sofort. „Vergessen“ löscht den Eintrag. Wer gesperrt bleiben soll, bleibt besser gesperrt.",
+            "Roles from Discord count from the next login. A session lasts at most 8 hours. Blocking and roles by hand count at once. \"Forget\" deletes the entry. Whoever should stay out had better stay blocked.",
         ),
     );
     shell(ctx, "/access", ctx.say("Zugang", "Access"), &body, 200)

@@ -139,6 +139,7 @@ fn main() -> eframe::Result {
         "hf_sichern",
         "hf_verbindungen",
         "s_os_seite",
+        "s_kw_seite",
         "s_dienste",
         "hf_tastenkuerzel",
     ];

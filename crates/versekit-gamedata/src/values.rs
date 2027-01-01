@@ -28,6 +28,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use versekit_core::recipe_position::Position;
+
 /// The six kinds of damage, in the order of every [`Damage`] table.
 pub const DAMAGE_KINDS: [&str; 6] = ["physical", "energy", "distortion", "thermal", "biochemical", "stun"];
 
@@ -291,6 +293,10 @@ pub struct ItemValues {
     /// The GUID of the manufacturer record, lower case, where the own
     /// reading knows it (scmdb names only the manufacturer).
     pub manufacturer_record: Option<String>,
+    /// The manufacturer the English description states, where the own reading knows it. Displays name the one
+    /// [`crate::craft_book::complete_makers`] decides on.
+    #[serde(default)]
+    pub described_manufacturer: Option<String>,
     /// The weapon values, for a weapon.
     pub weapon: Option<Weapon>,
     /// The component values quality can scale.
@@ -419,6 +425,10 @@ pub struct Slot {
     pub options: Vec<SlotOption>,
     /// The modifiers of the slot, one entry per range.
     pub modifiers: Vec<Modifier>,
+    /// The positions of the recipe the quality of this slot belongs to: the cost lines of the slot that carry
+    /// modifiers, else the slot's own line. Empty where the source does not give the recipe tree.
+    #[serde(default)]
+    pub positions: Vec<Position>,
 }
 
 impl Slot {
@@ -462,6 +472,9 @@ pub struct Recipe {
     /// The subkind within the kind (`pistol`, `laser`, the role of armour …);
     /// empty where there is none.
     pub subtype: String,
+    /// The maker scmdb names at the blueprint; the game data name none there.
+    #[serde(default)]
+    pub manufacturer: Option<String>,
     /// The tiers in stored order.
     pub tiers: Vec<RecipeTier>,
     /// The corrections applied to the recipe itself (its product).

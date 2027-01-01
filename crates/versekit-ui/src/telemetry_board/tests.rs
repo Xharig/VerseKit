@@ -46,6 +46,24 @@ fn texts() -> [String; 9] {
 
 /// One frame of tabs and board; the accesskit nodes with role, label and the middle of their place.
 fn frame(ctx: &egui::Context, board: &mut TelemetryBoard, events: Vec<egui::Event>) -> Vec<(Role, String, egui::Pos2)> {
+    frame_of(ctx, board, events, true)
+}
+
+/// One frame of the board alone: the card of the settings names every tile of the preset once more.
+fn board_frame(
+    ctx: &egui::Context,
+    board: &mut TelemetryBoard,
+    events: Vec<egui::Event>,
+) -> Vec<(Role, String, egui::Pos2)> {
+    frame_of(ctx, board, events, false)
+}
+
+fn frame_of(
+    ctx: &egui::Context,
+    board: &mut TelemetryBoard,
+    events: Vec<egui::Event>,
+    settings: bool,
+) -> Vec<(Role, String, egui::Pos2)> {
     let scheme = versekit_core::theme::current();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 8000.0))),
@@ -65,7 +83,9 @@ fn frame(ctx: &egui::Context, board: &mut TelemetryBoard, events: Vec<egui::Even
     };
     // Both tabs of the overview in one frame: the settings with the tabs of the presets, the board, the hidden values.
     let mut output = ctx.run_ui(input, |ui| {
-        board.show_settings(ui, scheme);
+        if settings {
+            board.show_settings(ui, scheme);
+        }
         board.show(ui, scheme, &tile_texts);
         board.show_hidden(ui, scheme);
     });
@@ -213,7 +233,7 @@ fn the_biometrics_card_shows_the_figure_its_injuries_and_the_values_beside_it() 
     let mut board = TelemetryBoard::sample();
     let mut nodes = Vec::new();
     for _ in 0..3 {
-        nodes = frame(&ctx, &mut board, Vec::new());
+        nodes = board_frame(&ctx, &mut board, Vec::new());
     }
     let figure_name = tf("tm_bio_figur", &[("0", Arg::from("100 %"))]);
     let hurt = |part: &str, tier: i64| tf("tm_bio_punkt", &[("0", Arg::from(t(part))), ("1", Arg::from(tier))]);
@@ -235,12 +255,15 @@ fn the_biometrics_card_shows_the_figure_its_injuries_and_the_values_beside_it() 
     assert!(health.x < warmth.x && warmth.x < pulse.x, "{health:?} {warmth:?} {pulse:?}");
     assert!(board.card.left.is_empty() && board.card.right.is_empty());
     // Switched off, the card goes; switched on, it comes back.
+    let nodes = frame(&ctx, &mut board, Vec::new());
+    let nodes = if nodes.is_empty() { frame(&ctx, &mut board, Vec::new()) } else { nodes };
     let switch = find(&nodes, Role::CheckBox, &t("tm_bio_zeigen"))
         .or_else(|| nodes.iter().find(|(_, l, _)| *l == t("tm_bio_zeigen")).map(|(_, _, at)| *at))
         .expect("the switch of the card");
     frame(&ctx, &mut board, click(switch));
+    let mut nodes = Vec::new();
     for _ in 0..2 {
-        nodes = frame(&ctx, &mut board, Vec::new());
+        nodes = board_frame(&ctx, &mut board, Vec::new());
     }
     assert!(!board.card.on);
     assert!(find(&nodes, Role::Image, &figure_name).is_none(), "the card is gone");
@@ -303,7 +326,7 @@ fn empty_tiles_are_left_out_while_the_switch_is_on_and_come_back_with_their_valu
     board.reader = Some(Reader::quiet(Link::Reading));
     let mut nodes = Vec::new();
     for _ in 0..3 {
-        nodes = frame(&ctx, &mut board, Vec::new());
+        nodes = board_frame(&ctx, &mut board, Vec::new());
     }
     assert!(has_text(&nodes, &t("tm_leer_wartet")), "one sentence instead of empty tiles: {nodes:?}");
     assert!(!has_text(&nodes, &balance), "no tile of the balance without its value");
@@ -317,7 +340,7 @@ fn empty_tiles_are_left_out_while_the_switch_is_on_and_come_back_with_their_valu
     // Switched off: every tile, with its dash.
     board.board.hide_empty = false;
     for _ in 0..3 {
-        nodes = frame(&ctx, &mut board, Vec::new());
+        nodes = board_frame(&ctx, &mut board, Vec::new());
     }
     assert!(has_text(&nodes, &balance) && !has_text(&nodes, &t("tm_leer_wartet")), "{nodes:?}");
     assert_eq!(overlay(&board), keys.len());
@@ -327,7 +350,7 @@ fn empty_tiles_are_left_out_while_the_switch_is_on_and_come_back_with_their_valu
     for _ in 0..3 {
         // The values of the sample hold for a moment only: taken again before each frame, a slow run never sees them gone.
         board.reader.as_ref().expect("sample").refresh_sample(Instant::now());
-        nodes = frame(&ctx, &mut board, Vec::new());
+        nodes = board_frame(&ctx, &mut board, Vec::new());
     }
     assert!(has_text(&nodes, "1.250.000 aUEC"), "the balance is back with its value: {nodes:?}");
     assert!(!has_text(&nodes, &t("tm_leer_wartet")));
@@ -379,7 +402,7 @@ fn the_biometrics_card_stands_at_the_top_left_and_the_tiles_beside_it() {
     let places = |board: &mut TelemetryBoard| {
         let mut nodes = Vec::new();
         for _ in 0..4 {
-            nodes = frame(&ctx, board, Vec::new());
+            nodes = board_frame(&ctx, board, Vec::new());
         }
         let figure = find(&nodes, Role::Image, &figure_name);
         let named = format!("{balance}: ");
@@ -1179,4 +1202,184 @@ fn a_warning_lamp_has_one_colour_on_its_tile_and_on_the_deck() {
         lamp_board(ui, scheme, rect, [1; 10], 0.0, true);
     });
     assert_eq!(symbols.len(), catalog::LAMPS.len(), "each lamp of the board carries its symbol");
+}
+
+/// A ship 96 metres over ground coming down with 12 metres per second.
+fn coming_down() -> State {
+    use versekit_core::telemetry::wire::Writer;
+    let flight =
+        Writer::new().message(1, Writer::new().flag(1, false)).message(3, Writer::new().float(7, 96.0).float(8, -12.0));
+    let ship = Writer::new().message(2, Writer::new().int(4, 1).message(8, flight));
+    let message = Writer::new().message(3, ship).finish();
+    let mut state = State::default();
+    assert!(state.take(&message, Instant::now()));
+    state
+}
+
+#[test]
+fn the_overlay_shows_the_landing_aid_as_the_page_writes_it_and_leaves_out_what_is_not_needed() {
+    use versekit_core::telemetry::board::{Tile, When};
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let (state, now, limits) = (coming_down(), Instant::now(), Limits::default());
+    let entry = catalog::entry("landehilfe").unwrap();
+    let reading = state.read(entry, now).unwrap();
+    let mut board = Board::shipped();
+    board.presets[0].tiles = vec![Tile::new("landehilfe"), Tile { when: When::Warning, ..Tile::new("landehilfe") }];
+    board.presets[0].tiles.truncate(1);
+    let shown = dashboard_of(&board, 0, &state, Link::Reading, now, &limits, false);
+    assert_eq!(shown.tiles[0].value, catalog::shown(entry, &reading));
+    assert_eq!(shown.tiles[0].row, catalog::row_text(entry, &reading));
+    assert_eq!(shown.tiles[0].whole, catalog::whole_text(entry, &reading));
+    assert_eq!(shown.tiles[0].gauge, gauge_of(entry, Some(&reading), &limits));
+    // 8 seconds warn; a speed tile that waits for a warning never stands.
+    board.presets[0].tiles = vec![Tile { when: When::Warning, ..Tile::new("radarhoehe") }];
+    let shown = dashboard_of(&board, 0, &state, Link::Reading, now, &limits, false);
+    assert!(shown.tiles.is_empty());
+    assert_eq!(shown.waiting, Some(t("tm_leer_bedarf")));
+    let shown = dashboard_of(&board, 0, &state, Link::Waiting, now, &limits, false);
+    assert_eq!(shown.tiles.len(), 1, "without the game every tile stands");
+}
+
+#[test]
+fn when_a_tile_appears_is_chosen_in_the_settings_and_the_board_keeps_it() {
+    use versekit_core::telemetry::board::When;
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    board.chosen = 1;
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    let key = board.board.presets[1].tiles[0].key.clone();
+    let name = catalog::entry(&key).unwrap().name();
+    let at = find(&nodes, Role::ComboBox, &name).unwrap_or_else(|| panic!("{name}: {nodes:?}"));
+    frame(&ctx, &mut board, click(at));
+    for _ in 0..2 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    let choice = t("tm_wann_sinken");
+    let at = find(&nodes, Role::Button, &choice).unwrap_or_else(|| panic!("{choice}: {nodes:?}"));
+    frame(&ctx, &mut board, click(at));
+    for _ in 0..3 {
+        frame(&ctx, &mut board, Vec::new());
+    }
+    assert_eq!(board.board.presets[1].tiles[0].when, When::Sinking, "kept over the frames of the board");
+    // The flight of the sample does not sink, so the tile left the board and stays on the preset.
+    let drawn = board_frame(&ctx, &mut board, Vec::new());
+    assert!(!drawn.iter().any(|(_, label, _)| label.starts_with(&format!("{name}: "))), "{drawn:?}");
+    assert!(board.board.presets[1].tiles.iter().any(|tile| tile.key == key));
+}
+
+/// Saving writes the file of the chosen preset; opening it shows what it holds and adds it as a new preset.
+#[test]
+fn a_preset_is_saved_to_a_file_and_opened_again_after_a_look() {
+    use crate::file_dialog::Pending;
+    use versekit_core::telemetry::preset_file;
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let folder = versekit_core::testdir::Dir::new("preset-seite");
+    let path = folder.path().join("flug.versekit-preset.json").to_string_lossy().into_owned();
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let mut nodes = frame(&ctx, &mut board, Vec::new());
+    for key in ["tm_datei_speichern", "tm_datei_oeffnen"] {
+        assert!(has_text(&nodes, &t(key)), "{key}: {nodes:?}");
+    }
+    let flight = board.board.presets[1].clone();
+    board.share.saving = Some((flight.clone(), Pending::answered(Some(path.clone()))));
+    frame(&ctx, &mut board, Vec::new());
+    assert_eq!(preset_file::open(std::path::Path::new(&path)).unwrap().preset.tiles, flight.tiles);
+    assert_eq!(board.share.said, Some((t("tm_datei_gespeichert"), false)));
+    board.share.opening = Some(Pending::answered(Some(path.clone())));
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert_eq!(board.board.presets.len(), 3, "nothing is added before the look");
+    let add = find(&nodes, Role::Button, &t("tm_datei_hinzufuegen")).unwrap_or_else(|| panic!("{nodes:?}"));
+    frame(&ctx, &mut board, click(add));
+    frame(&ctx, &mut board, Vec::new());
+    assert_eq!((board.board.presets.len(), board.chosen), (4, 3));
+    assert_eq!(board.board.presets[3].tiles, flight.tiles);
+    assert_eq!(board.board.presets[1], flight, "the preset saved from stays as it was");
+    std::fs::write(&path, "kein preset").unwrap();
+    board.share.opening = Some(Pending::answered(Some(path)));
+    frame(&ctx, &mut board, Vec::new());
+    assert_eq!(board.share.said, Some((t("tm_datei_kein_preset"), true)));
+}
+
+/// The landing tile in the sizes of the board, its row in the overlay, the settings with the choice of each tile and
+/// the look into a file, in both languages: kept where `VERSEKIT_PICTURES` names a folder.
+#[test]
+fn the_landing_aid_in_pictures() {
+    use crate::test_picture::{dark_and_light, frame, keep};
+    use versekit_core::telemetry::board::{Tile, When};
+    use versekit_core::telemetry::catalog::Landing;
+    use versekit_core::telemetry::preset_file::Opened;
+    let _guard = crate::language_lock();
+    let scheme = dark_and_light()[0];
+    let entry = catalog::entry("landehilfe").unwrap();
+    let fresh = || {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        ctx
+    };
+    for (choice, word) in [(Choice::De, "de"), (Choice::En, "en")] {
+        set_thread_language(choice);
+        let sinking = |distance, speed| Some(Reading::Landing(Landing::Sinking { distance, speed }));
+        let readings = [
+            sinking(420.0, 14.0),
+            sinking(96.0, 12.0),
+            sinking(30.0, 9.0),
+            Some(Reading::Landing(Landing::Level)),
+            Some(Reading::Landing(Landing::Landed)),
+        ];
+        for (w, h) in [(130.0, 130.0), (268.0, 130.0), (268.0, 268.0)] {
+            let image = frame(&fresh(), scheme, egui::vec2((w + 12.0) * 5.0, h + 12.0), 1.5, |ui| {
+                ui.horizontal(|row| {
+                    for reading in &readings {
+                        let (rect, _) = row.allocate_exact_size(egui::vec2(w, h), Sense::hover());
+                        let line = Stroke::new(1.0, color(scheme.line));
+                        row.painter().rect_stroke(rect, 6.0, line, egui::StrokeKind::Inside);
+                        let mut inner = row.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)));
+                        reading_tile(&mut inner, scheme, entry, reading.clone(), &Limits::default());
+                    }
+                });
+            });
+            keep(&image, &format!("landehilfe-{word}-{}x{}.png", w as u32, h as u32));
+        }
+        let words = texts();
+        let large = t("s_ke_gross");
+        let tile_texts = TileTexts {
+            unpin: &words[0],
+            swap: &words[1],
+            size: &words[2],
+            hide: &words[3],
+            hidden: &words[4],
+            keys: &words[5],
+            sizes: [&words[6], &words[7], &words[8], &large],
+        };
+        for width in [1000.0, 560.0] {
+            let mut board = TelemetryBoard::sample();
+            board.chosen = 1;
+            board.board.presets[1].tiles[1] = Tile { when: When::Sinking, ..Tile::new("landehilfe") };
+            let image = frame(&fresh(), scheme, egui::vec2(width, 900.0), 1.0, |ui| {
+                board.show_settings(ui, scheme);
+                board.show(ui, scheme, &tile_texts);
+            });
+            keep(&image, &format!("anpassen-{word}-{}.png", width as u32));
+            let mut preset = board.board.presets[1].clone();
+            preset.name = if word == "de" { "Anflug".into() } else { "Approach".into() };
+            board.share.offered = Some(Opened { preset, skipped: vec!["warpkern".into()] });
+            board.share.from = "anflug.versekit-preset.json".into();
+            let image = frame(&fresh(), scheme, egui::vec2(width, 700.0), 1.0, |ui| {
+                board.offered_dialog(ui.ctx(), scheme);
+            });
+            keep(&image, &format!("datei-{word}-{}.png", width as u32));
+        }
+    }
+    set_thread_language(Choice::De);
 }

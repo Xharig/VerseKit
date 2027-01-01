@@ -395,14 +395,18 @@ pub fn kinds_with_spread(catalog: &CatalogCache, field: fn(&Blueprint) -> Option
 
 // ------------------------------------------------------------ Search
 
+/// The maker of a blueprint: the one the crafting page shows (`makers`, by [`Blueprint::key`]), else the one its
+/// catalog names.
+pub fn maker<'a>(blueprint: &'a Blueprint, makers: &'a HashMap<String, String>) -> Option<&'a str> {
+    makers.get(&blueprint.key).map(String::as_str).or(blueprint.maker.as_deref()).filter(|maker| !maker.is_empty())
+}
+
 /// Does the search text (lower case, trimmed) hit this blueprint? Name,
 /// class, manufacturer, grade („grade a“, „grad a“, „a“), size („size 2“,
 /// „größe 2“, „s2“), and every contract: title, faction, type.
-pub fn matches(blueprint: &Blueprint, text: &str) -> bool {
+pub fn matches(blueprint: &Blueprint, makers: &HashMap<String, String>, text: &str) -> bool {
     let has = |value: &str| value.to_lowercase().contains(text);
-    if has(&blueprint.name)
-        || blueprint.class.as_deref().is_some_and(has)
-        || blueprint.maker.as_deref().is_some_and(has)
+    if has(&blueprint.name) || blueprint.class.as_deref().is_some_and(has) || maker(blueprint, makers).is_some_and(has)
     {
         return true;
     }
@@ -810,10 +814,10 @@ mod tests {
         cooler.maker = Some("Lightning Power Ltd.".into());
         cooler.ways = vec![Way { contract: "Protect Fuel Tanks".into(), faction: "Foxwell".into(), ..Way::default() }];
         for hit in ["arctic", "grade c", "c", "size 1", "s1", "lightning", "fuel", "foxwell"] {
-            assert!(matches(&cooler, hit), "{hit}");
+            assert!(matches(&cooler, &HashMap::new(), hit), "{hit}");
         }
         for miss in ["grade a", "1", "size 2", "nyx"] {
-            assert!(!matches(&cooler, miss), "{miss}");
+            assert!(!matches(&cooler, &HashMap::new(), miss), "{miss}");
         }
     }
 

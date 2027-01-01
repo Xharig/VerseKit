@@ -76,7 +76,8 @@ pub fn list<'a>(map: &'a Map, key: &str) -> &'a [Value] {
 /// A page that says `hasMore` but brings no new cursor would be asked
 /// for again and again; that ends with `FEED_STUCK`.
 pub fn fetch_all(conn: &Connection, route: &str, cursor: Option<&str>) -> Result<Fetched, ApiError> {
-    let limit = PAGE_LIMIT.to_string();
+    // The feed of the loadouts takes smaller pages than the others.
+    let limit = if route == "/me/loadouts" { 100 } else { PAGE_LIMIT }.to_string();
     let mut cursor = cursor.filter(|c| !c.is_empty()).map(str::to_string);
     let mut pages = Vec::new();
     loop {

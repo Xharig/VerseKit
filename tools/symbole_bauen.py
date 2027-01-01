@@ -109,8 +109,9 @@ FARBEN = {
     'grau':  '#8b98a5',      # SUB    — der Normalzustand
     'gruen': '#9ce430',      # ACCENT — Update da, Schalter an, Reiter gewählt
     'orange': '#e77e23',     # ACCENT im Schema „KRT" — Hausfarbe (v3.58.0-rc5)
-    # Die Akzente der Farbschemata Eis, Nebel, Glut und Kontrast.
+    # Die Akzente der Farbschemata Eis, Blau, Nebel, Glut und Kontrast.
     'cyan':     '#38d6f5',   # „Eis"
+    'azur':     '#3b90ff',   # „Blau" (der Name `blau` ist an den Zustand vergeben)
     'violett':  '#a78bfa',   # „Nebel"
     'glut':     '#ff5a4f',   # „Glut"
     'kontrast': '#ffd400',   # Schema Hoher Kontrast

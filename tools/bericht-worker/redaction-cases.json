@@ -1,0 +1,70 @@
+[
+  [
+    "C:\\Users\\someone\\x.txt",
+    "<heim>\\x.txt"
+  ],
+  [
+    "C:\\Users\\runner\\.cargo\\registry\\src\\a.rs:10:5",
+    "<heim>\\.cargo\\registry\\src\\a.rs:10:5"
+  ],
+  [
+    "/home/jemand/spiel/log",
+    "<heim>/spiel/log"
+  ],
+  [
+    "panic in Face::add at dead::beef",
+    "panic in Face::add at dead::beef"
+  ],
+  [
+    "Karte 00:1A:2B:3C:4D:5E und 00-1a-2b-3c-4d-5e",
+    "Karte <MAC> und <MAC>"
+  ],
+  [
+    "Netz 2001:db8::7 und fe80::1%eth0",
+    "Netz <IP> und <IP>%eth0"
+  ],
+  [
+    "ip:2001:db8::1: error um 12:30:00",
+    "ip:<IP>: error um 12:30:00"
+  ],
+  [
+    "Server 10.0.0.20 und 127.0.0.1",
+    "Server <IP> und 127.0.0.1"
+  ],
+  [
+    "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+    "Authorization: <geheim>"
+  ],
+  [
+    "Authorization: token abcdef0123456789",
+    "Authorization: <geheim>"
+  ],
+  [
+    "\"Authorization\": \"Bearer abc123def456\"",
+    "\"Authorization\": \"<geheim>"
+  ],
+  [
+    "X-VerseKit-Token: abc123",
+    "X-VerseKit-Token: <geheim>"
+  ],
+  [
+    "gesendet mit token 0123456789abcdef0123",
+    "gesendet mit token <geheim>"
+  ],
+  [
+    "header Basic dXNlcjpwYXNzd29yZDEyMw==",
+    "header Basic <geheim>"
+  ],
+  [
+    "token expired, Basic engineering",
+    "token expired, Basic engineering"
+  ],
+  [
+    "https://x.example/a?client_secret=abc123&n=1",
+    "https://x.example/a?client_secret=<geheim>&n=1"
+  ],
+  [
+    "<heim>\\Documents und <MAC>",
+    "<heim>\\Documents und <MAC>"
+  ]
+]

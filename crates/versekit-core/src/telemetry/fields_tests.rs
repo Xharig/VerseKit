@@ -87,6 +87,8 @@ fn every_value_of_the_catalogue_stands_where_the_game_describes_a_field_of_its_k
                 table["enums"]["Countermeasures.CountermeasureType"].get(kind.to_string()).is_some()
             }
             Source::LastEvent | Source::EventCount(_) => child(&[5], 1) == "repeated GameEvent",
+            // Worked out from other entries, which are checked themselves.
+            Source::Landing => true,
         };
         if !fits {
             wrong.push(format!("{}: {:?}", entry.key, entry.source));
@@ -161,6 +163,7 @@ fn every_field_of_the_stream_is_read_or_named_with_the_reason_it_is_not() {
             Source::Lamps => take(&[3, 2, 7]),
             Source::Countermeasure(_) => take(&[4, 5]),
             Source::LastEvent | Source::EventCount(_) => take(&[5, 1]),
+            Source::Landing => {}
         }
     }
     let named: BTreeSet<String> = NOT_READ.iter().map(|(field, _)| field.to_string()).collect();

@@ -1106,6 +1106,33 @@ mod tests {
         assert!(with.next_look > 1000.0, "a window with an updater looks");
     }
 
+    /// The box with the open-source libraries stands on the page of thanks and licences, not on this one.
+    #[test]
+    fn the_page_does_not_show_the_box_of_the_libraries() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        for choice in [Choice::De, Choice::En] {
+            set_thread_language(choice);
+            let facts =
+                Facts { version: "5.0.0", known: 0, have: 0, account: None, folder: "E:\\Daten", stage: Stage::Stable };
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1000.0, 1400.0))
+                .with_context_setup(crate::install)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, state: &mut UpdateUi| {
+                        state.page(ui, theme::current(), &facts);
+                    },
+                    UpdateUi::offline("5.0.0"),
+                );
+            harness.run_steps(2);
+            assert!(harness.query_by_label(&t("s_ub_kanal")).is_some(), "the page is drawn");
+            for key in ["s_ub_biblio", "s_ub_biblio_zeigen"] {
+                assert!(harness.query_by_label(&t(key)).is_none(), "{key}");
+            }
+        }
+    }
+
     fn stocked(own: &str) -> UpdateUi {
         let mut ui = UpdateUi::offline(own);
         let releases = vec![release("v4.12.3", false), release("v4.12.2", false)];

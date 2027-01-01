@@ -140,6 +140,97 @@ fn an_old_page_of_the_settings_opens_its_page_with_its_card_framed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The tab "Das Kartell" has a sub-tab for the Basetool and one for the website, in this order. A jump, a pinned name,
+/// a hit of the menu filter and a tab stored when the Basetool had one of its own lead to the right one; it is kept.
+#[test]
+fn the_kartell_tab_has_a_sub_tab_for_each_connection_and_every_way_leads_to_the_right_one() {
+    let _language = crate::language_lock();
+    let parts = ["k_basetool_verbindung", "s_kw_seite"];
+    assert_eq!(super::KARTELL_PARTS, parts);
+    let framed = |page: &super::SamplePage| page.highlight.as_ref().map(|(text, _)| text.clone());
+    for (stored, sub, wanted, open) in [
+        ("basetool", "", "s_kartell_reiter", 0),
+        ("kartell", "", "s_kartell_reiter", 0),
+        ("kartell", "basetool", "s_kartell_reiter", 0),
+        ("kartell", "webseite", "s_kartell_reiter", 1),
+        ("kartell", "gibt-es-nicht", "s_kartell_reiter", 0),
+        ("orga", "webseite", "s_os_seite", 1),
+        ("dienste", "", "s_dienste", 0),
+    ] {
+        let settings = format!("{{\"verbindungen_ansicht\": \"{stored}\", \"kartell_ansicht\": \"{sub}\"}}");
+        let (page, dir) = real_page("kartell-reiter", &settings, &[]);
+        assert_eq!(super::TABBED_PAGES[2].2[page.current_tab(2)].1, wanted, "{stored}");
+        assert_eq!(page.current_kartell_tab(), open, "{stored} {sub}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let (page, dir) = real_page("kartell-spruenge", "{}", &[]);
+    let mut bench = Bench::new(page);
+    bench.height = 3000.0;
+    // The website has its own card of what is kept; the page of the Basetool begins with its own sentence.
+    let own = |texts: &[(String, egui::Pos2)]| {
+        (shows(texts, &t("s_btv_ohne")) || shows(texts, &t("s_btv_lead")), shows(texts, &t("s_kw_datenschutz")))
+    };
+    for (at, part) in parts.into_iter().enumerate() {
+        // A stored last page and the wish of the Stream Deck go through the list of moved pages.
+        assert_eq!(versekit_core::navigation::moved(part), "hf_verbindungen");
+        bench.page.tab_of = [9; 4];
+        bench.page.kartell_tab = 1 - at;
+        bench.page.go_to(part);
+        let texts = bench.settle();
+        assert_eq!((bench.page.page_key(), bench.page.tab_of[2]), ("hf_verbindungen", 0), "{part}");
+        assert_eq!(own(&texts), (at == 0, at == 1), "{part} stands alone: {texts:?}");
+        let card = ["s_btv_verbindung", "s_kw_verbindung"][at];
+        assert_eq!(framed(&bench.page), Some(t(card)), "{part}: its first card is framed");
+        // Both names stand once, as tabs, not again as a heading.
+        for name in parts {
+            assert_eq!(texts.iter().filter(|(text, _)| *text == t(name)).count(), 1, "{part}: {name}");
+        }
+        // The choice comes back with the window.
+        let again =
+            super::SamplePage::with_settings(versekit_core::paths::Paths::new(super::real_data::host_in(&dir, &[])));
+        assert_eq!((again.current_tab(2), again.current_kartell_tab()), (0, at), "{part}");
+        // The menu filter names the connection, and the hit lies in it.
+        let hit = format!("{} › {}", t("hf_verbindungen"), t(part));
+        for word in ["das kartell", "krt", &t(part).to_lowercase()] {
+            assert!(super::nav_hits(word, "hf_gruppe_einst", "hf_verbindungen").contains(&hit), "{word}: {hit}");
+            let found = super::part_of_hit(word, "hf_gruppe_einst", "hf_verbindungen", &hit, true);
+            assert_eq!(found, Some(part), "{word}");
+        }
+    }
+    // A click on a sub-tab opens it; the page itself opens at the one it was left in.
+    bench.click(&t(parts[0]));
+    bench.page.go_to("hf_allgemein");
+    bench.settle();
+    bench.page.go_to("hf_verbindungen");
+    assert_eq!(own(&bench.settle()), (true, false));
+    // Back and forward show the page as it was left at that visit, also after a jump to the other connection.
+    bench.page.go_to("s_kw_seite");
+    bench.settle();
+    bench.page.go_to("hf_allgemein");
+    bench.settle();
+    bench.page.go_to("k_basetool_verbindung");
+    bench.settle();
+    let step = |bench: &mut Bench, key: egui::Key| {
+        let modifiers = egui::Modifiers::ALT;
+        bench.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        let texts = bench.settle();
+        (bench.page.page_key().to_string(), own(&texts))
+    };
+    let website = ("hf_verbindungen".to_string(), (false, true));
+    let basetool = ("hf_verbindungen".to_string(), (true, false));
+    assert_eq!(step(&mut bench, egui::Key::ArrowLeft).0, "hf_allgemein");
+    assert_eq!(step(&mut bench, egui::Key::ArrowLeft), website);
+    assert_eq!(step(&mut bench, egui::Key::ArrowRight).0, "hf_allgemein");
+    assert_eq!(step(&mut bench, egui::Key::ArrowRight), basetool);
+    // A pinned card of the Basetool leads to it.
+    assert_eq!(versekit_core::overview::page_key("basetool"), Some(parts[0]));
+    // The other tabs have no sub-tabs.
+    bench.page.go_to("s_dienste");
+    let texts = bench.settle();
+    assert!(!shows(&texts, &t(parts[0])) && !shows(&texts, &t(parts[1])), "{texts:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The pages Tasten & Stream Deck, Spiel & Daten, Verbindungen and Overlay have tabs. An old page key, a hit of the
 /// menu filter, the Stream Deck and the stored tab open the tab that shows the part.
 #[test]
@@ -160,6 +251,7 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
         ("hf_sichern", (1, 2)),
         ("k_basetool_verbindung", (2, 0)),
         ("s_os_seite", (2, 1)),
+        ("s_kw_seite", (2, 0)),
         ("s_dienste", (2, 2)),
     ] {
         assert_eq!(super::tab_of_part(part), Some(at), "{part}");
@@ -173,6 +265,7 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
         ("hf_ordner", "hf_spieldaten", 1, 0, "s_ei_spielordner", "s_pg_kopf"),
         ("hf_tastenkuerzel", "hf_streamdeck", 0, 0, "s_hk_bild", "sd_s_gruppe"),
         ("s_os_seite", "hf_verbindungen", 2, 1, "s_os_neu", "s_uex_token"),
+        ("s_kw_seite", "hf_verbindungen", 2, 0, "s_kw_datenschutz", "s_os_neu"),
         ("k_basetool_verbindung", "hf_verbindungen", 2, 0, "k_basetool_verbindung", "s_os_neu"),
         // The old page of the game values: the tab Inhalt with the card of the telemetry displays.
         ("hf_spielwerte", "hf_overlay", 3, 0, "s_ov_zeige_dashboard", "s_ov_bei_bauplan"),
@@ -201,13 +294,13 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
         super::SamplePage::with_settings(versekit_core::paths::Paths::new(super::real_data::host_in(&dir, &[])));
     assert_eq!(again.tab_of, [1, 2, 2, 1]);
     let _ = std::fs::remove_dir_all(dir);
-    // With the module Basetool off its tab is gone and the page opens at the orgs.
+    // With the module Basetool off its sub-tab is gone; the tab stays with the website.
     let (page, dir) = real_page("verbindungen-ohne-basetool", "{\"modul_basetool\": false}", &[]);
     let mut bench = Bench::new(page);
     bench.page.go_to("hf_verbindungen");
     let texts = bench.settle();
-    assert_eq!(bench.page.shown_tabs(2), [1, 2]);
-    assert!(!shows(&texts, &t("k_basetool_verbindung")) && shows(&texts, &t("s_os_neu")), "{texts:?}");
+    assert_eq!((bench.page.shown_tabs(2), bench.page.current_tab(2)), (vec![0, 1, 2], 0));
+    assert!(!shows(&texts, &t("k_basetool_verbindung")) && shows(&texts, &t("s_kw_seite")), "{texts:?}");
     let _ = std::fs::remove_dir_all(dir);
     // A hit of the menu filter lies in the part that has it.
     let program = super::part_of_hit(
@@ -358,7 +451,7 @@ fn the_new_pages_of_the_settings_draw_their_rows() {
         ),
         ("hf_streamdeck", &["s_ov_gruppe_kuerzel", "s_hk_bild", "s_sg_bild_wartezeit", "s_reiter_streamdeck"][..]),
         ("hf_spieldaten", &["tm_titel", "s_sp_telemetrie", "hf_erkennung", "s_takt", "hf_ordner"][..]),
-        ("hf_verbindungen", &["k_basetool_verbindung", "s_os_seite", "s_dienste"][..]),
+        ("hf_verbindungen", &["k_basetool_verbindung", "s_os_seite", "s_kw_seite", "s_dienste"][..]),
         ("s_dienste", &["s_uex_token", "s_scmdb"][..]),
     ] {
         // The tab Dienste of the page Verbindungen, the tabs of the page Overlay after the first.

@@ -3,8 +3,9 @@
 [Deutsch](PRIVACY.md) · **English**
 
 VerseKit runs on your computer. There is no account, no advertising and no
-tracking. Only if you agreed, the program reports once a day that it is running and which pages
-were used, without any ID. You are asked once; you can change the answer at any time under Settings › General › Privacy (see *Count usage*). This page states in full
+tracking. Once a day VerseKit fetches a small file from GitHub, so that it can be counted how many installations
+there are of each version (see *Counting active installations*). Only if you agreed, the program reports once a day that it is running and which pages
+were used, without any ID. You are asked once. You can change the answer at any time under Settings › General › Privacy (see *Count usage*). This page states in full
 what the program reads, what it writes, what it fetches from the internet and what it sends.
 The same details, with links to the source code, are on
 [versekit.xharig.com/en/deine-daten](https://versekit.xharig.com/en/deine-daten/).
@@ -36,7 +37,7 @@ access the memory of the running game.
 
 ### Your data folder
 
-Out of the box the folder `VerseKit` in your documents; you change the place
+Out of the box the folder `VerseKit` in your documents. You change the place
 under Settings › Game & data › Installation & paths. If your documents are in OneDrive,
 iCloud or another cloud, the folder is there too. It holds everything VerseKit
 knows about you: blueprint collection, watchlist, settings, contract log,
@@ -46,7 +47,7 @@ LIVE data stays untouched. The backup zip (*Settings › Game & data › Backup 
 
 Outside the data folder VerseKit only keeps: a small pointer to the data
 folder's place and lock files in your user profile, the update files, the
-Basetool credentials (see [Security](SECURITY.en.md)) and, only if you switch
+credentials of the Basetool and the KRT website (see [Security](SECURITY.en.md)) and, only if you switch
 it on, the autostart entry. On Linux, at the push of a button, a start menu
 entry.
 
@@ -65,7 +66,7 @@ not see other keys.
 ### Screen
 
 On Windows and on Linux with X11 (XWayland too), and only while Star Citizen is
-the window in front; if something else is in front, VerseKit takes no picture.
+the window in front. If something else is in front, VerseKit takes no picture.
 If another window lies on top of the game, it is in the picture too. On Linux
 only the signature scanner and the game picture for the signature window read
 the screen, the frame rate and the refinery do not.
@@ -74,12 +75,13 @@ the screen, the frame rate and the refinery do not.
 |---|---|---|---|
 | Signature scanner | only when switched on, off by default | twice a second the area in the middle of the game picture, after a find only around the number | only the crop around the number: taught ones up to 200 (`signatur-bilder`), uncertain ones up to 12 (`signatur-gemerkt`) |
 | Frame rate from the game | only when switched on, off by default | the top right corner every three seconds | nothing |
-| Refinery (F9) | on your key press | the whole game window once | only after an uncertain reading the table, otherwise the game picture made smaller (at most 2560 pixels wide), the last three (`raffinerie-bilder`); plus the number cells until My Inventory takes them over (`raffinerie-lesung.json`) |
+| Refinery (F9) | on your key press | the whole game window once | only after an uncertain reading the table, otherwise the game picture made smaller (at most 2560 pixels wide), the last three (`raffinerie-bilder`), plus the number cells until My Inventory takes them over (`raffinerie-lesung.json`) |
 | Game picture for the signature window (Alt+F10) | on your key press | the whole game window once | one file, at most 1280 pixels, the next picture replaces it (`Intern/signatur-spielbild.bin`) |
 
 Whole game pictures can show your handle and your aUEC balance. All pictures
 lie in the data folder and go into the backup zip. They are only sent in a
-problem report, and only with the tick for scan images (see *Problem report*).
+problem report, only privately and only while the switch for private sending is
+on (see *Problem report*).
 
 ### Game telemetry
 
@@ -99,9 +101,9 @@ a copy of the file. Only for Star Citizen up to 4.x,
 VerseKit sets the user environment variable `GRPC_CLIENT_SERVER_ENABLED` on
 Windows and removes it again when you turn the telemetry off. If you delete `telemetriebuch.json`,
 the book is empty. If the game asks for a passphrase, VerseKit sends it to
-127.0.0.1 only. A passphrase you paste is kept in your system's store of secrets;
-backups and error reports do not contain it. If you enter another game PC,
-the passphrase travels unencrypted through your own network to that PC; VerseKit does not
+127.0.0.1 only. A passphrase you paste is kept in your system's store of secrets.
+Backups and error reports do not contain it. If you enter another game PC,
+the passphrase travels unencrypted through your own network to that PC. VerseKit does not
 take addresses of the internet.
 
 ## What is fetched from the internet
@@ -114,19 +116,20 @@ sees your IP address. All requests use https.
 | For | From | When |
 |---|---|---|
 | New versions and test versions | GitHub (api.github.com, github.com) | at start and every ten minutes |
+| `aktiv.json` of your own version, to count the installations (see *Counting active installations*) | GitHub (github.com) | once a day |
 | Build provenance of a downloaded version (see [Security](SECURITY.en.md)) | api.github.com, the provenance bundle from GitHub's storage at Microsoft Azure (blob.core.windows.net) | after every update download |
 | Crafting, catalogue, contract and mining data | first the public mirror of the scmdb data on GitHub (raw.githubusercontent.com/KrovaxCode/SCMDB_DATA), otherwise scmdb.net | by itself |
 | Prices, shops, places, list of items and goods | UEX (api.uexcorp.uk) | by itself and on the pages |
 | Server status | status.robertsspaceindustries.com | on its page and for the start page tile |
 | Ship values | cdn.erkul.games | when you open the hangar or a blueprint without data |
-| Data of the fleet analysis (Fleetmanifest by Maluh: gameplay loops, ships, vehicles that come along) | GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest) | by itself, at most once a day; without a net the built-in data apply |
+| Data of the fleet analysis (Fleetmanifest by Maluh: gameplay loops, ships, vehicles that come along) | GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest) | by itself, at most once a day. Without a net the built-in data apply |
 | Handle search: profile, organizations and pictures of the handle or org you search for | robertsspaceindustries.com | only when you search |
 | Cycle of the Executive Hangar (Contested Zones) | contestedzonetimers.com | on its page, at most every six hours |
 | Translations you choose | the respective source (such as StarStrings, Luftwerft, Dymerz) or the address you enter yourself | when you choose it, then refreshed by itself |
 | Shared relations list ("Load list" in the handle search) | the address you enter yourself | only on your click |
 
-Every request carries the identifier `VerseKit/<version> (+https://versekit.xharig.com)`;
-the usage count sends `VerseKit/<version>`, the problem report `VerseKit`.
+Every request carries the identifier `VerseKit/<version> (+https://versekit.xharig.com)`.
+The usage count and the fetch of `aktiv.json` send `VerseKit/<version>`, the problem report `VerseKit`.
 
 VerseKit loads a shared relations list only when you click "Load list", and
 only over https. All that goes there is the usual identifier. The list joins
@@ -140,6 +143,22 @@ for it.
 
 With the environment variable `VERSEKIT_NO_NET=1` (any value except empty and
 `0`) VerseKit fetches and sends nothing at all.
+
+## Counting active installations
+
+So that it can be seen how many installations there are of each version, VerseKit fetches the small file
+`aktiv.json` from the release of its own version on GitHub once a day (by universal time, UTC). GitHub counts
+these fetches.
+
+- This applies to every installation of a published version, **also if you answered "No" to "Count usage"** or
+  have not answered yet.
+- Only the usual identifier `VerseKit/<version>` goes along. There is no sign-in and nothing else.
+- As with any request, GitHub sees your IP address.
+- Xharig only sees a total per version and day. Nothing goes to an own receiver.
+- You can switch it off with `VERSEKIT_NO_NET=1`. Then VerseKit fetches and sends nothing at all.
+- Programs you built yourself, development builds (`-dev`) and test copies of the data do not fetch the file.
+- If the fetch does not work, VerseKit tries again after an hour at the earliest. For this your settings hold the
+  day of the last fetch (`aktiv_gezaehlt`) and the time of an open try (`aktiv_versucht`).
 
 ## Count usage
 
@@ -166,7 +185,7 @@ Only if you agreed, VerseKit sends exactly these details once a day to `nutzung-
 | how often you opened the "What's new" gallery and opened a page from it | gallery opened: 1× |
 | how often you used the menu filter and how often it found nothing, never the word searched for | used: 4×, no match: 1× |
 | the age of the installation in whole days, without an ID (from 60 days always 60) | 3 days |
-| how many whole days have passed since your last report, never the date (92 or more is sent as 92; missing on the very first report) | 3 days |
+| how many whole days have passed since your last report, never the date (92 or more is sent as 92, missing on the very first report) | 3 days |
 | how often something happened outside the pages: overlay shown, Stream Deck key pressed, blueprint or contract recognised in the game, signature or refinery screen read, translation installed, only the count | blueprint recognised: 4× |
 | which first steps are done: game folder found, game read along once, first event recognised | game folder, game read |
 | how long the main window stayed open each time, only in ranges | 5 to 15 minutes: 2× |
@@ -174,7 +193,7 @@ Only if you agreed, VerseKit sends exactly these details once a day to `nutzung-
 The age is not counted together with version, system or country. This shows
 how many people are new and how many are still there after a week, but not
 who. Only in three rough groups (new up to 6 days, 7 to 29 days, older) does
-the receiver count which parts of VerseKit were used; this shows what people
+the receiver count which parts of VerseKit were used. This shows what people
 who stay use. The overview does not show groups with fewer than 5 reports.
 
 The gap in days makes it possible to count how many different people use
@@ -192,7 +211,7 @@ times of day. They stay
 in your data folder (`seitennutzung.json`) until the next report and are
 cleared afterwards. Where the report is not sent (see below), nothing is counted either.
 
-It is sent at start; after that VerseKit looks every hour whether the day's
+It is sent at start. After that VerseKit looks every hour whether the day's
 report has arrived. It only remembers the day once the receiver has accepted
 it (`nutzung_zuletzt`). Because the report already goes out at the start,
 VerseKit keeps in your settings whether a Stream Deck or Touch Portal plugin was
@@ -214,7 +233,7 @@ The report is off by default. At the first start, and once after the update to
 VerseKit 5.11 for an installation that had it on before, VerseKit asks in a
 window with the equally sized buttons "Yes, count" and "No". Whoever had it
 switched off before is not asked and stays off. Until you answer, nothing is
-sent and nothing is counted; VerseKit keeps the answer (`nutzung_melden` and
+sent and nothing is counted. VerseKit keeps the answer (`nutzung_melden` and
 `nutzung_gefragt` in your settings) and never asks again. Under Settings ›
 General › Privacy you change it at any time with the switch "Count usage". When
 you switch it off, nothing is sent and nothing more is counted, and VerseKit
@@ -242,38 +261,89 @@ country, no ID, no cookie. Without a tag on the link the page sends nothing.
 
 ## Problem report
 
-The report is **only sent when you tick "I want to send the report to the
-developer" and press "Send"**, after you have seen its full text. Exactly the
-text shown is sent; if the view is out of date, nothing is sent. After a crash
-VerseKit says so once at the next start and opens *Report a problem* if you
-want; nothing goes out by itself. If the window freezes for 10 seconds, VerseKit
-writes a report only into the error log on your PC; that too goes along only if
-you send it yourself.
+A report **only goes out when you click *Report publicly* or *Send privately
+only***. The click is your consent. Before it the page shows what becomes public
+and what stays private. No report goes out by itself.
+After a crash VerseKit says so once at the next start and opens *Report a
+problem* if you want. If the window freezes for 10 seconds, VerseKit writes a
+report only into the error log on your PC.
 
-It goes to `bericht.xharig.com`, a relay into the project's report channel on
-Discord that keeps nothing itself. Replaced beforehand are: your user name,
-your home and documents folder in every path, the computer name, IP addresses,
-mail addresses, handles and player numbers from the logs, and anything that
-looks like a credential. Paths outside your home folder (such as a game folder
-on `D:\`) stay as they are; you see them before sending.
+**Public** on [GitHub](https://github.com/Xharig/VerseKit/issues) is only what
+the page shows under *What becomes public*, and only if you agree: title, area,
+kind, your description, version and system, for an error how often it happens,
+for a crash the error message with its place, and the number of the report.
+Your name appears there only if you switch on *Show my name in public too*.
+VerseKit remembers this switch: it stays on until you switch it off. Anyone can
+read this text, search engines too.
 
-At the top the report says **who is reporting**, so follow-up questions reach
-you. As long as you enter nothing of your own there, the field is pre-filled
-with your game account, if one is chosen on the *Detection* page. You see it
-before sending and can change or clear it; cleared, no name goes out. The
-same name also labels the zip with the images and its folder. Otherwise it
-appears nowhere in the report.
+**Private** with the developer stay your name and, while the switch *Send the
+technical report, images and scan images along privately* is on (it is by
+default), the technical report, the images and the scan images. With it off, only
+your text, what you chose in the fields, the version and the system go out.
+Everything private lies in a private repository on GitHub. You can also send privately
+only, then nothing public is created. Older versions of VerseKit (5.14.0 and
+older) send their report as before only to the project's private report channel
+on Discord, never to GitHub.
 
-Instead of sending, you can also copy the report or have the **GitHub issue …**
-button put it into a form. An issue is **public**, including the name at the
-top, if you leave it in.
+Everything goes through `bericht.xharig.com`, a receiver at Cloudflare. It
+checks the input, replaces credentials a second time and passes it on to
+GitHub. For every report number it remembers which steps are done, and a
+checksum of the key of the report, and the names of the files, which it gives
+them itself and without your name. It stores no report text, no name and no IP
+address. The IP address only serves to turn away too many requests, in a short
+time, per hour and per day (at most 10 new reports and 20 replies per sender).
+For these limits it makes a checksum from the address (for IPv6 from its network
+part) and a random value that is new every day. Looking for replies is counted
+under the same checksum too. For IPv6 it makes a second one from the larger
+network of your connection, which has a higher limit (30 new reports and 40
+replies per day). It stores the random value, the checksums and their counts
+until the end of the day (UTC) at most and then deletes them. The address itself is never stored or logged. State and answers it fetches from GitHub for you stay in working memory for
+at most one minute.
 
-Images you attach yourself (up to four) go along; their metadata is removed
-first. The scan images only go along if you set a tick of their own for them,
-and it counts for this one report only: for signatures the taught crops around
+Before sending, VerseKit replaces in everything you write or send along (title,
+description, system, error message and place, replies and technical report):
+your user name, your home and documents folder in every path, the computer name,
+IP and network card addresses, mail addresses, handles and player numbers from the logs, the name
+from the name field, and anything that looks like a credential. Only the name
+field itself stays as you write it. A key, a mail address or an IP address in
+it is replaced all the same. If you make the name public, it is shown as given
+by you. A name that looks like “Xharig” is never shown in public. Paths outside your home folder (such as a
+game folder on `D:\`) stay as they are. The preview shows the text as it goes
+out. The place of a crash names file and line in the program.
+
+While your name is empty, the field is pre-filled with your game account, if
+one is chosen on the *Detection* page. You can change or clear it. Cleared, no
+name goes out. The zip with the scan images is always called
+`scan-bilder.zip`. The folder inside carries the name from the field.
+
+**My reports:** For every report VerseKit puts a random key into its data folder
+(`meldungen.json`). Only with it can the state and the answers be fetched and
+replies be written. The key is in no backup. Whoever deletes the file no longer
+sees the conversations in VerseKit. If reports exist, VerseKit asks for new
+answers to the open reports, and in turns to the finished ones, at most every
+six hours. Your own text stands in the file as it went out. If you answer with
+a picture only, the sentence “Picture sent privately.” stands in the conversation on GitHub. Shown are the answers of the developer and your
+own. For a private-only report these are only the answers he explicitly addresses
+to you. His internal notes do not reach you. Replies to a public report are public, images with them stay private.
+
+**For how long:** Public entries and private reports stay at GitHub until they
+are deleted. A deleted file also stays in the history of the private repository.
+If you want something removed, write to the developer and give the number of
+your report.
+
+If sending does not work, you can save the report as a ZIP. Nothing is sent
+then. The ZIP holds private details. With the switch for sending privately off,
+the technical report and the images are not in it.
+
+Images you attach yourself (up to four) and the scan images only go along
+privately and only with the switch on. Images you attach yourself to a reply
+under *My reports* go along privately even with the switch off. The metadata of
+your images is removed
+first. Of the scan images the newest go first, as many as fit. Scan images are,
+for signatures, the taught crops around
 the number (up to 200) and your own digit files, for the refinery scanner the
 terminal's table from a reading that was not reliable (the last three). Only if
-the table was not found at all is it the game picture, scaled down; it can show
+the table was not found at all is it the game picture, scaled down. It can show
 your handle and your aUEC balance. The game picture for the signature window
 and the uncertain signature crops (`signatur-gemerkt`) never go along.
 
@@ -283,7 +353,7 @@ Only when you enter the address of an org under Settings › Connect org and
 confirm the code on the org's panel does VerseKit talk to its server (the open
 org standard, over https only). The access data stay only in your user folder,
 never in the data folder, the backup or the problem report. You choose which
-rights VerseKit gets on the panel; whether an org page shows is decided by one
+rights VerseKit gets on the panel. Whether an org page shows is decided by one
 more switch per org and area (off from the start).
 
 - **What comes back:** the org's stock, blueprints and orders, with the names
@@ -298,7 +368,7 @@ more switch per org and area (off from the start).
   row, never purchase prices, never stolen goods, never rows whose English name
   VerseKit does not know for sure. "Share my blueprints" sends the names of
   your blueprints without the starting blueprints. "Book a delivery" sends the
-  quantities you enter. The org replaces with a sharing what it had of you;
+  quantities you enter. The org replaces with a sharing what it had of you.
   "Stop sharing" deletes it there. VerseKit only keeps the time and the number
   of the last sharing (`teilen.json` in the folder of the org connections), no
   names and no quantities.
@@ -313,8 +383,8 @@ by default.
 
 **What goes there**, depending on the areas you turn on: your blueprints
 (name, the Basetool's key, time, and how VerseKit knows them), your stock lots
-from My Inventory (materials, goods for sale and items; material, place, quality, amount,
-"stolen"; when you put a lot into unit storage or take it back, also the
+from My Inventory (materials, goods for sale and items, each with material, place, quality, amount,
+"stolen". When you put a lot into unit storage or take it back, also the
 chosen unit and the amount) and your ships (type, insurance, own name, "ready" and the unit a
 ship belongs to). Plus the name you give this
 installation, never your computer's name, and, for the account check only,
@@ -329,7 +399,7 @@ With the **Sync refinery orders** area, the refinery jobs you recorded in VerseK
 go there: the refinery, the end time, per good the raw material, the yield in
 cSCU and the quality, plus the chosen unit and a random key VerseKit gives the
 order. The game does not show the input amount, so it goes as "unknown". When
-the end time changes, the new one goes there; when you book the yield into My
+the end time changes, the new one goes there. When you book the yield into My
 Inventory, only the note "picked up", without amounts (the stock itself goes
 through the stock sync). To match them, VerseKit looks the names of the raw
 materials up at the Basetool.
@@ -345,15 +415,63 @@ file or backup. With the refinery orders, your open refinery orders, including
 the ones you created in the Basetool, with everything the Basetool sends for
 them (place, method, times, status, goods and, if entered there, costs and
 proceeds). VerseKit takes over orders created in the Basetool so the overlay
-reports them.
+reports them. With the loadouts, all your loadouts from the Basetool, including
+the ones you created there: name, ship, per slot part, acquisition, blueprint
+and quality, the paint, identifiers and version numbers. The list is kept in
+memory only. What you take over from it then stands in your hangar.
 
 **Loaners and job orders:** With the switch *Read job orders* (on by default,
 needs an extra permission in the Basetool) VerseKit reads your job orders from
 the Basetool on the page *Job orders (Basetool)*. They stay in memory only,
 never in a file, a backup, a log or the diagnosis. The loaners the Basetool
-gives you come with the hangar sync and are kept in the state file; the switch
+gives you come with the hangar sync and are kept in the state file. The switch
 *Show loaners* (on by default) shows them in My hangar. Both are only read,
 nothing is written.
+
+**Loadouts:** Only with the separate switch *Sync loadouts* (off by default)
+and the additional permissions in the Basetool. Once both are there, VerseKit
+reads all your loadouts from the Basetool with every sync, already for the
+preview. Nothing is sent and nothing is written into your hangar before your
+yes. The loadouts of the ships linked with the Basetool are synced both ways.
+
+What goes there: their name, per slot the part, whether it was bought or
+crafted, for crafted parts the blueprint and the quality per recipe slot, the
+paint, and a key VerseKit gives the loadout. Also the identifiers the Basetool
+itself gave the loadout and the ship, and its version numbers of the loadout,
+also with a removal, which only happens after your yes. A send that overwrites
+something removed in the Basetool says so. Every send also carries a random
+number by which the Basetool recognizes a repeat. Which loadout is
+installed in the game is never sent and never taken over. Batteries, avionics,
+gravity generators and containers stay on your computer.
+
+The list from the Basetool is not stored. The state file holds: your yes or the
+open preview, open questions and your answers, the names of the loadouts and
+their ships, the slots that stay on your computer only, notes on why a loadout
+is not sent, per loadout the identifiers and checksums of its slots from the
+last sync and of what is on its way right now, which ones you keep on one side
+only, and the identifiers of removed loadouts. For each slot that has a quality in
+the Basetool VerseKit keeps a checksum, the number of the game build and the names
+of the ingredients there, the values only while the preview or a question about
+them is open. For a refused change it holds its
+checksum, the random number of the send, the result, the reason and the time,
+for a held one only checksums and an expiry time, for a send without an answer
+its number.
+`basetool_katalog.json` holds the Basetool's lists of the parts and slots it
+knows, and the number of their game build (nothing about you).
+
+In your hangar (`hangar.json`), and with it in the backup ZIP, each synced loadout has
+VerseKit's own key (`abgleichId`, called `externalId` in the Basetool). For a
+loadout you created in the Basetool it is made as a checksum of its identifier
+there. The identifier of the Basetool itself stands in the state file only.
+Before writing into the hangar VerseKit keeps a copy of it (`hangar.bak.json`),
+which the next one replaces.
+
+When you **disconnect**, VerseKit deletes the state file and its previous version.
+If VerseKit has not reached the Basetool since the program started and does not
+reach it then either, both stay. What stays on your computer: all loadouts in the
+hangar, also those taken over from the Basetool, with their key, the last copy of
+the hangar, your own backups and the catalog list `basetool_katalog.json`. How
+long the loadouts stay in the Basetool is up to its privacy statement.
 
 **Trade routes:** Only with a connected Basetool and the switch *Trade routes*
 (on by default). Signing in never asks for the permissions. You grant them with
@@ -369,7 +487,7 @@ calculates or reports by itself. What comes back are the routes with their
 prices and times, your saved routes, your current flight with cargo and money,
 your ended flights, your own reports and the averages of all members, without
 names. **All of it stays in memory only**, never in a file, a backup or a
-problem report; the error log holds at most the error code, never a route name
+problem report. The error log holds at most the error code, never a route name
 or a share code. Your settings hold only the switch, which of these permissions
 the Basetool refused for VerseKit, and ids: those of a saving that got no
 answer yet and of a start that led to no flight yet, so that nothing happens
@@ -392,7 +510,7 @@ justification), a correction of your pending request (amount, note,
 justification, target account) or withdrawing it. Confirming, rejecting and
 approving never go through VerseKit, only in the Basetool. **Everything from
 the Cartel Bank stays in memory only**, for at most 7 days, never in a file, a
-backup or a problem report; the error log holds at most the error code,
+backup or a problem report. The error log holds at most the error code,
 without account or request. The overlay gets the balances and the number of
 pending requests straight from the main window, without a file. Only the two
 switches are stored, in your settings.
@@ -407,7 +525,7 @@ This state file holds **your RSI handle** (from the account check) and the
 **list of your synced blueprints**, stock lots and ships, and with the
 refinery orders your open refinery orders as the Basetool sends them. In your
 refinery jobs (`raffinerie-auftraege.json`) VerseKit keeps per job the key or
-the id of the Basetool order; jobs taken over sit there with material, yield,
+the id of the Basetool order. Jobs taken over sit there with material, yield,
 place and end time like your own. The state file sits in the data
 folder and therefore goes into the **backup zip** (*Settings → Backup &
 reset*). If your data folder is in a cloud (OneDrive, iCloud …) or on a shared
@@ -428,21 +546,76 @@ clear that field (see [Problem report](#problem-report)), and it only goes out w
 is governed by its own privacy policy at
 [profit-base.online](https://profit-base.online).
 
+## KRT website
+
+Only if you explicitly connect VerseKit to your account on `das-kartell.org`
+under *Settings → Connections → Das Kartell → KRT website*.
+Out of the box it is off.
+Pre-releases (with `-rc` in the version number) speak to the test system
+`das-kartell.support` instead.
+
+**What is sent:** with every request the token you made on the website and pasted
+into VerseKit, and the version of VerseKit. With it VerseKit at first only reads
+your hangar there. Changes are sent only once you start the
+sync: for each ship type the id of the type on the website, how you got it
+(pledge, bought in the game or unknown), the count and the version number of
+the entry there, plus a random key per transmission. If an entry on the website
+has ship names of its own and the number of ships goes down, the remaining ones
+of these names are sent back with it.
+
+**What is never sent:** price, purchase date, package, pledge number,
+insurance, loadout, your own ship names from VerseKit, telemetry, your RSI
+handle and the name of your computer. Ships VerseKit knows only from the
+Basetool, vehicles that come with a ship and ships you leave out are not sent
+either.
+
+**What comes back:** your name on the website, the list of ship types and your
+hangar there. Once the sync is started, VerseKit adds missing ships with name,
+maker and how you got them to your hangar (`hangar.json`). If you have also
+switched on the hangar sync of the Basetool, these ships can go on to the
+Basetool from there.
+
+**Nothing is removed by itself.** If a ship is missing on one side, VerseKit
+asks before it is removed on the other.
+
+**When:** at the start, about a minute after a change to your hangar, every 30
+minutes and at the push of a button.
+
+**What is kept:** in `kartell-abgleich.json` in the data folder your name on
+the website, since when you are connected, the last sync, the synced count per
+ship type, the types left out, a transmission whose answer is still
+missing and the list of ship types. For the test system the file is called
+`kartell-abgleich-test.json`. Before the first
+change to your hangar a copy of it is put beside it as
+`hangar.vor-kartell-<time>.json`, and before every sync that
+removes ships there one as `hangar.vor-entfernen-<time>.json` (the last five
+stay). The file with the state goes into the backup
+ZIP. The token is kept only in your system's key
+store (see [Security](SECURITY.en.md)), never in the data folder, a backup, the
+error log or a problem report.
+
+**Disconnecting** makes the token invalid on the website and deletes it and the
+synced state on your computer. If the website does not confirm this, VerseKit
+tells you. Then disconnect there under *Mein Hangar*.
+Only the list of ship types stays. Your ships stay as they
+are on both sides. What the website itself does with your data is governed by
+its own privacy policy.
+
 ## Hangar-Exporter
 
 So that the **Hangar-Exporter** (a browser add-on by Drachennarr) can send your
 hangar straight to VerseKit, VerseKit accepts deliveries on a small port **on
-your own computer only** (`127.0.0.1`; the hangar page shows the port next to
+your own computer only** (`127.0.0.1`, and the hangar page shows the port next to
 the pairing code). This exists only with your own data, not in the preview. It
-is on by default. You switch it off under *My hangar → Manage pairing*; the
+is on by default. You switch it off under *My hangar → Manage pairing*. The
 port then stays open but refuses every delivery. VerseKit itself sends nothing
 over the internet for it.
 
 **Who may deliver:** only whoever knows the **pairing code**. You paste it into
-the add-on once. It stays the same until you renew it; after that the old one
+the add-on once. It stays the same until you renew it. After that the old one
 no longer works. The code is kept in your settings file in the data folder and
 never appears in a message, a log or an answer from VerseKit, in the problem
-report only as dots. With the settings file it goes into the backup zip; when
+report only as dots. With the settings file it goes into the backup zip. When
 a backup is restored, VerseKit does not take it over, the code this
 installation already has stays in force.
 

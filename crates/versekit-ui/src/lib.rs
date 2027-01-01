@@ -88,9 +88,12 @@ pub mod joysticks_order;
 pub mod joysticks_page;
 pub mod joysticks_remind;
 pub mod joysticks_tools;
+pub mod kartell_page;
 pub mod key_map_page;
 pub mod layout;
+pub mod licences_view;
 pub mod links;
+mod loadout_sync_box;
 pub mod memo_list;
 pub mod memo_view;
 pub mod mining_page;
@@ -469,6 +472,37 @@ pub(crate) fn language_lock() -> LanguageGuard {
     versekit_core::theme::set_thread_high_contrast(false);
     versekit_core::motion::set_thread_reduced(false);
     LanguageGuard
+}
+
+/// A line of text in a drawn window and where it stands.
+#[cfg(test)]
+pub(crate) type Line = (String, eframe::egui::Rect);
+
+/// The lines of `drawn` that belong to what lies over a page: all but those of the page behind, drawn alone `before`
+/// and `after`. A thread of the page may answer between two drawings, so a line of the page can be new in `drawn`;
+/// it stands in `after` then. A line of the window over the page stands in neither.
+#[cfg(test)]
+pub(crate) fn lines_over<'a>(drawn: &'a [Line], before: &[Line], after: &[Line]) -> Vec<&'a Line> {
+    drawn
+        .iter()
+        .filter(|(text, rect)| !before.iter().chain(after).any(|(t, r)| t == text && (r.min - rect.min).length() < 1.0))
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn a_line_of_the_page_behind_that_arrives_late_is_not_one_of_the_window() {
+    let at = |text: &str, x: f32| {
+        (
+            text.to_string(),
+            eframe::egui::Rect::from_min_size(eframe::egui::pos2(x, 0.0), eframe::egui::vec2(50.0, 16.0)),
+        )
+    };
+    let before = [at("title", 0.0), at("looking", 100.0)];
+    let after = [at("title", 0.0), at("not started", 100.0)];
+    let drawn = [at("title", 0.0), at("not started", 100.0), at("window", 110.0), at("title", 120.0)];
+    let over: Vec<&str> = lines_over(&drawn, &before, &after).iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(over, ["window", "title"]);
 }
 
 /// The longest a test waits for something that happens in a thread of its own (seconds). A wait is over as soon as

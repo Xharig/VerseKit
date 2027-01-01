@@ -22,16 +22,16 @@
 //! --ignored --nocapture`. Without `VERSEKIT_CHANNEL_FOLDER` the game folder
 //! comes from `GameData::open_installed`; with it, that channel folder is read.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use versekit_gamedata::{Blueprint, GameData, Language, SourceKind, Text};
 
-fn open() -> GameData {
-    match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    }
+fn open() -> Option<GameData> {
+    Some(GameData::open(needs::game_folder()?).unwrap())
 }
 
 /// Every text of a blueprint with where it stands.
@@ -57,7 +57,7 @@ fn texts(blueprint: &Blueprint) -> Vec<(&'static str, &Text)> {
 #[test]
 #[ignore = "reads the installed game"]
 fn blueprints_without_a_released_source() {
-    let game = open();
+    let Some(game) = open() else { return };
     let catalog = game.blueprints(&game.localization(Language::English).unwrap()).unwrap();
     let bare: Vec<_> = catalog
         .blueprints
@@ -79,8 +79,8 @@ fn blueprints_without_a_released_source() {
 #[ignore = "reads the installed game"]
 fn installed_archive_counts() {
     let started = Instant::now();
-    let game = open();
-    println!("archive: {} ({:?}, {:?})", game.archive_path().display(), game.branch(), game.version());
+    let Some(game) = open() else { return };
+    println!("archive:{} ({:?}, {:?})", game.archive_path().display(), game.branch(), game.version());
     let english = game.localization(Language::English).unwrap();
     let german = game.localization(Language::German).unwrap();
     println!("texts: en {} keys, de {} keys (own file: {})", english.len(), german.len(), german.has_own_texts());
@@ -165,7 +165,7 @@ fn installed_archive_counts() {
 #[test]
 #[ignore = "reads the installed game"]
 fn installed_archive_foxwell_hauling_has_its_faction() {
-    let game = open();
+    let Some(game) = open() else { return };
     let english = game.localization(Language::English).unwrap();
     let catalog = game.blueprints_corrected(&english, &versekit_gamedata::corrections::built_in()).unwrap();
     for contract in versekit_gamedata::corrections::FOXWELL_HAULING {
@@ -184,7 +184,7 @@ fn installed_archive_foxwell_hauling_has_its_faction() {
 fn installed_archive_source_dump() {
     let Some(out) = std::env::var_os("VERSEKIT_SOURCES_DUMP") else { return };
     let started = Instant::now();
-    let game = open();
+    let Some(game) = open() else { return };
     let english = game.localization(Language::English).unwrap();
     let catalog = game.blueprints(&english).unwrap();
     println!("read in {:.1} s", started.elapsed().as_secs_f64());

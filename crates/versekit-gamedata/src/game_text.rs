@@ -1957,8 +1957,12 @@ mod tests {
     #[test]
     #[ignore = "reads the installed game and writes into the copy given"]
     fn the_original_of_the_installed_game_replaces_the_english_file_of_a_copy() {
-        let real = std::env::var("VERSEKIT_CHANNEL_FOLDER").expect("VERSEKIT_CHANNEL_FOLDER");
-        let copy = std::env::var("VERSEKIT_GAME_COPY").expect("VERSEKIT_GAME_COPY");
+        let (Some(real), Some(copy)) =
+            (crate::test_needs::var("VERSEKIT_CHANNEL_FOLDER"), crate::test_needs::var("VERSEKIT_GAME_COPY"))
+        else {
+            return;
+        };
+        let (real, copy) = (real.into_string().expect("a path"), copy.into_string().expect("a path"));
         let same = |a: &str, b: &str| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
         assert!(!same(&real, &copy), "the copy is not the installed game");
         let data = format!("{copy}/../versekit-daten");

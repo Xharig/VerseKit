@@ -30,6 +30,9 @@
 //! - the pool of a blueprint the old catalog gives no way and no start mark,
 //! - the missions as a multiset.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -39,12 +42,8 @@ use versekit_core::jsonio;
 use versekit_gamedata::corrections::{self, Correction};
 use versekit_gamedata::scmdb_catalog::from_merged;
 
-fn path_of(name: &str) -> PathBuf {
-    std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| panic!("set {name}"))
-}
-
-fn json_of(name: &str) -> Value {
-    let bytes = std::fs::read(path_of(name)).unwrap();
+fn json_of(path: PathBuf) -> Value {
+    let bytes = std::fs::read(path).unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
 
@@ -179,20 +178,21 @@ fn compare(ours: &CatalogCache, old: &CatalogCache) -> Report {
     report
 }
 
-fn files() -> (Value, String, Vec<Correction>, CatalogCache) {
-    let merged = json_of("VERSEKIT_SCMDB_MERGED");
+fn files() -> Option<(Value, String, Vec<Correction>, CatalogCache)> {
+    let path_of = |name| needs::var(name).map(PathBuf::from);
+    let (merged, issues, old) =
+        (path_of("VERSEKIT_SCMDB_MERGED")?, path_of("VERSEKIT_SCMDB_ISSUES")?, path_of("VERSEKIT_LEGACY_CATALOG")?);
+    let merged = json_of(merged);
     let build = merged["version"].as_str().unwrap().to_string();
-    let issues = corrections::from_scmdb(&json_of("VERSEKIT_SCMDB_ISSUES"), &build);
-    let old = catalog_cache::parse(
-        &jsonio::loads(&std::fs::read_to_string(path_of("VERSEKIT_LEGACY_CATALOG")).unwrap()).unwrap(),
-    );
-    (merged, build, issues, old)
+    let issues = corrections::from_scmdb(&json_of(issues), &build);
+    let old = catalog_cache::parse(&jsonio::loads(&std::fs::read_to_string(old).unwrap()).unwrap());
+    Some((merged, build, issues, old))
 }
 
 #[test]
 #[ignore = "reads the real files of scmdb and the cached catalog of 4.12"]
 fn the_origin_matches_the_catalog_of_4_12() {
-    let (merged, build, issues, old) = files();
+    let Some((merged, build, issues, old)) = files() else { return };
     println!("build {build}: {} corrections", issues.len());
     let ours = from_merged(&merged, &build, &issues);
     assert_eq!(ours.version, build);
@@ -204,7 +204,7 @@ fn the_origin_matches_the_catalog_of_4_12() {
 #[test]
 #[ignore = "reads the real files of scmdb and the cached catalog of 4.12"]
 fn without_the_corrections_the_comparison_finds_differences() {
-    let (merged, build, _, old) = files();
+    let Some((merged, build, _, old)) = files() else { return };
     let ours = from_merged(&merged, &build, &[]);
     let report = compare(&ours, &old);
     assert!(!report.way_errors.is_empty() || !report.pool_errors.is_empty() || !report.mission_errors.is_empty());

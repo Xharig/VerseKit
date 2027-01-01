@@ -19,13 +19,17 @@
 //!
 //! Run with `cargo test -p versekit-gamedata --release --test storage_places_real -- --ignored --nocapture`.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use p4kx_dataforge::DataForge;
 use versekit_gamedata::{GameData, Language, storage_places};
 
 #[test]
 #[ignore = "reads the installed game"]
 fn the_storage_locations_of_the_game_are_read_by_name() {
-    let game = GameData::open_installed().unwrap();
+    let Some(folder) = needs::game_folder() else { return };
+    let game = GameData::open(folder).unwrap();
     let bytes = game.dataforge_bytes().unwrap();
     let forge = DataForge::open(&bytes).unwrap();
     for language in [Language::English, Language::German] {

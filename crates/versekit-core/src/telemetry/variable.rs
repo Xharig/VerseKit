@@ -350,7 +350,7 @@ mod system {
         // SAFETY: the handle from above, closed once.
         unsafe { CloseHandle(handle) };
         let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-        (ok && ticks > 0).then(|| ticks as f64 / 1e7 - EPOCH_GAP)
+        (ok && ticks > 0).then_some(ticks as f64 / 1e7 - EPOCH_GAP)
     }
 }
 
@@ -431,7 +431,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let text = root.to_string_lossy().into_owned();
-        let host = crate::paths::Host::current().contained(&text);
+        let mut host = crate::paths::Host::current().contained(&text);
+        // A data folder named from outside would be one folder for all tests, with one switch for all of them.
+        host.remove_var(crate::envvars::ENV_HOME);
         Folder { paths: Paths::new(host), root }
     }
 

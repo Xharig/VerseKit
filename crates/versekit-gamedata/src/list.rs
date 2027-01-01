@@ -101,7 +101,9 @@ pub const CACHE_FILE: &str = "katalog-spieldaten.json";
 /// 18: a way names the ranks asked for beside its own (`zweitruf`), as the reputation table does.
 /// 19: the reputation table marks the starter contracts (`start`), and the rank of a way is the highest its own faction
 ///     asks for on that scale.
-pub const CACHE_FORMAT: i64 = 19;
+/// 20: the contracts, the places, the reputation and the ships are read with the selective queries of p4kx 0.5.
+/// 21: `vertraege` names the sub contracts by their own id too, and the contracts that give no blueprint.
+pub const CACHE_FORMAT: i64 = 21;
 
 /// The lock file beside the cache file that keeps two builds of the same catalog apart, in one process and between
 /// the main window and the overlay.
@@ -1249,8 +1251,9 @@ fn own_regions_first(own: Map, theirs: Map) -> Map {
 }
 
 /// Each contract of the game data on its own, by its id: the blueprints of its reward pools by name, those of its sub
-/// contracts included. The log names a running contract by this id, so its line counts its own list instead of the one
-/// of every contract with the same title. A contract without blueprints is left out.
+/// contracts included, and each sub contract by its own id. The log names a running contract by this id, so its line
+/// counts its own list instead of the one of every contract with the same title. A contract the game data give no
+/// blueprint reward ([`Catalog::barren`]) has an empty list; one whose blueprints have no name is left out.
 pub fn contract_lists(game: &Catalog) -> Map {
     let names: HashMap<&str, &str> = game
         .blueprints
@@ -1260,13 +1263,19 @@ pub fn contract_lists(game: &Catalog) -> Map {
         .collect();
     let mut found: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for entry in &game.entries {
-        let id = entry.key.split('|').next().unwrap_or_default();
-        let own = entry.blueprints.iter().filter_map(|guid| names.get(guid.as_str()).copied());
-        found.entry(id).or_default().extend(own);
+        let (id, sub) = entry.key.split_once('|').unwrap_or((&entry.key, ""));
+        for id in [id, sub] {
+            let own = entry.blueprints.iter().filter_map(|guid| names.get(guid.as_str()).copied());
+            found.entry(id).or_default().extend(own);
+        }
+    }
+    found.retain(|_, own| !own.is_empty());
+    for id in &game.barren {
+        found.entry(id).or_default();
     }
     found
         .into_iter()
-        .filter(|(id, own)| !id.is_empty() && !own.is_empty())
+        .filter(|(id, _)| !id.is_empty())
         .map(|(id, own)| {
             let own = Value::Array(own.into_iter().map(Value::str).collect());
             (id.to_string(), Value::Object(vec![("bp".into(), own)]))
@@ -1375,6 +1384,13 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
             if cancelled() {
                 return Err(crate::Error::Cancelled);
             }
+            // The contracts, the places and the reputation side by side from one session, counted as one reading:
+            // the steps of the places and the reputation then take theirs from there.
+            let report = progress::reporter();
+            report.reading_begins();
+            let prepared = game.prepare_or_note(crate::query_generation::Wanted::CONTRACTS, None, "list.queries");
+            report.reading_ends();
+            prepared?;
             let contracts = game.contract_catalog()?;
             progress::step(Step::Places);
             if cancelled() {
@@ -1382,7 +1398,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
             }
             // Without the templates only the places the contracts name themselves are known: scmdb adds the rest.
             let locations = game.location_catalog().unwrap_or_else(|error| {
-                versekit_core::errors::record("list.archive", &error);
+                versekit_core::errors::record_chain("list.archive", &error);
                 Vec::new()
             });
             progress::step(Step::Blueprints);
@@ -2177,51 +2193,17 @@ fn class(class: &str) -> Option<String> {
 
 /// The manufacturer as 4.12 shows it: the name of the manufacturer record,
 /// its record name when the name has no text; the manufacturer the
-/// description states when that is another one, not just another spelling.
+/// description states when that is another one ([`crate::makers::shown`]).
 fn maker(item: &Item) -> Option<String> {
     // A maker the known errors correct stays as corrected, whatever the description says.
     if let Some(maker) = item.manufacturer.as_ref().filter(|maker| maker.corrected) {
         return Some(py_strip(maker.name.shown()).to_string()).filter(|name| !name.is_empty());
     }
-    let record = item.manufacturer.as_ref().and_then(|maker| {
-        let name = py_strip(maker.name.text.as_deref().unwrap_or_default());
-        Some(if name.is_empty() { maker.class_name.as_str() } else { name }.to_string()).filter(|n| !n.is_empty())
-    });
-    match (record, item.described_manufacturer.as_deref()) {
-        (Some(record), Some(described)) if !same_maker(&record, described) => Some(described.to_string()),
-        (record, _) => record,
-    }
-}
-
-/// Only the ASCII letters and digits of a manufacturer name, lower case,
-/// `&` read as `and`.
-fn maker_key(name: &str) -> String {
-    name.to_lowercase().replace('&', "and").chars().filter(char::is_ascii_alphanumeric).collect()
-}
-
-/// Whether two manufacturer names mean the same one, like 4.12
-/// `same_maker`: equal or one inside the other, a short form made of the
-/// initials, or spelled nearly alike.
-fn same_maker(a: &str, b: &str) -> bool {
-    let (ka, kb) = (maker_key(a), maker_key(b));
-    if ka.is_empty() || kb.is_empty() {
-        return false;
-    }
-    if ka == kb || ka.contains(&kb) || kb.contains(&ka) {
-        return true;
-    }
-    for (short, long) in [(a, b), (b, a)] {
-        let initials: String = long
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter_map(|word| word.chars().next())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        let short = maker_key(short);
-        if initials.len() >= 2 && short.len() >= 2 && short.starts_with(&initials) {
-            return true;
-        }
-    }
-    similarity(ka.as_bytes(), kb.as_bytes()) >= 0.85
+    let record = item
+        .manufacturer
+        .as_ref()
+        .map(|maker| crate::makers::record_name(maker.name.text.as_deref(), &maker.class_name));
+    crate::makers::shown(record.as_deref(), item.described_manufacturer.as_deref())
 }
 
 /// The similarity of two texts as Python's `difflib.SequenceMatcher.ratio`
@@ -3879,7 +3861,8 @@ mod tests {
         let (mut one, mut two) = (blueprint("One", Vec::new(), &["P"]), blueprint("Two", Vec::new(), &["P"]));
         (one.guid, two.guid) = ("1".into(), "2".into());
         let entries = vec![entry("aaaa|", &["1"]), entry("bbbb|", &[]), entry("bbbb|sub", &["2"]), entry("cccc|", &[])];
-        let game = Catalog { blueprints: vec![one, two], entries, ..Catalog::default() };
+        let barren = ["aaaa", "dddd"].map(String::from).into();
+        let game = Catalog { blueprints: vec![one, two], entries, barren, ..Catalog::default() };
         let dir = std::env::temp_dir().join(format!("versekit-contracts-{}", versekit_core::testdir::run_tag()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -3888,9 +3871,11 @@ mod tests {
         let lists = contract_lists(&game);
         write_cache_with(&cache, &stamp(None), &CatalogCache::default(), &none, &none, &none, &lists).unwrap();
         let read = versekit_core::mission_log::definitions_of(&jsonio::read_json(&cache).unwrap());
-        assert_eq!(read.len(), 2, "a contract without blueprints is left out: {read:?}");
+        assert_eq!(read.len(), 4, "a contract without named blueprints is left out: {read:?}");
+        assert!(read["dddd"].is_empty(), "one without any blueprint reward says so");
         assert_eq!(read["aaaa"], ["One"]);
         assert_eq!(read["bbbb"], ["Two"]);
+        assert_eq!(read["sub"], ["Two"], "the log names a sub contract by its own id");
         let _ = fs::remove_dir_all(dir);
     }
 

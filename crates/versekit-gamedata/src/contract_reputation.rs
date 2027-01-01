@@ -32,9 +32,6 @@ use crate::Offered;
 use crate::scmdb_catalog::Fixes;
 use crate::sources::{ShownKeys, entry_key};
 
-/// The record path part that selects the faction reputation records.
-pub(crate) const FACTION_RECORDS: &str = "libs/foundry/records/factions/factionreputation/";
-
 /// The amounts of the reputation gains of every contract entry as the reward records state them, by
 /// [`crate::sources::entry_key`] ([`crate::sources::reward_amounts`]): what fills the gains whose amount the p4kx
 /// catalog does not have (`amount: null`).
@@ -70,7 +67,7 @@ pub struct Contracts {
 }
 
 /// [`Contracts`] from the catalogs as JSON: of the contract generators, the faction reputation records
-/// ([`FACTION_RECORDS`]) and the reputation records (`reputation_ranks::REPUTATION_RECORDS`); `corrections` are the
+/// (`factionReputations`) and the reputation records (`reputationScopes`, `reputationStandings`); `corrections` are the
 /// known errors, applied when made for `build` or for every build.
 ///
 /// # Errors
@@ -452,8 +449,16 @@ pub fn mark_starters(
 }
 
 /// The fields a `standingRequirements` entry of the catalog has; one with another field is not fully read.
-const REQUIREMENT_FIELDS: [&str; 6] =
-    ["level", "exclude", "factionReputationGuid", "scopeGuid", "minStandingGuid", "maxStandingGuid"];
+/// `includePrerequisiteWhenSharing` only says what sharing the contract asks for, no further condition of its own.
+const REQUIREMENT_FIELDS: [&str; 7] = [
+    "level",
+    "exclude",
+    "factionReputationGuid",
+    "scopeGuid",
+    "minStandingGuid",
+    "maxStandingGuid",
+    "includePrerequisiteWhenSharing",
+];
 
 fn lower(value: Option<&Json>) -> Option<String> {
     value.and_then(Json::as_str).map(str::to_ascii_lowercase)
@@ -1326,6 +1331,7 @@ mod tests {
         };
         let all = catalog(json!([
             needs("read", &|_| {}),
+            needs("sharing", &|r| r["includePrerequisiteWhenSharing"] = json!(true)),
             needs("new_field", &|r| r["minAffinity"] = json!(3)),
             needs("new_field_excluding", &|r| {
                 r["exclude"] = json!(true);
@@ -1350,7 +1356,7 @@ mod tests {
             assert_eq!(unknown(id), 1, "{id}");
         }
         assert_eq!((unknown("upper_limit"), unknown("from_zero_with_limit")), (1, 1));
-        for id in ["read", "excluded", "from_zero", "off_scale"] {
+        for id in ["read", "sharing", "excluded", "from_zero", "off_scale"] {
             assert_eq!(unknown(id), 0, "{id}");
         }
         let off = entries(&all).find(|c| c["guid"] == "off_scale").unwrap();
@@ -1566,19 +1572,16 @@ mod tests {
     #[test]
     #[ignore = "reads the Data.p4k of the installed game"]
     fn the_installed_game_gives_the_tiers_of_its_titles() {
-        let game = crate::GameData::open_installed().expect("a game installed");
+        let Some(folder) = crate::test_needs::game_folder() else { return };
+        let game = crate::GameData::open(folder).expect("the game");
         let texts = game.localization(crate::Language::English).expect("texts");
         let contracts = game.contract_catalog().expect("contracts");
         let locations = game.location_catalog().unwrap_or_default();
         let (catalog, _, _) = game.blueprints_and_stats(&texts, &[], &contracts, &locations).expect("catalog");
-        let factions = names(
-            &serde_json::from_slice(&game.catalog_of(FACTION_RECORDS).expect("factions")).unwrap(),
-            "factionReputations",
-        );
-        let reputation: Json =
-            serde_json::from_slice(&game.catalog_of(crate::reputation_ranks::REPUTATION_RECORDS).expect("ranks"))
-                .unwrap();
+        let reputation: Json = serde_json::from_slice(&game.reputation_catalog().expect("reputation")).unwrap();
+        let factions = names(&reputation, "factionReputations");
         let scopes = names(&reputation, "reputationScopes");
+        assert!(!factions.is_empty() && !scopes.is_empty(), "no factions or scopes read");
         let json: Json = serde_json::from_slice(&contracts).unwrap();
         let rows =
             party_rows(&json, &catalog.shown_keys, &factions, &scopes, &Fixes::new(&[], ""), &catalog.reward_amounts);

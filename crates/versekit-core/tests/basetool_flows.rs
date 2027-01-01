@@ -318,8 +318,9 @@ fn device_requests(fake: &Fake) -> Vec<String> {
 /// their rights: nothing about them can keep anybody from connecting.
 #[test]
 fn a_login_never_asks_for_the_trade_routes() {
-    use versekit_core::basetool::scopes::{is_route, wanted_scopes};
-    let every = wanted_scopes(&|_: &str| true);
+    use versekit_core::basetool::scopes::{SETTING_LOADOUTS, is_route, wanted_scopes};
+    // The loadouts have rights of their own, which have their own test.
+    let every = wanted_scopes(&|setting: &str| setting != SETTING_LOADOUTS);
     assert!(!every.iter().any(|right| is_route(right)), "{every:?}");
     // The request of version 5.13 with everything on, word for word.
     let before = "exchange.connect exchange.blueprints.read exchange.blueprints.write exchange.stock.read \
@@ -337,6 +338,24 @@ fn a_login_never_asks_for_the_trade_routes() {
     named.extend(ROUTES.iter().map(|s| (*s).to_string()));
     conn.start_login(&named).expect("login");
     assert_eq!(device_requests(&fake), [before, before]);
+}
+
+/// A Basetool that does not know the rights of the loadouts yet keeps nobody from connecting: the request is
+/// made once more without them.
+#[test]
+fn a_login_gives_up_the_loadout_rights_the_basetool_does_not_know() {
+    use versekit_core::basetool::scopes::{SETTING_LOADOUTS, wanted_scopes};
+    let with = wanted_scopes(&|_: &str| true);
+    let without = wanted_scopes(&|setting: &str| setting != SETTING_LOADOUTS);
+    let (fake, conn) =
+        routes_double(|asked| asked.iter().any(|s| s.contains("loadouts")).then_some((400, "invalid_scope")));
+    conn.start_login(&with).expect("login");
+    conn.start_login(&without).expect("login");
+    let asked = device_requests(&fake);
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(asked[0].contains("exchange.loadouts.write"), "{asked:?}");
+    // The second try is word for word the request without the loadouts.
+    assert_eq!(asked[1], asked[2]);
 }
 
 /// The step of the trade routes: the rights there are, and theirs on top, in one request.

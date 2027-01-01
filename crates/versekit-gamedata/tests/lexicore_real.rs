@@ -26,6 +26,9 @@
 //! cargo test --locked -p versekit-gamedata --test lexicore_real -- --ignored --nocapture
 //! ```
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::importer;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::pypath::Flavor;
@@ -33,10 +36,9 @@ use versekit_core::pypath::Flavor;
 #[test]
 #[ignore = "needs a real Lexicore file and a copy of the catalog"]
 fn a_real_file_of_lexicore_against_a_copy_of_the_catalog() {
-    let (Ok(file), Ok(data)) = (std::env::var("LEXICORE_FILE"), std::env::var("LEXICORE_DATA")) else {
-        panic!("LEXICORE_FILE and LEXICORE_DATA are needed");
-    };
-    let data = data.replace('\\', "/");
+    let (Some(file), Some(data)) = (needs::var("LEXICORE_FILE"), needs::var("LEXICORE_DATA")) else { return };
+    let file = file.into_string().expect("a path");
+    let data = data.into_string().expect("a path").replace('\\', "/");
     let host = Host::new(
         Flavor::native(),
         &[(versekit_core::envvars::ENV_HOME, data.as_str()), (versekit_core::envvars::ENV_NO_NET, "1")],

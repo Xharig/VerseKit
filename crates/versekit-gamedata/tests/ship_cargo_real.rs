@@ -23,14 +23,17 @@
 //! -p versekit-gamedata --release --test ship_cargo_real -- --ignored --nocapture --test-threads=2`. Reads the
 //! archive, writes nothing in it.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use p4kx_archive::Archive;
 use p4kx_export::{Filter, ShipBaseOptions, build_ship_base};
 
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn the_cargo_grids_of_the_ships_port_by_port() {
-    let path = std::env::var("VERSEKIT_P4K").expect("VERSEKIT_P4K names no Data.p4k");
-    let archive = Archive::open(std::path::Path::new(&path)).expect("a readable Data.p4k");
+    let Some(path) = needs::archive() else { return };
+    let archive = Archive::open(&path).expect("a readable Data.p4k");
     let filter = std::env::var("VERSEKIT_CARGO_FILTER").ok().map(|text| Filter::new(&text));
     let mut options = ShipBaseOptions::new(std::time::SystemTime::UNIX_EPOCH);
     options.filter = filter.as_ref();
@@ -94,8 +97,8 @@ fn the_cargo_fields_of_the_records_named() {
             _ => {}
         }
     }
-    let path = std::env::var("VERSEKIT_P4K").expect("VERSEKIT_P4K names no Data.p4k");
-    let wanted = std::env::var("VERSEKIT_CARGO_RECORDS").expect("VERSEKIT_CARGO_RECORDS names no record");
+    let (Some(path), Some(wanted)) = (needs::archive(), needs::var("VERSEKIT_CARGO_RECORDS")) else { return };
+    let wanted = wanted.into_string().expect("record paths");
     let game = versekit_gamedata::GameData::open_file(&path).expect("a readable Data.p4k");
     let bytes = game.dataforge_bytes().expect("the DataForge");
     let forge = DataForge::open(&bytes).expect("a readable DataForge");

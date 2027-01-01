@@ -30,6 +30,7 @@
 //! fetched, and differences go to the error log. Corrections (basetool#2899)
 //! apply to whichever source was used (see [`crate::corrections`]).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -133,9 +134,14 @@ pub fn choose(
 
 /// Fills what the own reading does not read from scmdb's values of the same
 /// build: the stats of coolers, power plants, quantum drives, radars and the
-/// like, armour values, the extra numbers of the product table. What the own
-/// reading has stays as it is.
+/// like, armour values, the extra numbers of the product table, the makers at
+/// the blueprints. What the own reading has stays as it is.
 pub fn fill_gaps(values: &mut GameValues, theirs: &GameValues) {
+    let makers: HashMap<&str, &String> =
+        theirs.recipes.iter().filter_map(|r| Some((r.guid.as_str(), r.manufacturer.as_ref()?))).collect();
+    for recipe in values.recipes.iter_mut().filter(|recipe| recipe.manufacturer.is_none()) {
+        recipe.manufacturer = makers.get(recipe.guid.as_str()).map(|maker| (*maker).clone());
+    }
     for (guid, item) in &mut values.items {
         let Some(other) = theirs.items.get(guid) else { continue };
         for (stat, value) in &other.stats {
@@ -236,6 +242,16 @@ mod tests {
         assert_eq!(check.only_scmdb, ["C"]);
         assert_eq!(check.only_own, ["B"]);
         assert_eq!(check.differences(), 2);
+    }
+
+    #[test]
+    fn scmdb_gives_the_own_blueprints_their_makers() {
+        let mut theirs = values(&["A", "B"]);
+        theirs.recipes[0].manufacturer = Some("Caldera".into());
+        let loaded = choose(Ok(values(&["A", "B"])), || Ok(theirs)).unwrap();
+        assert_eq!(loaded.values.recipes[0].manufacturer.as_deref(), Some("Caldera"));
+        assert_eq!(loaded.values.recipes[1].manufacturer, None);
+        assert_eq!(loaded.cross_check.unwrap().differences(), 0, "a maker added is no difference");
     }
 
     #[test]

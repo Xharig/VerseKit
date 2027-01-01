@@ -502,6 +502,35 @@ mod tests {
         assert!(outs.iter().all(|o| !o.close && !o.typing && !o.changed && o.drag.is_none()));
     }
 
+    /// The window over the game turns Markdown into the look like the page does, typed and pasted, and Ctrl+Z brings
+    /// the signs back.
+    #[test]
+    fn markdown_turns_into_the_look_over_the_game_too() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let ctx = context();
+        let (mut m, mut field) = (memo(), FieldState::default());
+        run_in(&ctx, &mut m, &mut field, &OPEN, click_at(pos2(150.0, HEAD + 60.0)));
+        let press = |key, modifiers| {
+            vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]
+        };
+        let command = egui::Modifiers::COMMAND;
+        let mut steps = vec![press(egui::Key::End, command)];
+        steps.extend(" 2*3 *neu*".chars().map(|c| vec![egui::Event::Text(c.to_string())]));
+        steps.push(vec![]);
+        let (outs, _) = run_in(&ctx, &mut m, &mut field, &OPEN, steps);
+        assert_eq!(m.text, "Einkauf\nTitanium 2*3 neu");
+        assert!(m.look.all_have(21..24, versekit_core::memo::format::ITALIC));
+        assert!(outs.iter().any(|o| o.changed));
+        let (outs, _) = run_in(&ctx, &mut m, &mut field, &OPEN, vec![press(egui::Key::Z, command), vec![]]);
+        assert_eq!(m.text, "Einkauf\nTitanium 2*3 *neu*");
+        assert!(m.look.is_plain() && outs[0].changed, "the change is written");
+        let paste = vec![vec![egui::Event::Paste("\n- a\n- b".into())], vec![]];
+        let (outs, _) = run_in(&ctx, &mut m, &mut field, &OPEN, paste);
+        assert_eq!(m.text, "Einkauf\nTitanium 2*3 *neu*\na\nb");
+        assert!(m.look.all_lines(2..4, versekit_core::memo::format::LineKind::Bullet) && outs[0].changed);
+    }
+
     /// The texts drawn after the pointer rested on `at` long enough for a hint.
     fn hint_at(at: Pos2, memo: &mut Memo) -> Vec<String> {
         fn collect(shape: &egui::epaint::Shape, out: &mut Vec<String>) {

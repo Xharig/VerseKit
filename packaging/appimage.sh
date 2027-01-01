@@ -18,11 +18,12 @@
 
 set -euo pipefail
 
-RUST_VERSION='1.100.0'
+RUST_VERSION='1.101.0'
 RUSTUP_VERSION='1.29.1'
 RUSTUP_SHA256='dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71'
 APPIMAGETOOL_VERSION='1.9.1'
 APPIMAGETOOL_SHA256='ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
+# Another version of the runtime: bring RUNTIME in crates/versekit-licences/src/collect.rs and its texts up to date.
 RUNTIME_VERSION='20251108'
 RUNTIME_SHA256='2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'
 OUT='dist/VerseKit-x86_64.AppImage'
@@ -32,6 +33,8 @@ ALLOWED_LIBRARIES='linux-vdso|ld-linux-x86-64|libc\.so|libm\.so|libgcc_s\.so|lib
 # The keyboard libraries the program opens at run time and many lean systems lack: without them it stops at the
 # start ("Library libxkbcommon-x11.so could not be loaded"). They go into usr/lib, AppRun adds that folder.
 BUNDLED_LIBRARIES='libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1'
+# The packages they come from: their licence texts go along (add_licences).
+BUNDLED_PACKAGES='libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1'
 
 tools() {
     export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
@@ -55,6 +58,7 @@ build() {
     # shellcheck disable=SC1091
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
     cargo +"$RUST_VERSION" build --release --locked -p versekit-app
+    cargo +"$RUST_VERSION" run --release --locked -p versekit-licences -- target/licences
 }
 
 check_libraries() {
@@ -82,6 +86,18 @@ bundle_libraries() {
     ls -l "$target"
 }
 
+# The licence texts of the libraries in the program, and those of the system libraries the AppImage brings.
+add_licences() {
+    local target="$1" package
+    mkdir -p "$target"
+    install -m 644 LICENSE "$target/LICENSE.txt"
+    install -m 644 target/licences/LIZENZEN-Bibliotheken.txt "$target/LIZENZEN-Bibliotheken.txt"
+    for package in $BUNDLED_PACKAGES; do
+        printf '\n%s\n%s\n%s\n\n' '====' "$package (Ubuntu 22.04)" '===='
+        cat "/usr/share/doc/$package/copyright"
+    done >> "$target/LIZENZEN-Bibliotheken.txt"
+}
+
 fetch_checked() {
     local url="$1" file="$2" sum="$3"
     wget -q -O "$file" "$url"
@@ -101,6 +117,7 @@ pack() {
     strip --strip-debug "$appdir/usr/bin/versekit"
     ls -l "$binary" "$appdir/usr/bin/versekit"
     bundle_libraries "$appdir/usr/lib"
+    add_licences "$appdir/usr/share/doc/versekit"
     install -m 644 assets/icon.png "$appdir/versekit.png"
     install -m 644 packaging/versekit.desktop "$appdir/versekit.desktop"
     install -m 755 packaging/AppRun "$appdir/AppRun"

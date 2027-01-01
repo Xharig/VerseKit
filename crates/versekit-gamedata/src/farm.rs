@@ -456,6 +456,7 @@ mod tests {
                             ..SlotOption::default()
                         }],
                         modifiers: Vec::new(),
+                        positions: Vec::new(),
                     })
                     .collect(),
             }],

@@ -1039,7 +1039,7 @@ pub(crate) fn keep_signatures_with(
 }
 
 /// Starts the keeping of the scan signatures, of the goods with a quality, of the names of the places, of the names
-/// of the goods and of the places where the raw materials lie in a thread of its own, so that the scanner knows the asteroid types and the signatures of the game
+/// of the goods, of the places where the raw materials lie and of the emotes switched off in a thread of its own, so that the scanner knows the asteroid types and the signatures of the game
 /// data, the stock the goods of the patch, the location row the names of the patch and the stock journal the goods a
 /// commodity terminal sold, without the main window having been open. Each is read
 /// from the game data only when the archive changed. `paths` are those of the thread ([`thread_paths`]).
@@ -1051,10 +1051,13 @@ pub fn keep_signatures(paths: Paths, guard: writeguard::State) {
         versekit_gamedata::place_names::keep(&paths);
         versekit_gamedata::commodity_names::keep(&paths);
         versekit_gamedata::places::keep(&paths);
+        versekit_gamedata::emotes::keep(&paths);
         versekit_gamedata::control_profile::keep_deck_keys(&paths);
         // The bindings of the actions a patch moves are kept from the files of the installed channels, before the
         // patch drops them.
         versekit_gamedata::control_profile::carry_sources(&paths);
+        // Last, after a patch only: the fast reading of the loadouts is compared with the checked one.
+        versekit_gamedata::slot_check::keep(&paths);
     });
     if let Err(error) = started {
         errors::record("signatures.thread", &error);
@@ -1963,7 +1966,7 @@ mod tests {
                 product: Some(guid),
                 tiers: vec![RecipeTier {
                     craft_time_seconds: Some(60),
-                    slots: vec![Slot { name: "Frame".into(), options: vec![option], modifiers: Vec::new() }],
+                    slots: vec![Slot { name: "Frame".into(), options: vec![option], ..Slot::default() }],
                 }],
                 ..Recipe::default()
             });

@@ -21,7 +21,7 @@
 //!
 //! Usage, from this folder:
 //!     cargo run --release -- <target folder> [scheme] [what] [search word] [--en]
-//! `scheme`: original, eis, nebel, glut, kontrast, krt (default krt).
+//! `scheme`: original, eis, blau, nebel, glut, kontrast, krt (default krt).
 //! `what`: alle (default), uebersicht, kachel, gruppen, filter, assistent,
 //! seite (opens the first menu filter hit for the search word),
 //! einrichtung (every step of the real setup assistant for a new program),
@@ -40,7 +40,8 @@
 //! them and `hangarwerte` with the hover of the base values of a ship; `--markt=<folder>` gives the price
 //! lists and the slot files to copy; a fourth word names a single picture), verbunden (the pages that need a connection to the
 //! Basetool, on the demonstration Basetool of the program), farbschemata (the page "Darstellung" in each colour
-//! scheme).
+//! scheme), notiz-markdown (the notes page with one note pasted as Markdown), koerper (the overview with the
+//! body healthy, slightly and badly hurt).
 //! `--en` draws in English (default German).
 //! Targets are found by their names and roles, not by fixed points, so the
 //! images keep working when the sample page changes.
@@ -50,6 +51,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use versekit_ui::sample::SamplePage;
 
+mod empty;
 mod install;
 
 /// Hover text of a group head in the sidebar.
@@ -155,6 +157,48 @@ impl Shots {
         };
         image.save(format!("{}/{name}.png", self.dir)).expect("Bild speichern");
         println!("gespeichert: {name}");
+    }
+    /// The texts of the page: what the elements read and how they are named.
+    fn shown(&self) -> Vec<String> {
+        use egui_kittest::kittest::NodeT;
+        self.harness
+            .query_all_by(|n| n.label().is_some() || n.value().is_some())
+            .flat_map(|n| [n.accesskit_node().label(), n.accesskit_node().value()])
+            .flatten()
+            .collect()
+    }
+    /// Waits for what the page `name` still reads in the background ([`empty::LOADING`]); ends the run after two
+    /// minutes.
+    fn wait_for_reading(&mut self, name: &str) {
+        let mut waited = 0;
+        while let Some((key, line)) = empty::found(name, empty::LOADING, &self.shown()) {
+            assert!(waited < 240, "{name}: still reading after two minutes (\"{line}\", {key}), no picture");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            self.steps(3);
+            waited += 1;
+        }
+        if waited > 0 {
+            self.steps(6);
+        }
+    }
+    /// Ends the run when the page `name` says that it has no data ([`empty::NO_DATA`]). Called before a picture is
+    /// saved, so a picture that is already there stays as it is.
+    fn require_data(&mut self, name: &str) {
+        self.wait_for_reading(name);
+        let shown = self.shown();
+        let before = empty::UNTOUCHED.iter().filter(|(picture, _)| *picture == name);
+        for (_, key) in before {
+            assert!(
+                empty::found(name, &[*key], &shown).is_none(),
+                "{name}: nothing is opened, the page shows what it shows before a pick ({key}), no picture saved."
+            );
+        }
+        if let Some((key, line)) = empty::found(name, empty::NO_DATA, &shown) {
+            panic!(
+                "{name}: the page says \"{line}\" ({key}), no picture saved. The data of the game is missing: draw it \
+                 with `echt` and `--markt=<folder>` (and `--p4k=<Data.p4k>` for the maps)."
+            );
+        }
     }
 }
 
@@ -355,6 +399,7 @@ fn gallery_pictures(dir: &str, english: bool) {
             }
             found.unwrap_or_else(|| panic!("„{}“ nicht gefunden", t(anchor)))
         });
+        s.require_data(point.picture);
         s.harness.remove_cursor();
         s.steps(3);
         let image = (0..5)
@@ -530,6 +575,7 @@ fn telemetry_pictures(dir: &str, english: bool) {
             });
         let mut s = Shots { dir: dir.to_string(), harness };
         s.steps(12);
+        s.require_data(name);
         s.harness.remove_cursor();
         s.steps(3);
         let image = (0..5)
@@ -553,6 +599,57 @@ fn telemetry_pictures(dir: &str, english: bool) {
             println!("gespeichert: {file}");
         }
     }
+}
+
+/// The overview in the window model with the game running, the body of the biometrics card healthy, slightly and
+/// badly hurt: `koerper-gesund`, `koerper-leicht` and `koerper-schwer` (`-en` in English), 1400 × 860 pixels, so that
+/// the three can be blended into each other.
+fn body_pictures(dir: &str, english: bool) {
+    use versekit_ui::biometrics_card::SampleBody;
+    const SIZE: egui::Vec2 = vec2(1400.0, 860.0);
+    let end = if english { "-en" } else { "" };
+    for (name, state) in
+        [("gesund", SampleBody::Healthy), ("leicht", SampleBody::Slight), ("schwer", SampleBody::Severe)]
+    {
+        let mut page = SamplePage::preview_still();
+        page.use_own_frame(true);
+        page.show_overview(false, true, 0);
+        page.set_sample_body(state);
+        let mut s = Shots { dir: dir.to_string(), harness: harness(page, SIZE) };
+        s.steps(12);
+        s.require_data(name);
+        s.harness.remove_cursor();
+        s.steps(3);
+        let image = (0..5)
+            .find_map(|_| {
+                s.harness.render().ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    None
+                })
+            })
+            .expect("render");
+        let small = image::imageops::resize(&image, 1400, 860, image::imageops::FilterType::Lanczos3);
+        let file = format!("{}/koerper-{name}{end}.png", s.dir);
+        small.save(&file).expect("Bild speichern");
+        println!("gespeichert: {file}");
+    }
+}
+
+/// Scrolls the column of the recipe on the crafting page down by the points `VERSEKIT_FABRICATOR_SCROLL` names, so
+/// that the quality slider below the recipe stands in the picture.
+fn scroll_recipe(s: &mut Shots) {
+    let Some(down) = std::env::var("VERSEKIT_FABRICATOR_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) else {
+        return;
+    };
+    s.hover(pos2(800.0, 650.0));
+    s.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -down),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    s.steps(12);
 }
 
 /// What a page gets done before its picture, so that it shows what it is for: a search typed into its field.
@@ -713,6 +810,30 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
         s.steps(12);
         return;
     }
+    if name == "notiz-markdown" {
+        // One made-up note: the title typed, the rest pasted as Markdown, so that the page turns it into its look.
+        let new = versekit_core::language::t("s_nz_neu");
+        match s.named(&new).into_iter().chain(s.texts(&new)).next() {
+            Some(button) => s.click(button.center()),
+            None => {
+                println!("{name}: Knopf „{new}“ nicht gefunden");
+                return;
+            }
+        }
+        s.steps(4);
+        let (title, body) = markdown_note(english);
+        s.type_text(title);
+        s.harness.key_press(egui::Key::Enter);
+        s.steps(4);
+        s.harness.event(egui::Event::Paste(body.to_string()));
+        s.steps(8);
+        let lead = versekit_core::language::t("s_nz_lead");
+        if let Some(line) = s.texts(&lead).first().copied() {
+            s.click(line.center());
+        }
+        s.steps(8);
+        return;
+    }
     if name == "notizen" {
         // Two made-up notes, the second one open: the page of the sample keeps none.
         let notes = if english {
@@ -788,6 +909,7 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
             if let Some(hit) = hit {
                 s.click(hit.center());
                 s.steps(8);
+                scroll_recipe(s);
                 return;
             }
             for _ in 0..word.len() {
@@ -876,34 +998,13 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
     s.click(field.center());
     s.type_text(search);
     s.steps(8);
-    if name == "bergung" {
-        // The salvage page looks up the first suggestion with Enter: what the ship carries and what it is worth.
-        s.harness.key_press(egui::Key::Enter);
-        // The look-up runs in the background: wait until the line "Schlage nach …" is gone.
-        let busy = versekit_core::language::t("s_wr_hole");
-        for _ in 0..100 {
-            s.steps(2);
-            let still =
-                s.harness.query_all_by(|n| n.label().or_else(|| n.value()).is_some_and(|v| v.starts_with(&busy)));
-            if still.count() == 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        s.steps(12);
-        return;
-    }
-    // The first hit opens: where the part stands and what it costs.
-    let hit = s
-        .harness
-        .query_all_by(|n| n.label().or_else(|| n.value()).is_some_and(|v| v.contains(search)))
-        .map(|n| n.rect())
-        .find(|r| r.min.y > field.max.y + 40.0);
-    match hit {
-        Some(hit) => s.click(hit.center()),
-        None => println!("{name}: Treffer für „{search}“ nicht gefunden, Seite ohne geöffneten Eintrag"),
-    }
-    s.steps(8);
+    // Enter takes the first suggestion: what a ship carries and what it is worth, or what a part gives back. A
+    // click on the suggestion itself is no way: its list lies right under the field.
+    s.harness.key_press(egui::Key::Enter);
+    s.steps(4);
+    // A ship is looked up in the background.
+    s.wait_for_reading(name);
+    s.steps(12);
 }
 
 /// One picture of the whole window model with `page` open on the page `key` (none: the start page), 1400 × 860
@@ -911,7 +1012,10 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
 fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>, mut page: SamplePage) {
     // The stick map is taller than the window: its picture shows the whole map.
     // `VERSEKIT_KARTE_GROESSE` ("breite x höhe", e.g. "2400x1200") sets another size for it.
-    let size: egui::Vec2 = if name == "joystickkarte" {
+    // The report page is a little taller, so that the buttons for sending show.
+    let size: egui::Vec2 = if name == "meldung" {
+        vec2(1400.0, 1080.0)
+    } else if name == "joystickkarte" {
         std::env::var("VERSEKIT_KARTE_GROESSE")
             .ok()
             .and_then(|text| {
@@ -956,18 +1060,8 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
             });
         let mut s = Shots { dir: dir.to_string(), harness };
         s.steps(12);
-        // The names of the actions come from the archive in the background: the picture waits for them.
-        if matches!(name, "joystickkarte" | "tastaturkarte") {
-            let loading = versekit_core::language::t("s_tk_laedt");
-            let mut waited = 0;
-            while !s.texts(&loading).is_empty() {
-                assert!(waited < 240, "{name}: the names of the actions did not load within two minutes, no picture");
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                s.steps(3);
-                waited += 1;
-            }
-            s.steps(6);
-        }
+        // What comes from the archive or the catalogue in the background is waited for before the page is used.
+        s.wait_for_reading(name);
         touch(name, english, &mut s);
         // The notice about the bindings after the patch asks once: the picture shows the page behind it.
         if name == "belegung" {
@@ -1002,6 +1096,7 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
             wanted,
             "{name}: the picture shows another page than the one it is named after"
         );
+        s.require_data(name);
         // A picture of a hover keeps the pointer where it rests.
         if name != "hangarwerte" && name != "signatur" {
             s.harness.remove_cursor();
@@ -1015,8 +1110,12 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
                 })
             })
             .expect("render");
-        let small =
-            image::imageops::resize(&image, size.x as u32, size.y as u32, image::imageops::FilterType::Lanczos3);
+        // `VERSEKIT_BILD_VOLL` keeps the picture at the resolution it was drawn at.
+        let small = if std::env::var_os("VERSEKIT_BILD_VOLL").is_some() {
+            image
+        } else {
+            image::imageops::resize(&image, size.x as u32, size.y as u32, image::imageops::FilterType::Lanczos3)
+        };
         let file = format!("{}/screenshot-{name}{}.png", s.dir, if english { "-en" } else { "" });
         small.save(&file).expect("Bild speichern");
         println!("gespeichert: {file}");
@@ -1183,7 +1282,9 @@ fn zone_picture(dir: &str, english: bool) {
                     rows: &rows,
                     contracts: &[],
                     contracts_max: 10,
+                    behind: Default::default(),
                     bounty_line: true,
+                    report_line: None,
                     channel: None,
                     hidden: None,
                     refinery: &[],
@@ -1657,10 +1758,25 @@ fn job_order_wire(folder: &str, english: bool) -> versekit_ui::basetool_page::Wi
     wire
 }
 
+/// The title and the Markdown of the made-up note of the picture `notiz-markdown`.
+fn markdown_note(english: bool) -> (&'static str, &'static str) {
+    if english {
+        (
+            "Mining evening on Saturday",
+            "Meet at **Port Tressler** at *8 pm*.\n\n- Fill up the Prospector\n- Check the lasers\n- ~~Rent a second ship~~\n\n| Who | Ship |\n|---|---|\n| Pilot | Prospector |\n| Escort | Gladius |\n",
+        )
+    } else {
+        (
+            "Mining-Abend am Samstag",
+            "Treffpunkt **Port Tressler** um *20 Uhr*.\n\n- Prospector volltanken\n- Laser prüfen\n- ~~Zweites Schiff mieten~~\n\n| Wer | Schiff |\n|---|---|\n| Pilot | Prospector |\n| Begleitschutz | Gladius |\n",
+        )
+    }
+}
+
 /// The pictures of the page "Darstellung" in each colour scheme, named `screenshot-farbschema-<scheme>.png` as the
 /// tour of the website takes them.
 fn scheme_pictures(dir: &str, english: bool) {
-    for scheme in ["original", "krt", "eis", "nebel", "glut", "kontrast"] {
+    for scheme in ["original", "krt", "eis", "blau", "nebel", "glut", "kontrast"] {
         assert!(versekit_core::theme::set_current(scheme), "Farbschema {scheme} unbekannt");
         let name = format!("farbschema-{scheme}");
         page_picture(dir, english, &name, Some("hf_darstellung"), SamplePage::preview_still());
@@ -1812,6 +1928,7 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
     // The lines of the running contracts as the log reader makes them: the title, then what the catalog says.
     let contract = |title: &str, tail: String| ContractLine {
         title: title.into(),
+        contract: None,
         text: Message::Plain(tf("ov_a_zeile_mit", &[("0", Arg::from(title)), ("1", Arg::from(tail))])),
         goals: Vec::new(),
         steps: None,
@@ -1864,6 +1981,7 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
             gauge: look::gauge(entry, &reading, &Limits::default()),
             lamps: None,
             whole: None,
+            row: None,
             text: false,
         }
     };
@@ -1875,6 +1993,7 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
         gauge: None,
         lamps: None,
         whole: None,
+        row: None,
         text: false,
     };
     let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
@@ -1923,7 +2042,9 @@ fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane,
                 rows: &rows,
                 contracts: &contracts,
                 contracts_max: 10,
+                behind: Default::default(),
                 bounty_line: true,
+                report_line: None,
                 channel: None,
                 hidden: None,
                 refinery: &[],
@@ -2053,7 +2174,9 @@ fn update_waiting_picture(dir: &str, english: bool) {
                     rows: &rows,
                     contracts: &[],
                     contracts_max: 10,
+                    behind: Default::default(),
                     bounty_line: true,
+                    report_line: None,
                     channel: None,
                     hidden: None,
                     refinery: &[],
@@ -2171,6 +2294,7 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
     let contracts = vec![
         ContractLine {
             title: "Protect Fuel Tanks".into(),
+            contract: None,
             text: Message::Plain(tf(
                 "ov_a_zeile_mit",
                 &[
@@ -2188,6 +2312,7 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
         },
         ContractLine {
             title: "Retake the Outpost".into(),
+            contract: None,
             text: Message::Plain(tf(
                 "ov_a_zeile_mit",
                 &[
@@ -2250,7 +2375,9 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
                 rows: &rows,
                 contracts: &contracts,
                 contracts_max: 10,
+                behind: Default::default(),
                 bounty_line: true,
+                report_line: None,
                 channel: None,
                 hidden: None,
                 refinery: &[],
@@ -2329,6 +2456,104 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
     println!("gespeichert: {file}");
 }
 
+/// The two pictures of the report page: a report being written (`screenshot-meldung.png`) and the own reports with a
+/// conversation (`screenshot-meine-meldungen.png`), `-en` in English. Every name, number and sentence is made up.
+fn report_pictures(dir: &str, english: bool) {
+    use versekit_core::my_reports::{Entry, Message, Talk};
+    use versekit_core::report_public::Kind;
+    let say = |de: &str, en: &str| if english { en } else { de }.to_string();
+    let entry = |number: &str, title: String, date: &str, public: bool| Entry {
+        number: number.to_string(),
+        title,
+        date: date.to_string(),
+        sent: true,
+        public,
+        ..Entry::default()
+    };
+    for (name, tab) in [("meldung", 0), ("meine-meldungen", 1)] {
+        let (folder, paths) = throwaway(false);
+        let mut page = SamplePage::preview_still();
+        let state = page.report_page(paths, versekit_core::edition::VERSION);
+        state.came_from("hf_bergbau");
+        let opened = "VK-7H2KQ9M4TX";
+        let text = say(
+            "Beim Scannen bleibt die Liste leer, obwohl der Stein erkannt wird.",
+            "The list stays empty while scanning, although the rock is recognised.",
+        );
+        let mut first = entry(
+            opened,
+            format!("{} (5.14.0)", say("Scanner zeigt keine Werte", "Scanner shows no values")),
+            "2026-12-28",
+            true,
+        );
+        first.text.clone_from(&text);
+        first.url = Some("https://github.com/Xharig/VerseKit/issues/1".to_string());
+        first.working = true;
+        first.seen = 2;
+        first.answers = 2;
+        let mut second = entry(
+            "VK-3D8WN5R1CE",
+            format!("{} (5.13.2)", say("Route mit zwei Zwischenstopps", "Route with two stops")),
+            "2026-12-21",
+            false,
+        );
+        second.seen = 0;
+        second.answers = 1;
+        let mut third = entry(
+            "VK-9PF4BZ6J2A",
+            format!("{} (5.13.0)", say("Tippfehler im Lager", "Typo in the storage")),
+            "2026-12-12",
+            true,
+        );
+        third.closed = true;
+        let message = |developer: bool, at: &str, de: &str, en: &str| Message {
+            from_developer: developer,
+            at: at.to_string(),
+            text: say(de, en),
+        };
+        let talk = Talk {
+            number: opened.to_string(),
+            known: true,
+            public: true,
+            working: true,
+            url: first.url.clone(),
+            messages: vec![
+                message(
+                    true,
+                    "2026-12-28T18:12:00Z",
+                    "Danke für die Meldung. Welche Auflösung hat dein Spiel?",
+                    "Thank you for the report. Which resolution does your game run at?",
+                ),
+                message(false, "2026-12-28T19:40:00Z", "3440 × 1440 im Fenstermodus.", "3440 × 1440, windowed."),
+                message(
+                    true,
+                    "2026-12-29T09:05:00Z",
+                    "Gefunden. Die Korrektur kommt mit der nächsten Version.",
+                    "Found it. The fix comes with the next version.",
+                ),
+            ],
+            others: 2,
+            ..Talk::default()
+        };
+        let report = format!(
+            "VerseKit {}\n\n## {}\n{}\n\n## {}\n{}\n",
+            versekit_core::edition::VERSION,
+            say("System", "System"),
+            "Windows 11 · 2560 × 1440",
+            say("Spiel", "Game"),
+            say("Game.log gefunden, Sprache Deutsch", "Game.log found, language English"),
+        );
+        state.preview(vec![first, second, third], vec![talk], Some(opened), "Windows 11", &report);
+        state.show_tab(tab);
+        state.set_kind(Kind::Bug);
+        state.set_reporter("Xharig");
+        state.set_title(&say("Scanner zeigt keine Werte", "Scanner shows no values"));
+        state.set_message(&text);
+        page_picture(dir, english, name, Some("hf_diagnose"), page);
+        drop(folder);
+    }
+}
+
 fn main() {
     // `--en` draws in English; the other words are the folder, the scheme, the kind of pictures, a search word.
     let mut words: Vec<String> = std::env::args().skip(1).collect();
@@ -2357,6 +2582,11 @@ fn main() {
         return;
     }
 
+    if what == "meldungen" {
+        report_pictures(&dir, english);
+        return;
+    }
+
     if what == "galerie" {
         gallery_pictures(&dir, english);
         return;
@@ -2377,8 +2607,18 @@ fn main() {
         return;
     }
 
+    if what == "koerper" {
+        body_pictures(&dir, english);
+        return;
+    }
+
     if what == "verbunden" {
         connected_pictures(&dir, english, arg(4).as_deref());
+        return;
+    }
+
+    if what == "notiz-markdown" {
+        page_picture(&dir, english, "notiz-markdown", Some("hf_notizen"), SamplePage::preview_still());
         return;
     }
 
@@ -2553,6 +2793,76 @@ fn main() {
 
 #[cfg(test)]
 mod website_tests {
+    /// Without the data of the game a page says so: the run ends with the line and the picture that is there stays.
+    /// With the files of the made-up installation the same page is drawn and saved. In both languages.
+    #[test]
+    fn a_page_without_the_data_of_the_game_keeps_the_picture_that_is_there() {
+        use super::{SETTINGS_OF_4_12, SamplePage};
+        use versekit_core::language::{Choice, set_language};
+        const OLD: &[u8] = b"the picture from before";
+        const PROFILE: &str = "StarCitizen/LIVE/USER/Client/0/Profiles/default";
+        let _one = super::install::one_at_a_time();
+        for (choice, english) in [(Choice::De, false), (Choice::En, true)] {
+            set_language(choice);
+            let dir = std::env::temp_dir().join(format!("versekit-no-data-{english}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("folder of the pictures");
+            let folder = dir.to_string_lossy().into_owned();
+            let end = if english { "-en" } else { "" };
+            // Ends the run with the line of the empty page and leaves the old picture as it is.
+            let stops = |name: &str, run: &dyn Fn()| {
+                let file = dir.join(format!("screenshot-{name}{end}.png"));
+                std::fs::write(&file, OLD).expect("old picture");
+                let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err(name);
+                let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(said.contains("no picture saved"), "{name}: {said}");
+                assert_eq!(std::fs::read(&file).expect("picture"), OLD, "{name}: the old picture was written over");
+            };
+            for (name, key, needed) in
+                [("achsen", "hf_achsen", "actionmaps.xml"), ("blickwinkel", "hf_blickwinkel", "attributes.xml")]
+            {
+                let (tmp, host) = super::install::build(SETTINGS_OF_4_12, None);
+                let draw = || {
+                    let page = SamplePage::with_settings(versekit_core::paths::Paths::new(host.clone()));
+                    super::page_picture(&folder, english, name, Some(key), page);
+                };
+                draw();
+                let drawn = std::fs::read(dir.join(format!("screenshot-{name}{end}.png"))).expect("picture");
+                assert!(drawn.starts_with(b"\x89PNG"), "{name}: with the data of the game the picture is saved");
+                std::fs::remove_file(tmp.join(PROFILE).join(needed)).expect("file of the game");
+                stops(name, &draw);
+            }
+            // The lists of the market and the game values are not there without `--markt`.
+            for name in ["laeden", "herstellung"] {
+                stops(name, &|| super::real_pictures(&folder, english, Some(name), None, None));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        set_language(Choice::De);
+    }
+
+    /// The pictures of the salvage page show what was searched: the loadout of a ship, what a part gives back. It
+    /// needs the price lists and game values: `VERSEKIT_BILDER_MARKT` names the folder that holds them (read only).
+    #[test]
+    #[ignore = "needs VERSEKIT_BILDER_MARKT, a folder with the price lists and game values"]
+    fn the_salvage_pictures_show_what_was_searched() {
+        use versekit_core::language::{Choice, set_language};
+        let market = std::env::var_os("VERSEKIT_BILDER_MARKT").expect("VERSEKIT_BILDER_MARKT");
+        let _one = super::install::one_at_a_time();
+        for (choice, english) in [(Choice::De, false), (Choice::En, true)] {
+            set_language(choice);
+            let dir = std::env::temp_dir().join(format!("versekit-salvage-{english}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("folder of the pictures");
+            let folder = dir.to_string_lossy().into_owned();
+            let end = if english { "-en" } else { "" };
+            for name in ["zerlegen", "bergung"] {
+                super::real_pictures(&folder, english, Some(name), Some(std::path::Path::new(&market)), None);
+                assert!(dir.join(format!("screenshot-{name}{end}.png")).is_file(), "{name}: no picture");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        set_language(Choice::De);
+    }
+
     /// A page the window does not show without its condition: the run ends instead of saving the page shown instead.
     #[test]
     #[should_panic(expected = "shows another page")]

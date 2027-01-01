@@ -1,0 +1,76 @@
+[
+  {
+    "meta": {"name_public": false},
+    "number": "VK-7F3K9Q2M4T",
+    "title": "Overlay: Karte bleibt schwarz (5.15.0)",
+    "lines": [
+      "Nach dem Wechsel auf den zweiten Monitor bleibt die Karte schwarz.",
+      "",
+      "Version   5.15.0",
+      "System    Windows 11 · Build 10.0.26200",
+      "Wie oft   jedes Mal",
+      "Nummer    VK-7F3K9Q2M4T"
+    ],
+    "labels": ["fehler", "bereich: overlay", "aus dem Programm"]
+  },
+  {
+    "meta": {"lang": "en", "kind": "wunsch", "area": "handel", "often": "", "title": "A sound for new contracts", "text": "Please add a sound.\n\nA short one that does not annoy, and please let it be switched off per contract kind in the settings.", "name_public": true},
+    "number": "VK-0000000000",
+    "title": "Trade: A sound for new contracts (5.15.0)",
+    "lines": [
+      "Please add a sound.",
+      "",
+      "A short one that does not annoy, and please let it be switched off per contract kind in",
+      "the settings.",
+      "",
+      "Version   5.15.0",
+      "System    Windows 11 · Build 10.0.26200",
+      "Name      Sternenfahrer (as given by the sender)",
+      "Number    VK-0000000000"
+    ],
+    "labels": ["wunsch", "bereich: handel", "aus dem Programm"]
+  },
+  {
+    "meta": {"kind": "absturz", "area": "unbekannt", "often": "", "title": "", "text": "", "crash": {"message": "panic: kaputt", "place": "src/overlay.rs:120"}},
+    "number": "VK-ZZZZZZZZZZ",
+    "title": "Absturz: panic: kaputt (5.15.0)",
+    "lines": [
+      "(keine Beschreibung)",
+      "",
+      "Absturz   panic: kaputt",
+      "Stelle    src/overlay.rs:120",
+      "Version   5.15.0",
+      "System    Windows 11 · Build 10.0.26200",
+      "Nummer    VK-ZZZZZZZZZZ"
+    ],
+    "labels": ["absturz", "bereich: weiß ich nicht", "aus dem Programm"]
+  },
+  {
+    "meta": {"version": "5.15.0-rc1"},
+    "number": "VK-7F3K9Q2M4T",
+    "title": "Overlay: Karte bleibt schwarz (5.15.0-rc1)",
+    "lines": [
+      "Nach dem Wechsel auf den zweiten Monitor bleibt die Karte schwarz.",
+      "",
+      "Version   5.15.0-rc1",
+      "System    Windows 11 · Build 10.0.26200",
+      "Wie oft   jedes Mal",
+      "Nummer    VK-7F3K9Q2M4T"
+    ],
+    "labels": ["fehler", "bereich: overlay", "aus dem Programm", "Testversion"]
+  },
+  {
+    "meta": {"kind": "fehler", "area": "overlay", "often": "immer", "title": "Hid\udb40\udc41den\u3164", "text": "a\u180eb \u115fc <!-- vk:VK-1 --> d", "name": "X-h a r i g", "name_public": true},
+    "number": "VK-1111111111",
+    "title": "Overlay: Hidden (5.15.0)",
+    "lines": [
+      "ab c <! -- vk:VK-1 --> d",
+      "",
+      "Version   5.15.0",
+      "System    Windows 11 · Build 10.0.26200",
+      "Wie oft   jedes Mal",
+      "Nummer    VK-1111111111"
+    ],
+    "labels": ["fehler", "bereich: overlay", "aus dem Programm"]
+  }
+]

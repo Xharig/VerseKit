@@ -311,6 +311,20 @@ pub fn load_checked(path: &str) -> Option<Map> {
     Some(data)
 }
 
+/// The file as it lies, or `None` when it is missing or no hangar this version reads. Nothing is set aside, merged,
+/// written or taken from the copy beside it: a second look finds the same.
+pub fn as_it_lies(path: &str) -> Option<Map> {
+    let Ok(Value::Object(mut map)) = jsonio::read_json(path) else { return None };
+    let format = format_of(&map);
+    if !matches!(format, Some(FORMAT | OLDER_FORMAT)) || !matches!(get(&map, "schiffe"), Some(Value::Array(_))) {
+        return None;
+    }
+    if format != Some(FORMAT) {
+        map_set(&mut map, "format", Value::int(FORMAT));
+    }
+    Some(map)
+}
+
 /// Write atomically, after removing included vehicles that no longer belong.
 pub fn save(path: &str, data: &mut Map) -> bool {
     settle(data);
@@ -388,6 +402,7 @@ pub fn write(path: &str, data: &Map) -> bool {
     match result {
         Ok(()) => {
             crate::basetool::sync::store_saved(path);
+            crate::kartell::hub::store_saved(path);
             true
         }
         Err(e) => {
@@ -1332,6 +1347,35 @@ fn set_pieces(entry: &mut Map, pieces: Vec<Map>) {
     } else {
         pop(entry, PIECES);
     }
+}
+
+/// Lets the entry at `index` stand for `count` more ships, of which nothing is known.
+pub fn add_pieces(data: &mut Map, index: usize, count: u32) -> bool {
+    let Some(entry) = ship_mut(data, index) else { return false };
+    let mut all: Vec<Map> = pieces(entry).into_iter().cloned().collect();
+    if all.is_empty() {
+        all.push(piece_of(entry));
+    }
+    all.extend((0..count).map(|_| Map::new()));
+    set_pieces(entry, all);
+    true
+}
+
+/// Lets the entry at `index` stand for `count` ships fewer: those without purchase data first, the last ones before
+/// the others. The first ship stays, and so does everything else of the entry; false when that is not enough.
+pub fn drop_pieces(data: &mut Map, index: usize, count: u32) -> bool {
+    let Some(entry) = ship_mut(data, index) else { return false };
+    let mut all: Vec<Map> = pieces(entry).into_iter().cloned().collect();
+    if count as usize >= all.len() {
+        return false;
+    }
+    for _ in 0..count {
+        let bare = |piece: &Map| !["paket", "gekauft", "preis"].iter().any(|k| truthy(get(piece, k)));
+        let place = (1..all.len()).rev().find(|i| bare(&all[*i])).unwrap_or(all.len() - 1);
+        all.remove(place);
+    }
+    set_pieces(entry, all);
+    true
 }
 
 /// The pieces an import found, as `(index in the ships, piece)`, onto the entries. An export of the pledges names

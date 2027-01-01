@@ -18,8 +18,12 @@ unter Linux keinen Secret Service gibt oder `secret-tool` fehlt bzw. nicht
 antwortet, liegen sie in einer Datei, die allein du lesen kannst, und VerseKit
 zeigt dir das an. Lehnt der Secret Service ab, weicht VerseKit nicht still auf
 die Datei aus. Sie stehen nie in deinen VerseKit-Daten, in einer Sicherung, im
-Fehlerprotokoll oder in einem Fehlerbericht; was wie ein Token aussieht, wird
+Fehlerprotokoll oder in einem Fehlerbericht. Was wie ein Token aussieht, wird
 dort geschwärzt.
+
+Für die Verbindung mit der Kartell-Webseite (`das-kartell.org`) gilt dasselbe:
+Der Token, den du dort erzeugst, liegt nur im Schlüsselspeicher deines Systems,
+und VerseKit zeigt ihn nie wieder an.
 
 Eine gemeldete Lücke im Umgang mit diesen Zugangsdaten wird **innerhalb von
 sieben Tagen** mit einer veröffentlichten Fassung behoben.
@@ -31,7 +35,7 @@ gebaut ([`.github/workflows/release.yml`](.github/workflows/release.yml)),
 ausgelöst von einem Git-Tag. Was auf einem Rechner von Hand gebaut wurde, wird
 nie veröffentlicht. Damit lässt sich jede ausgelieferte Datei auf genau einen
 Commit und genau einen Bau-Lauf zurückführen, und das Bau-Protokoll ist
-öffentlich. Jedes Release trägt eine `SHA256SUMS.txt`; VerseKit nimmt sie nur
+öffentlich. Jedes Release trägt eine `SHA256SUMS.txt`. VerseKit nimmt sie nur
 von GitHub aus diesem Repository an und spielt kein Update ein, dessen
 Prüfsumme nicht stimmt: Die Datei wird dann gelöscht und nichts installiert.
 Kurz vor dem Einspielen prüft VerseKit die Summe noch einmal.
@@ -50,12 +54,12 @@ Zu den beiden Dateien und zur `SHA256SUMS.txt` erstellt der Bau-Lauf einen
 im öffentlichen Transparenzlog eingetragen). Er belegt, dass genau diese Datei
 von `.github/workflows/release.yml` in diesem Repository gebaut wurde. Beim
 üblichen Weg, dem Hochladen eines Tags, nennt er den Tag des Releases. Startet
-`geplant.yml` den Bau, nennt er den Zweig, von dem dieser Lauf ausging; auch
+`geplant.yml` den Bau, nennt er den Zweig, von dem dieser Lauf ausging. Auch
 den erkennt VerseKit an, solange Repository und Workflow-Datei stimmen (bei
 einer Beta nur ihren Tag). Wer in diesem Repository einen Zweig bauen lassen
 kann, kann auch einen Tag setzen. Einen Nachweis für einen anderen Tag erkennt
-VerseKit nie an, damit eine ältere Datei nicht als neuere Version durchgeht;
-eine über `geplant.yml` gebaute Datei ist an keinen Tag gebunden. GitHub hebt
+VerseKit nie an, damit eine ältere Datei nicht als neuere Version durchgeht.
+Eine über `geplant.yml` gebaute Datei ist an keinen Tag gebunden. GitHub hebt
 ihn getrennt von den Release-Dateien auf:
 Wer nur die Anhänge eines Releases austauscht, kann ihn nicht mitfälschen.
 
@@ -71,7 +75,7 @@ VerseKit fragt den Nachweis nach jedem Update-Download selbst bei GitHub ab
 kommt aus GitHubs Speicher bei Microsoft Azure) und prüft Signatur,
 Zertifikat, den Eintrag im Transparenzlog, Repository, Workflow und Tag
 oder Zweig. Das
-Ergebnis steht im Update-Protokoll `update-helfer.txt`; der Fehlerbericht
+Ergebnis steht im Update-Protokoll `update-helfer.txt`. Der Fehlerbericht
 zeigt unter „Letzter Update-Versuch“ dessen letzte acht Zeilen.
 
 Ist ein Nachweis da, hält aber der Prüfung nicht stand, spielt VerseKit das
@@ -91,7 +95,7 @@ Prüfsumme muss immer stimmen.
 ## Fremde Bestandteile
 
 Das Programm ist in Rust geschrieben. Jede Abhängigkeit steht mit fester Version
-und Prüfsumme in `Cargo.lock`; der Bau läuft mit `--locked`, und `deny.toml`
+und Prüfsumme in `Cargo.lock`. Der Bau läuft mit `--locked`, und `deny.toml`
 legt fest, welche Lizenzen und Quellen erlaubt sind.
 
 Mitgeliefert werden drei fremde Bestandteile, jeweils mit Lizenz:
@@ -109,7 +113,7 @@ Siehe die [Datenschutzerklärung](PRIVACY.md).
 ## Fehlalarme von Virenscannern
 
 Selbst gebaute, nicht signierte Programme werden gelegentlich von lernenden
-Erkennungen gemeldet, etwa als `Trojan:Win32/Wacatac.C!ml`. Das sind Fehlalarme; der
+Erkennungen gemeldet, etwa als `Trojan:Win32/Wacatac.C!ml`. Das sind Fehlalarme. Der
 vollständige Quellcode liegt in diesem Repository, und der Bau ist öffentlich.
 Wenn dir so etwas begegnet, melde es gern deinem Hersteller — und mach ruhig
 ein Issue auf, damit andere die Information finden.

@@ -437,7 +437,8 @@ mod tests {
     #[test]
     #[ignore = "reads the Data.p4k of the installed game"]
     fn the_installed_game_gives_a_profile() {
-        let game = GameData::open_installed().expect("a game installed");
+        let Some(folder) = crate::test_needs::game_folder() else { return };
+        let game = GameData::open(folder).expect("the game");
         let xml = profile_xml(&game).expect("the entry");
         let profile = Profile::from_xml(&xml).expect("well formed");
         println!(
@@ -464,7 +465,8 @@ mod tests {
         else {
             return;
         };
-        let game = GameData::open_installed().expect("a game installed");
+        let Some(folder) = crate::test_needs::game_folder() else { return };
+        let game = GameData::open(folder).expect("the game");
         let profile = Profile::from_xml(&profile_xml(&game).expect("the entry")).expect("well formed");
         let text = std::fs::read_to_string(from).expect("binding file");
         let own = versekit_core::joysticks::bindings_from_text(&text);

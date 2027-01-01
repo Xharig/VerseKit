@@ -1088,7 +1088,7 @@ fn passphrase_line(paths: &Paths, lang: Lang) -> String {
                     .into_iter()
                     .filter_map(|(key, lack)| Some(tf_in(lang, key, &[("0", Arg::from(why(lack?)))])))
                     .collect();
-            format!("{}. {}", t(lang, "b_tm_nicht"), parts.join("; "))
+            format!("{}. {}", t(lang, "b_tm_nicht"), parts.join(", "))
         }
     };
     if elsewhere { format!("{line} ({})", t(lang, "b_tm_fern")) } else { line }

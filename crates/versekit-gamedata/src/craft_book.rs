@@ -32,7 +32,7 @@ use versekit_core::paths::name_key;
 use versekit_core::stock_data::{lower, py_split};
 use versekit_core::stock_use::Ingredient;
 
-use crate::values::{GameValues, Recipe};
+use crate::values::{GameValues, ItemValues, Recipe};
 
 /// The makers whose name the game data carries wrongly, by the code in the
 /// tag (the data of MaxOx names Aegis Dynamics).
@@ -93,6 +93,55 @@ fn makers_by_word(values: &GameValues) -> HashMap<String, String> {
             (best.1 as f64 >= PURITY * total as f64).then_some((word, best.0))
         })
         .collect()
+}
+
+/// The maker the product itself names: a corrected one as it is, else by the rule of all displays
+/// ([`crate::makers::shown`]).
+fn own_maker(item: &ItemValues) -> Option<String> {
+    let named = item.manufacturer.as_deref().filter(|maker| !maker.is_empty());
+    if item.corrected.iter().any(|mark| mark.field == "manufacturer") {
+        return named.map(str::to_string);
+    }
+    crate::makers::shown(named, item.described_manufacturer.as_deref())
+}
+
+/// The maker of what `recipe` makes, or empty: the one the product names, else the one at the blueprint, else the
+/// one the words of the tag stand for (`by_word`, [`makers_by_word`]).
+fn maker_of(values: &GameValues, recipe: &Recipe, by_word: &HashMap<String, String>) -> String {
+    let named = |maker: Option<&String>| maker.filter(|maker| !maker.is_empty()).cloned();
+    let maker = values
+        .product(recipe)
+        .and_then(own_maker)
+        .or_else(|| named(recipe.manufacturer.as_ref()))
+        .or_else(|| maker_words(&recipe.tag).iter().find_map(|word| by_word.get(word).cloned()))
+        .unwrap_or_default();
+    manufacturer_name(&maker, &manufacturer_code(&recipe.tag))
+}
+
+/// Gives every item the maker the craft book shows for it, so that whatever shows the item names the same maker.
+/// Runs after the corrections, which compare with the maker of the record.
+pub fn complete_makers(values: &mut GameValues) {
+    let by_word = makers_by_word(values);
+    for item in values.items.values_mut() {
+        item.manufacturer = own_maker(item);
+    }
+    let found: Vec<(String, String)> = values
+        .recipes
+        .iter()
+        .filter(|recipe| {
+            values.product(recipe).is_some_and(|item| item.manufacturer.as_ref().is_none_or(String::is_empty))
+        })
+        .filter_map(|recipe| Some((recipe.product.clone()?, maker_of(values, recipe, &by_word))))
+        .filter(|(_, maker)| !maker.is_empty())
+        .collect();
+    for (product, maker) in found {
+        // Several blueprints of one product: the first counts, as in the book.
+        if let Some(item) = values.items.get_mut(&product)
+            && item.manufacturer.as_ref().is_none_or(String::is_empty)
+        {
+            item.manufacturer = Some(maker);
+        }
+    }
 }
 
 /// A readable name when the product has none: `BP_CRAFT_RADR_GNRP_S03_Idris_TEMP`
@@ -286,12 +335,6 @@ impl CraftBook {
                 let name =
                     if several { format!("{basis} ({})", distinguisher(&recipe.tag, &basis)) } else { basis.clone() };
                 let catalog_kind = product.and_then(|item| item.cg_item_type.clone()).unwrap_or_default();
-                // A product without a maker takes the one its tag names.
-                let maker = product
-                    .and_then(|item| item.manufacturer.clone())
-                    .filter(|maker| !maker.is_empty())
-                    .or_else(|| maker_words(&recipe.tag).iter().find_map(|word| makers.get(word).cloned()))
-                    .unwrap_or_default();
                 let raw_product = recipe
                     .corrected
                     .iter()
@@ -301,7 +344,7 @@ impl CraftBook {
                 items.push(CraftItem {
                     basis,
                     name,
-                    manufacturer: manufacturer_name(&maker, &manufacturer_code(&recipe.tag)),
+                    manufacturer: maker_of(values, recipe, &makers),
                     kind: kind_of(recipe, &catalog_kind),
                     subtype: recipe.subtype.clone(),
                     catalog_kind,
@@ -329,6 +372,16 @@ impl CraftBook {
             index.entry(lower(&item.name)).or_insert(item.recipe);
         }
         CraftBook { items, index }
+    }
+
+    /// The makers by the comparable name of the item ([`name_key`]), for the blueprint list
+    /// (`versekit_core::blueprints::maker`).
+    pub fn makers(&self) -> HashMap<String, String> {
+        let mut found = HashMap::new();
+        for item in self.items.iter().filter(|item| !item.manufacturer.is_empty()) {
+            found.entry(name_key(&item.basis)).or_insert_with(|| item.manufacturer.clone());
+        }
+        found
     }
 
     /// The recipe of an item (its first blueprint).
@@ -525,6 +578,7 @@ mod tests {
                         ..SlotOption::default()
                     }],
                     modifiers: Vec::new(),
+                    positions: Vec::new(),
                 }],
             }],
             ..Recipe::default()
@@ -626,6 +680,96 @@ mod tests {
     fn a_product_without_name_is_named_after_its_tag() {
         assert_eq!(name_from_tag("BP_CRAFT_RADR_GNRP_S03_Idris_TEMP"), "RADR GNRP S03 Idris");
         assert_eq!(name_from_tag("BP_CRAFT_"), "?");
+    }
+
+    /// Three helmets: one names its maker, one has it at the blueprint only, one in its tag only.
+    fn helmets() -> GameValues {
+        let mut values = GameValues::default();
+        let tags = [
+            ("own1", "BP_CRAFT_kap_01", Some("Kilgore and Poole")),
+            ("own2", "BP_CRAFT_kap_02", Some("Kilgore and Poole")),
+            ("own3", "BP_CRAFT_kap_03", Some("Kilgore and Poole")),
+            ("tag", "BP_CRAFT_kap_04", None),
+            ("print", "BP_CRAFT_clda_01", None),
+            ("none", "BP_CRAFT_srvl_01", None),
+        ];
+        for (guid, tag, maker) in tags {
+            let item = ItemValues {
+                guid: guid.into(),
+                name: Some(format!("Helmet {guid}")),
+                manufacturer: maker.map(str::to_string),
+                ..ItemValues::default()
+            };
+            values.items.insert(guid.into(), item);
+            values.recipes.push(recipe(tag, guid, "Iron", 1.0));
+        }
+        values.recipes[0].manufacturer = Some("Somebody Else".into());
+        values.recipes[4].manufacturer = Some("Caldera".into());
+        values
+    }
+
+    #[test]
+    fn a_product_without_a_maker_takes_the_one_at_the_blueprint_then_the_one_of_its_tag() {
+        let maker = |book: &CraftBook, guid: &str| {
+            book.items.iter().find(|item| item.entity == guid).map(|item| item.manufacturer.clone()).unwrap()
+        };
+        let mut values = helmets();
+        let before = CraftBook::build(&values);
+        for (guid, wanted) in
+            [("own1", "Kilgore and Poole"), ("tag", "Kilgore and Poole"), ("print", "Caldera"), ("none", "")]
+        {
+            assert_eq!(maker(&before, guid), wanted, "{guid}");
+        }
+        complete_makers(&mut values);
+        assert_eq!(CraftBook::build(&values).items, before.items);
+    }
+
+    #[test]
+    fn the_maker_of_the_description_counts_but_not_against_a_correction() {
+        let mut values = helmets();
+        for guid in ["own1", "own2", "print"] {
+            values.items.get_mut(guid).unwrap().described_manufacturer = Some("Basilisk".into());
+        }
+        values.items.get_mut("own2").unwrap().corrected.push(crate::values::Corrected {
+            field: "manufacturer".into(),
+            raw: "Basilisk".into(),
+            value: "Kilgore and Poole".into(),
+            reason: String::new(),
+            source: String::new(),
+        });
+        let before = CraftBook::build(&values).items;
+        complete_makers(&mut values);
+        assert_eq!(CraftBook::build(&values).items, before);
+        for (guid, wanted) in [("own1", "Basilisk"), ("own2", "Kilgore and Poole"), ("print", "Basilisk")] {
+            assert_eq!(before.iter().find(|item| item.entity == guid).unwrap().manufacturer, wanted, "{guid}");
+            assert_eq!(values.items[guid].manufacturer.as_deref(), Some(wanted), "{guid}");
+        }
+    }
+
+    #[test]
+    fn the_list_the_table_and_the_blueprint_list_name_the_same_maker() {
+        use crate::product_table::{Line, table};
+        let mut values = helmets();
+        values.items.get_mut("own1").unwrap().described_manufacturer = Some("Basilisk".into());
+        complete_makers(&mut values);
+        let book = CraftBook::build(&values);
+        let makers = book.makers();
+        for item in &book.items {
+            let product = values.product(&values.recipes[item.recipe]).unwrap();
+            let shown = match table(product, &crate::quality::Factors::default()).first() {
+                Some(Line::Info(line)) => line.split(" · ").next().unwrap_or_default().to_string(),
+                _ => String::new(),
+            };
+            assert_eq!(shown, item.manufacturer, "table of {}", item.name);
+            let blueprint = versekit_core::catalog_cache::Blueprint {
+                key: name_key(&item.basis),
+                maker: Some("Of The Catalog".into()),
+                ..Default::default()
+            };
+            let listed = versekit_core::blueprints::maker(&blueprint, &makers).unwrap_or_default();
+            let wanted = if item.manufacturer.is_empty() { "Of The Catalog" } else { &item.manufacturer };
+            assert_eq!(listed, wanted, "blueprint list of {}", item.name);
+        }
     }
 
     #[test]

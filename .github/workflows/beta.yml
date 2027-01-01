@@ -25,7 +25,7 @@ on:
 
 env:
   TAG: ${{ github.ref_name }}
-  RUST_VERSION: '1.100.0'
+  RUST_VERSION: '1.101.0'
   CARGO_TERM_COLOR: never
 
 permissions:
@@ -65,6 +65,7 @@ jobs:
           cargo clippy --release --workspace --locked -- -D warnings
           cargo test --locked -p versekit-gamedata --test no_key
           cargo test --locked -p versekit-app
+          cargo test --locked -p versekit-licences
           cargo test --locked -p versekit-ui --test monitor_gone
           cargo test --locked -p versekit-core --lib -- updater update_run update_helper update_swap auto_update autostart backup provenance beta
           cargo test --locked -p versekit-streamdeck
@@ -72,6 +73,10 @@ jobs:
 
       - name: Build the program
         run: cargo build --release --locked -p versekit-app
+
+      # The open-source libraries of the program files with their licence texts; ends red if one is missing.
+      - name: Write the licence texts
+        run: cargo run --release --locked -p versekit-licences -- target\licences
 
       # The Stream Deck plugin with its profiles; the installer puts it beside the program.
       - name: Build the Stream Deck plugin

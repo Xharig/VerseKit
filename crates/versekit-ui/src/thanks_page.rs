@@ -15,9 +15,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The page "Danke & Lizenzen": who built the program, what it bundles, what
-//! it fetches from others, and the people whose feedback became something
-//! that would not exist otherwise, then the fan content notice.
+//! The page "Danke & Lizenzen": who built the program, what it bundles, the
+//! open-source libraries with their licence texts (`licences_view`), what it
+//! fetches from others, and the people whose feedback became something that
+//! would not exist otherwise, then the fan content notice.
 //!
 //! The lists below are the source of the page: every source and every person
 //! the program names stands here, with the licence, the address and the texts.
@@ -35,9 +36,8 @@ use versekit_core::credits::{
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::theme::Scheme;
 
-use crate::color;
 use crate::layout::GAP;
-use crate::widgets;
+use crate::{color, licences_view, widgets};
 
 /// Where the page links to for the project itself.
 const SITE: (&str, &str) = ("versekit.xharig.com", "https://versekit.xharig.com/");
@@ -63,7 +63,7 @@ impl Tab {
         let people = ["s_dk_reiter_danke", "s_dk_leute", "s_dkv_leute_h", "s_dk_aufklappen"];
         if people.iter().any(|key| t(key) == found) || PEOPLE.iter().any(|person| person.name == found) {
             Some(Tab::People)
-        } else if ["s_dk_reiter_programm", "hf_wer", "s_dk_dabei", "s_dk_extern", FAN_CONTENT_HEAD]
+        } else if ["s_dk_reiter_programm", "hf_wer", "s_dk_dabei", "s_ub_biblio", "s_dk_extern", FAN_CONTENT_HEAD]
             .iter()
             .any(|key| t(key) == found)
         {
@@ -80,6 +80,8 @@ pub struct ThanksState {
     pub tab: Tab,
     open: HashSet<&'static str>,
     licences: HashSet<&'static str>,
+    /// Is the window with the licence texts of the libraries open?
+    libraries_open: bool,
     version: String,
     open_url: fn(&str) -> bool,
     answer: Option<String>,
@@ -91,6 +93,7 @@ impl ThanksState {
             tab: Tab::Program,
             open: HashSet::new(),
             licences: HashSet::new(),
+            libraries_open: false,
             version: version.to_string(),
             open_url: browser::open_in_browser,
             answer: None,
@@ -305,6 +308,13 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut ThanksState) {
         entries(ui, scheme, &BUNDLED, |ui, entry| credit_entry(ui, scheme, state, entry));
     });
 
+    // The libraries in the program: their number, and the window with the list and the licence texts.
+    ui.add_space(GAP);
+    state.libraries_open |= licences_view::card(ui, scheme);
+    if state.libraries_open && licences_view::window(ui.ctx(), scheme) {
+        state.libraries_open = false;
+    }
+
     group(ui, scheme, &t("s_dk_extern"), &t("s_dkv_extern_h"), |ui| {
         entries(ui, scheme, &FETCHED, |ui, entry| credit_entry(ui, scheme, state, entry));
     });
@@ -381,8 +391,9 @@ mod tests {
         };
         let program = shown(Tab::Program, &mut state);
         let people = shown(Tab::People, &mut state);
-        for key in ["hf_wer", "s_dk_dabei", "s_dk_extern", FAN_CONTENT_HEAD] {
+        for key in ["hf_wer", "s_dk_dabei", "s_ub_biblio", "s_dk_extern", FAN_CONTENT_HEAD] {
             assert!(program.contains(&t(key)) && !people.contains(&t(key)), "{key}");
+            assert_eq!(Tab::showing(&t(key)), Some(Tab::Program), "{key}");
         }
         assert!(people.contains(&t("s_dk_leute")) && !program.contains(&t("s_dk_leute")));
         assert!(PEOPLE.iter().all(|person| people.iter().any(|text| text == person.name)), "every person: {people:?}");
@@ -616,6 +627,33 @@ mod tests {
         );
         for (_, node) in update.nodes.iter().filter(|(_, n)| matches!(n.role(), Role::Link | Role::Button)) {
             assert!(node.label().is_some_and(|l| !l.is_empty()), "no name: {node:?}");
+        }
+    }
+
+    /// The card of the libraries opens the window with the licence texts, and its button closes it again.
+    #[test]
+    fn the_licence_texts_open_from_the_page_and_close_again() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        for choice in [Choice::De, Choice::En] {
+            set_thread_language(choice);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1000.0, 6000.0))
+                .with_context_setup(crate::install)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, state: &mut ThanksState| show(ui, versekit_core::theme::current(), state),
+                    ThanksState::new("5.0.0").with_opener(record),
+                );
+            harness.run_steps(2);
+            let first = versekit_licences::TEXT.lines().next().unwrap_or_default();
+            assert!(harness.query_by_label(first).is_none(), "closed at first");
+            harness.get_by_label(&t("s_ub_biblio_zeigen")).click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label(first).is_some(), "the list is there");
+            harness.get_by_label(&t("s_fk_schliessen")).click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label(first).is_none(), "closed again");
         }
     }
 

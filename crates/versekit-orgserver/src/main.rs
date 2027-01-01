@@ -108,7 +108,7 @@ fn main() {
             let file = dir.join(setup::PASSWORD_FILE);
             if created {
                 println!(
-                    "admin password created in {} (readable for the owner only); show it with: versekit-orgserver --admin-password",
+                    "admin password created in {} (readable for the owner only). Show it with: versekit-orgserver --admin-password",
                     file.display()
                 );
             } else {

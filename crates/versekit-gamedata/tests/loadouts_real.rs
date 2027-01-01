@@ -51,12 +51,17 @@ fn the_game_data_give_the_ports_of_every_ship_with_what_hangs_below() {
     let archive = Archive::open(&path).expect("a readable Data.p4k");
     let text = std::env::var("VERSEKIT_FILTER").unwrap_or_else(|_| "entities/spaceships".to_string());
     let filter = Filter::new(&text);
-    let options = CatalogOptions { filter: Some(&filter), ..CatalogOptions::new(SystemTime::UNIX_EPOCH) };
+    let options = CatalogOptions {
+        filter: Some(&filter),
+        publication_mode: p4kx_export::CatalogPublicationMode::DiagnosticPartial,
+        ..CatalogOptions::new(SystemTime::UNIX_EPOCH)
+    };
     let json = p4kx_export::build_catalog(&archive, &options).expect("the catalog").into_parts().0;
     if let Ok(out) = std::env::var("VERSEKIT_LOADOUT_OUT") {
         std::fs::write(out, &json).expect("written");
     }
-    let catalog: Value = serde_json::from_slice(&json).expect("json");
+    let document: Value = serde_json::from_slice(&json).expect("json");
+    let catalog = &document["catalog"];
     let loadouts = catalog["loadouts"].as_array().cloned().unwrap_or_default();
     let ships = catalog["ships"].as_array().map_or(0, Vec::len);
     let (mut all, mut nested) = (0, 0);

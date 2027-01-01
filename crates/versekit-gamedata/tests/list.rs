@@ -271,10 +271,8 @@ fn a_build_tells_its_steps_and_ends_clean() {
     let ended = build_progress::take_ended().expect("the run ended");
     assert!(ended.worked, "a catalogue came out of it");
     assert_eq!(ended.steps, Step::ALL, "every step, in the order of the build");
-    assert_eq!(
-        ended.readings, 7,
-        "contracts, places, three counted loops of the blueprints and two readings of the reputation"
-    );
+    // The places and the reputation are quick selective queries that report no reading of their own.
+    assert_eq!(ended.readings, 4, "the query of the contracts and three counted loops of the blueprints");
     assert!(ended.reports >= ended.readings, "each reading reported its records: {}", ended.reports);
     assert!(ended.fraction >= 0.9 && ended.fraction < 1.0, "the last step stands at {}", ended.fraction);
     assert!(!Path::new(&paths.app_file(build_progress::FILE)).exists(), "the file for the other process is gone");
@@ -468,10 +466,11 @@ fn a_data_folder_of_5_2_6_is_built_anew_on_the_same_build_and_gets_the_terms() {
     assert!(table.contracts.iter().all(|(key, _)| key != "old_title"), "the old rows are gone");
 }
 
-/// A reputation table an older version wrote (format 3, without the tiers of the titles) beside a catalog that is
-/// current for the archive: the catalog counts as behind and is built anew, and the table gets the tiers again.
+/// A reputation table an older (format 3, without the tiers of the titles) or a newer version wrote beside a catalog
+/// that is current for the archive: the catalog counts as behind and is built anew, and the table gets the tiers
+/// again.
 #[test]
-fn a_reputation_table_of_an_older_format_is_built_anew_with_its_tiers() {
+fn a_reputation_table_of_another_format_is_built_anew_with_its_tiers() {
     use versekit_core::injection::reputation;
     let (paths, channel, cache) = case("list-ruf-stufen");
     let archive = channel.join(versekit_gamedata::ARCHIVE_NAME);
@@ -482,17 +481,19 @@ fn a_reputation_table_of_an_older_format_is_built_anew_with_its_tiers() {
     assert!(!list::catalog_behind_file(Some(&archive), &cache), "current after the build");
 
     let format = format!("\"format\": {}", reputation::FORMAT);
-    assert!(reputation::save(&paths, &reputation::Table { tiers: Default::default(), ..built.clone() }));
-    let text = fs::read_to_string(&table_file).unwrap();
-    fs::write(&table_file, text.replacen(&format, "\"format\": 3", 1)).unwrap();
-    assert!(reputation::load(&paths).tiers.is_empty(), "the old table has no tiers");
-    assert!(list::catalog_behind_file(Some(&archive), &cache), "the old table makes the catalog lag behind");
+    for other in [3, reputation::FORMAT + 1] {
+        assert!(reputation::save(&paths, &reputation::Table { tiers: Default::default(), ..built.clone() }));
+        let text = fs::read_to_string(&table_file).unwrap();
+        fs::write(&table_file, text.replacen(&format, &format!("\"format\": {other}"), 1)).unwrap();
+        assert!(reputation::load(&paths).tiers.is_empty(), "format {other} gives no tiers");
+        assert!(list::catalog_behind_file(Some(&archive), &cache), "format {other} makes the catalog lag behind");
 
-    list::list_catalog_with(&paths, Some(&channel), &cache, Arc::new(Offline)).expect("a catalog");
-    let written = jsonio::read_json(&table_file).unwrap();
-    assert_eq!(written.get("format"), Some(&Value::int(reputation::FORMAT)), "the table is written anew");
-    assert_eq!(reputation::load(&paths).tiers, built.tiers, "the tiers are back");
-    assert!(!list::catalog_behind_file(Some(&archive), &cache), "current again");
+        list::list_catalog_with(&paths, Some(&channel), &cache, Arc::new(Offline)).expect("a catalog");
+        let written = jsonio::read_json(&table_file).unwrap();
+        assert_eq!(written.get("format"), Some(&Value::int(reputation::FORMAT)), "the table is written anew");
+        assert_eq!(reputation::load(&paths).tiers, built.tiers, "the tiers are back");
+        assert!(!list::catalog_behind_file(Some(&archive), &cache), "current again");
+    }
 }
 
 /// A game folder without an archive and the archive in another folder: the list

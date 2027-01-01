@@ -117,6 +117,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "auftragslog.json",
     "auftragsruf.json",
     "basetool-anfragen.log",
+    "basetool_katalog.json",
     "bauplaene-gesehen.json",
     "bauplan-rueckfrage.json",
     "bauplan-scans.json",
@@ -138,6 +139,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "crafting-blueprints.json",
     "einkaufskorb.json",
     "einstellungen.json",
+    "emotes-spieldaten.json",
     "erkul-schiffe.json",
     "erkul-teile.json",
     "erststart-sicherung.json",
@@ -159,6 +161,8 @@ pub const KNOWN_FILES: &[&str] = &[
     "gegenstand-eigenschaften.json",
     "joystick-saetze.json",
     "kanalfrage.txt",
+    "kartell-abgleich.json",
+    "kartell-abgleich-test.json",
     "kassensturz.json",
     "kontostand-telemetrie.json",
     "katalog-cache.json",
@@ -177,6 +181,8 @@ pub const KNOWN_FILES: &[&str] = &[
     "lagervorschlaege.json",
     "logstand.json",
     "luftwerft_sprachen.json",
+    "meldungen.json",
+    "meldungen-test.json",
     "merkliste.json",
     "mining-data.json",
     "namen-original.json",
@@ -191,6 +197,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "orte-spiel.json",
     "orte.json",
     "overlay-steuerung.txt",
+    "p4kx-pruefung.json",
     "patch-historie.json",
     "patches-gelesen.json",
     "phrasen.json",
@@ -257,12 +264,16 @@ pub const KNOWN_FILES: &[&str] = &[
 /// The forms in which the program writes a copy beside one of its files (lower case), each with how the name of
 /// the file comes back from it: the temporary file of an atomic write (`jsonio::temp_name`, `<name>.<process>-
 /// <thread>.tmp`), the plain temporary file (`<name>.tmp`), the previous version (`jsonio::backup_name`,
-/// `<stem>.bak.json`) and a broken file set aside (`<stem>.kaputt-<YYYYMMDD-HHMMSS>[-<n>].json`).
-const COPY_FORMS: [(&str, &str); 4] = [
+/// `<stem>.bak.json`), a broken file set aside (`<stem>.kaputt-<YYYYMMDD-HHMMSS>[-<n>].json`), the copies of the
+/// hangar a sync with the KRT website keeps (`kartell::hub`) and a damaged list of the own reports put aside
+/// (`beschaedigt-<seconds>-<name>`, `my_reports::List::set_aside_damaged`).
+const COPY_FORMS: [(&str, &str); 6] = [
     (r"^(.+)\.\d+-\d+\.tmp$", "$1"),
     (r"^(.+)\.tmp$", "$1"),
     (r"^(.+)\.bak\.json$", "$1.json"),
     (r"^(.+)\.kaputt-\d{8}-\d{6}(?:-\d+)?\.json$", "$1.json"),
+    (r"^(hangar)\.vor-(?:kartell|entfernen)-\d{8}-\d{6}(?:-\d+)?\.json$", "$1.json"),
+    (r"^beschaedigt-\d+-(meldungen(?:-test)?\.json)$", "$1"),
 ];
 
 fn regex(pattern: &str) -> regex::Regex {
@@ -663,15 +674,21 @@ pub fn remove(paths: &Paths) -> Result<Removal, Refused> {
 }
 
 /// Takes the program's secrets out of the keyring (Secret Service), where Linux keeps them instead of a file: the
-/// token and key of the Basetool and the UEX token. Not on Windows, not for a copy of the data, and not when the
-/// variable names another place for the secrets.
+/// token and key of the Basetool, the UEX token and the keys of the KRT website. Not on Windows, not for a copy of the
+/// data, and not when the variable names another place for the secrets.
 fn forget_in_keyring(paths: &Paths) {
     if cfg!(windows) || paths.host.copy.is_some() || paths.host.var_set(envvars::ENV_SECRETS).is_some() {
         return;
     }
     use secrets::SecretStore as _;
     let store = secrets::SystemSecrets::from_host(&paths.host);
-    for name in [secrets::REFRESH_SECRET, crate::basetool::key::KEY_SECRET, crate::uex_token::SECRET] {
+    for name in [
+        secrets::REFRESH_SECRET,
+        crate::basetool::key::KEY_SECRET,
+        crate::uex_token::SECRET,
+        crate::kartell::site::REAL_SECRET,
+        crate::kartell::site::TEST_SECRET,
+    ] {
         if let Err(error) = store.delete(name) {
             crate::errors::note("data_removal.keyring", &error.to_string());
         }

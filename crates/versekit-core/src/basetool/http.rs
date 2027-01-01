@@ -82,6 +82,11 @@ impl std::fmt::Debug for Response {
 /// Sends requests; the test server and recorded answers implement it too.
 pub trait Transport: Send + Sync {
     fn send(&self, request: &Request) -> Result<Response, ApiError>;
+
+    /// [`Transport::send`] for an upload that may take longer than [`TIMEOUT`]: at most `limit` in all.
+    fn send_within(&self, request: &Request, _limit: Duration) -> Result<Response, ApiError> {
+        self.send(request)
+    }
 }
 
 fn loopback(host: &str) -> bool {
@@ -142,6 +147,16 @@ impl HttpTransport {
 
 impl Transport for HttpTransport {
     fn send(&self, request: &Request) -> Result<Response, ApiError> {
+        self.run(request, TIMEOUT)
+    }
+
+    fn send_within(&self, request: &Request, limit: Duration) -> Result<Response, ApiError> {
+        self.run(request, limit)
+    }
+}
+
+impl HttpTransport {
+    fn run(&self, request: &Request, limit: Duration) -> Result<Response, ApiError> {
         let parts = UrlParts::split(&request.url).map_err(|_| ApiError::network("ValueError"))?;
         let host = parts.hostname().unwrap_or_default();
         if self.offline && !loopback(&host) {
@@ -157,6 +172,7 @@ impl Transport for HttpTransport {
         let built =
             builder.body(request.body.clone().unwrap_or_default()).map_err(|_| ApiError::network("ValueError"))?;
         let agent = if loopback(&host) { &self.local_agent } else { &self.agent };
+        let built = agent.configure_request(built).timeout_global(Some(limit)).build();
         let mut answer = agent.run(built).map_err(|e| ApiError::network(error_kind(&e)))?;
         let status = answer.status().as_u16();
         let headers = answer
@@ -195,6 +211,33 @@ fn error_kind(error: &ureq::Error) -> &'static str {
 mod tests {
     use super::*;
     use crate::pypath::Flavor;
+
+    /// A change without a body says on the wire that its length is zero: some servers refuse one that names none.
+    #[test]
+    fn a_post_without_a_body_names_the_length_zero() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/auth/revoke", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut got = Vec::new();
+            while !got.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                got.push(byte[0]);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+            String::from_utf8(got).unwrap().to_lowercase()
+        });
+        let transport = HttpTransport::new("", &Host::new(Flavor::Posix, &[], "/")).unwrap();
+        let headers = vec![("X-VerseKit-Token".to_string(), "t".to_string())];
+        let answer = transport.send(&Request { method: "POST".into(), url, headers, body: None }).unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (200, b"{}".as_slice()));
+        let got = server.join().unwrap();
+        assert!(got.starts_with("post /auth/revoke "), "{got}");
+        assert!(got.contains("\r\ncontent-length: 0\r\n") && got.contains("\r\nx-versekit-token: t\r\n"), "{got}");
+    }
 
     #[test]
     fn no_net_and_plain_http_stay_local() {

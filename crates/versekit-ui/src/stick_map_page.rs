@@ -27,6 +27,10 @@
 //! and the brand belong to Virpil, those of the SOL-R 2 to Thrustmaster (see `assets/joystick/QUELLE.txt`). The map
 //! of the SOL-R 2 has the grip above and the base below it, both of the same stick; its hat that is sent as a point
 //! of view shares its boxes with the buttons it gives otherwise.
+//!
+//! The MongoosT throttle, the X52 and the X56 come without numbers: the player teaches them in
+//! ([`versekit_core::stick_learn`]). While that runs the card shows nothing but the task and the map, and the place
+//! asked for blinks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver};
@@ -34,11 +38,13 @@ use std::sync::mpsc::{self, Receiver};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Pos2, Rect, RichText, Sense, Ui, pos2, vec2};
 use versekit_core::controls::{self, Devices, View};
+use versekit_core::input_device;
 use versekit_core::joysticks::{Assigned, Binding, Kind};
 use versekit_core::jsonio::{Map, Value};
 use versekit_core::key_map::{self, Scene};
 use versekit_core::language::{Arg, SpawnWithLanguage as _, t, tf};
 use versekit_core::paths::Paths;
+use versekit_core::stick_learn::{self, Answer, Learned, Session};
 use versekit_core::stick_map::{self, Area, Bound, Control, Grip, Group, Layout};
 use versekit_core::theme::{Color, Scheme};
 
@@ -86,9 +92,16 @@ const PICTURE_WARTHOG_STICK: &[u8] = include_bytes!("../assets/joystick/warthog-
 const PICTURE_WARTHOG_THROTTLE: &[u8] = include_bytes!("../assets/joystick/warthog-schub.webp");
 const PICTURE_GLADIATOR: &[u8] = include_bytes!("../assets/joystick/vkb-gladiator.webp");
 const PICTURE_GLADIATOR_LEFT: &[u8] = include_bytes!("../assets/joystick/vkb-gladiator-l.webp");
+const PICTURE_MONGOOST: &[u8] = include_bytes!("../assets/joystick/mongoost-schub.webp");
+const PICTURE_X52_THROTTLE: &[u8] = include_bytes!("../assets/joystick/x52-schub.webp");
+const PICTURE_X52_STICK: &[u8] = include_bytes!("../assets/joystick/x52-stick.webp");
+const PICTURE_X56_STICK: &[u8] = include_bytes!("../assets/joystick/x56-stick.webp");
+const PICTURE_X56_THROTTLE: &[u8] = include_bytes!("../assets/joystick/x56-schub.webp");
+const PICTURE_MONGOOST_SIDE: &[u8] = include_bytes!("../assets/joystick/mongoost-finger.webp");
+const PICTURE_X52_SIDE: &[u8] = include_bytes!("../assets/joystick/x52-schub-finger.webp");
 /// The number of the pictures.
-const PICTURE_COUNT: usize = 13;
-/// The picture of each grip, by [`Grip::picture_index`]; the base of the SOL-R 2 stands at its place 5.
+const PICTURE_COUNT: usize = 20;
+/// The picture of each grip, by [`Grip::picture_index`], and the further pictures, by [`Grip::more_pictures`].
 const PICTURES: [&[u8]; PICTURE_COUNT] = [
     PICTURE_LEFT,
     PICTURE_RIGHT,
@@ -103,6 +116,13 @@ const PICTURES: [&[u8]; PICTURE_COUNT] = [
     PICTURE_WARTHOG_THROTTLE,
     PICTURE_GLADIATOR,
     PICTURE_GLADIATOR_LEFT,
+    PICTURE_MONGOOST,
+    PICTURE_X52_THROTTLE,
+    PICTURE_X52_STICK,
+    PICTURE_X56_STICK,
+    PICTURE_X56_THROTTLE,
+    PICTURE_MONGOOST_SIDE,
+    PICTURE_X52_SIDE,
 ];
 
 /// The parts of the game the map filters by: all, or one of the situations of the keyboard map.
@@ -135,6 +155,13 @@ const PICTURE_NAMES: [&str; PICTURE_COUNT] = [
     "joystickkarte-warthog-schub",
     "joystickkarte-gladiator",
     "joystickkarte-gladiator-l",
+    "joystickkarte-mongoost-schub",
+    "joystickkarte-x52-schub",
+    "joystickkarte-x52-stick",
+    "joystickkarte-x56-stick",
+    "joystickkarte-x56-schub",
+    "joystickkarte-mongoost-finger",
+    "joystickkarte-x52-schub-finger",
 ];
 
 /// The colour of a part of the game.
@@ -273,6 +300,15 @@ pub const TARGET_SETTING: &str = "joystickkarte_geraet";
 /// What the joined bindings were made of: the reading of the files, the names, own only.
 type BuiltKey = (u64, String, bool);
 
+/// A device being taught in.
+struct Teaching {
+    stick: Stick,
+    grip: Grip,
+    session: Session,
+    /// The task is brought into view once.
+    reveal: bool,
+}
+
 /// What the tab keeps.
 pub struct StickMapState {
     pub filter: Option<Scene>,
@@ -296,7 +332,16 @@ pub struct StickMapState {
     /// grip", the stick has no picture and is listed.
     grips: Option<BTreeMap<String, Option<Grip>>>,
     built: Option<(BuiltKey, controls::Devices)>,
-    pictures: Option<[egui::TextureHandle; PICTURE_COUNT]>,
+    /// The textures of the pictures shown so far.
+    pictures: [Option<egui::TextureHandle>; PICTURE_COUNT],
+    /// What the player taught in, by [`Stick::key`]; read from the settings once.
+    learned: Option<BTreeMap<String, Learned>>,
+    teaching: Option<Teaching>,
+    /// The device (by [`Stick::key`]) whose numbers the player wants to throw away, until they confirm.
+    discarding: Option<String>,
+    /// The largest a point of the template is drawn now: smaller while a device is taught in, so that the task and
+    /// the whole picture are in view together.
+    most_scale: f32,
     /// The rows drawn in the last frame: (input, rect), for the tests.
     drawn: Vec<(&'static str, Rect)>,
     /// The presses of the sticks, while the tab is open.
@@ -323,7 +368,11 @@ impl Default for StickMapState {
             reveal: false,
             grips: None,
             built: None,
-            pictures: None,
+            pictures: std::array::from_fn(|_| None),
+            learned: None,
+            teaching: None,
+            discarding: None,
+            most_scale: MOST_SCALE,
             drawn: Vec::new(),
             live: Live::default(),
             saving: None,
@@ -423,15 +472,44 @@ impl StickMapState {
         &self.built.as_ref().expect("just built").1
     }
 
-    /// The pictures of the grips and the pedals, made into textures once.
-    fn pictures(&mut self, ctx: &egui::Context) -> &[egui::TextureHandle; PICTURE_COUNT] {
-        self.pictures.get_or_insert_with(|| {
-            std::array::from_fn(|n| {
+    /// The picture at `n` in [`PICTURES`], made into a texture when it is first shown.
+    fn picture(&mut self, ctx: &egui::Context, n: usize) -> egui::TextureId {
+        self.pictures[n]
+            .get_or_insert_with(|| {
                 let picture = decode(PICTURES[n])
                     .unwrap_or_else(|_| egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT));
                 ctx.load_texture(PICTURE_NAMES[n], picture, egui::TextureOptions::LINEAR)
             })
-        })
+            .id()
+    }
+
+    /// What was taught in on `stick`.
+    fn learned_of(&mut self, paths: &Paths, stick: &Stick) -> Learned {
+        self.learned.get_or_insert_with(|| stick_learn::read(paths)).get(&stick.key()).cloned().unwrap_or_default()
+    }
+
+    /// Keeps what was taught in on `stick` (nothing: the device is forgotten).
+    fn keep_learned(&mut self, paths: &Paths, stick: &Stick, learned: Learned) {
+        let all = self.learned.get_or_insert_with(|| stick_learn::read(paths));
+        all.insert(stick.key(), learned);
+        if !stick_learn::write(paths, all) {
+            self.said = Some((true, t("s_jk_al_fehler")));
+        }
+    }
+
+    /// Begins to teach in `stick`: the controls without a number, or the one control `slot` again.
+    fn teach(&mut self, paths: &Paths, stick: &Stick, grip: Grip, slot: Option<&str>) {
+        let learned = self.learned_of(paths, stick);
+        let session = match slot {
+            Some(slot) => Session::one(grip.layout(), &learned, slot),
+            None => Some(Session::rest(grip.layout(), &learned)),
+        };
+        if let Some(session) = session {
+            self.search.clear();
+            self.doubles_only = false;
+            self.discarding = None;
+            self.teaching = Some(Teaching { stick: stick.clone(), grip, session, reveal: true });
+        }
     }
 
     /// The rows drawn in the last frame.
@@ -475,14 +553,34 @@ fn row_id(number: i64, input: &str) -> egui::Id {
     egui::Id::unique(("joystickkarte", number, input))
 }
 
-/// The name of a control as the detail and the screen reader give it: "Knopf 8 (Hat, oben)".
-fn control_name(group: &Group, control: &Control) -> String {
+/// The name of a control as the detail and the screen reader give it: "Knopf 8 (Hat, oben)"; without the number
+/// where it was not taught in.
+fn control_name(group: &Group, control: &Control, learned: &Learned) -> String {
     let element = t(group.element.text_key());
     let motion = t(control.motion.text_key());
+    if is_open(control, learned) {
+        return format!("{element}, {motion}");
+    }
+    let label = label_of(control, learned);
     tf(
         "s_jk_steuer",
-        &[("0", Arg::from(control.label)), ("1", Arg::from(element.as_str())), ("2", Arg::from(motion.as_str()))],
+        &[("0", Arg::from(label.as_str())), ("1", Arg::from(element.as_str())), ("2", Arg::from(motion.as_str()))],
     )
+}
+
+/// Whether the number of the control has to be taught in and was not.
+fn is_open(control: &Control, learned: &Learned) -> bool {
+    stick_learn::is_slot(control.input) && !learned.contains_key(control.input)
+}
+
+/// The number of a control: the one of the template, or the one taught in.
+fn label_of(control: &Control, learned: &Learned) -> String {
+    learned.get(control.input).map_or_else(|| control.label.to_string(), |input| extra_label(input))
+}
+
+/// The input of the game the control `input` of the template sends: itself, or what was taught in for its slot.
+fn sent_by<'a>(input: &'a str, learned: &'a Learned) -> Option<&'a str> {
+    if stick_learn::is_slot(input) { learned.get(input).map(String::as_str) } else { Some(input) }
 }
 
 /// The modifier keys in front of the control of an input, in words (`rctrl+button8` gives "Strg rechts"); empty
@@ -536,6 +634,11 @@ struct Board {
     /// The factory setting counts but is not there (not read yet, not readable): an input without an own binding
     /// is not known to be free.
     unknown: bool,
+    /// The numbers taught in on the device (empty for a grip whose numbers are known). `bound` and `extras` name the
+    /// slots of the template in place of these inputs.
+    learned: Learned,
+    /// The device is being taught in: every control shows.
+    teaching: bool,
 }
 
 /// The two hands in the order of the picture: the left grip left of the right one; without grips the order of the
@@ -555,6 +658,14 @@ fn both_hands(state: &mut StickMapState, paths: &Paths, pair: [&Stick; 2]) -> [(
 fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, data: &Data) -> Option<Act> {
     let mut act = None;
     let (sticks, _) = sticks(data.stored);
+    if state.teaching.as_ref().is_some_and(|teaching| !sticks.contains(&teaching.stick)) {
+        state.teaching = None;
+    }
+    if state.teaching.is_some() {
+        teaching_card(ui, scheme, state, paths, data);
+        return None;
+    }
+    state.most_scale = MOST_SCALE;
     let target = state.target_of(paths, &sticks);
     stick_row(ui, scheme, state, paths, &sticks, target);
     // The sticks the tab shows, each with its grip: one row of the grip for each, named by its device where two
@@ -566,12 +677,16 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, 
     };
     for one in &shown_sticks {
         let (grip, confirmed) = state.grip_of(paths, one);
+        let named_by = if target == Target::One(one.number) { None } else { Some(stick_title(one)) };
         // Only the Virpil pedals and the sticks have a choice to make; other pedals, throttles and panels are lists.
+        let learned = grip.filter(|grip| grip.is_learned());
         if !is_hand(one) && !is_ace(one) && target == Target::All {
+            if let Some(grip) = learned {
+                learned_row(ui, scheme, state, paths, one, grip, named_by.as_deref());
+            }
             continue;
         }
         let pedals = is_ace(one);
-        let named_by = if target == Target::One(one.number) { None } else { Some(stick_title(one)) };
         let label = match (&named_by, pedals) {
             (Some(name), false) => tf("s_jk_griff_von", &[("0", Arg::from(name.as_str()))]),
             (Some(name), true) => tf("s_jk_bild_von", &[("0", Arg::from(name.as_str()))]),
@@ -581,6 +696,9 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, 
         let offered = Grip::offered(&one.name, &one.id);
         if let Some(named) = grip_row(ui, scheme, &label, grip, confirmed, pedals, offered) {
             state.set_grip(paths, one, named);
+        }
+        if let Some(grip) = learned {
+            learned_row(ui, scheme, state, paths, one, grip, named_by.as_deref());
         }
     }
     ui.horizontal_wrapped(|row| {
@@ -603,12 +721,7 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, 
         widgets::switch_row(ui, scheme, &t("s_jk_unbelegte"), &mut state.unbound);
         widgets::switch_row_help(ui, scheme, &t("s_jk_doppelt"), &t("s_jk_doppelt_h"), &mut state.doubles_only);
     }
-    let now = ui.input(|i| i.time);
-    let allowed = paths.host.var(ENV_NO_STICK_READ).is_none()
-        && paths.host.var(versekit_core::game_start::ENV_NO_PROCESS).is_none();
-    if allowed {
-        state.live.poll(ui.ctx(), now);
-    }
+    let now = read_sticks(ui, state, paths);
     if state.live.available() && sticks.windows(2).any(|pair| pair[0].id == pair[1].id && !pair[0].id.is_empty()) {
         widgets::hint(ui, scheme, &t("s_jk_live_gleich"));
     }
@@ -647,7 +760,7 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, 
     };
     let merged = with_unknown(data, names);
     let lost = &merged;
-    let boards = boards_of(state, names, data, lost, &shown);
+    let boards = boards_of(state, paths, names, data, lost, &shown);
     let note = match names.freshness() {
         crate::joysticks_list::Freshness::Waiting => Some("s_jk_standard_spaeter"),
         crate::joysticks_list::Freshness::Old => Some("s_jk_standard_alt"),
@@ -679,10 +792,196 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, 
     show_maps(ui, scheme, state, &boards, names, lost, width, now);
     extras_block(ui, scheme, state, &boards, names, lost, now);
     ui.add_space(GAP);
-    if let Some(next) = detail(ui, scheme, state, &boards, names) {
+    if let Some(next) = detail(ui, scheme, state, paths, &boards, names) {
         act = Some(next);
     }
     act
+}
+
+/// Reads what came from the sticks since the last frame, where reading is allowed; gives the time of the frame.
+fn read_sticks(ui: &Ui, state: &mut StickMapState, paths: &Paths) -> f64 {
+    let now = ui.input(|i| i.time);
+    let allowed = paths.host.var(ENV_NO_STICK_READ).is_none()
+        && paths.host.var(versekit_core::game_start::ENV_NO_PROCESS).is_none();
+    if allowed {
+        state.live.poll(ui.ctx(), now);
+    }
+    now
+}
+
+/// The row of a device whose numbers are taught in: how many are, the way to teach in the rest and to throw them
+/// away (asked once more before).
+fn learned_row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut StickMapState,
+    paths: &Paths,
+    stick: &Stick,
+    grip: Grip,
+    named_by: Option<&str>,
+) {
+    let learned = state.learned_of(paths, stick);
+    let (done, all) = stick_learn::progress(grip.layout(), &learned);
+    let blocked = if input_device::ids_from_ident(&stick.id).is_none() {
+        Some(t("s_jk_al_ohne_kennung"))
+    } else if !state.live.available() {
+        Some(t("s_jk_al_kein_stick"))
+    } else {
+        None
+    };
+    ui.horizontal_wrapped(|row| {
+        let count = tf("s_jk_al_stand", &[("0", Arg::from(done)), ("1", Arg::from(all))]);
+        let words = named_by.map_or_else(|| count.clone(), |name| format!("{name} · {count}"));
+        row.label(RichText::new(words).color(color(scheme.sub)));
+        if state.discarding.as_ref() == Some(&stick.key()) {
+            row.label(RichText::new(t("s_jk_al_verwerfen_frage")).color(color(versekit_core::theme::WARNING_ORANGE)));
+            let yes = t("s_jk_al_verwerfen_ja");
+            if row.add(widgets::Button::new(&yes, ButtonKind::Danger, scheme).icon("trash-2")).clicked() {
+                state.discarding = None;
+                state.keep_learned(paths, stick, Learned::new());
+            }
+            let no = t("s_jk_al_verwerfen_nein");
+            if row.add(widgets::Button::new(&no, ButtonKind::Normal, scheme)).clicked() {
+                state.discarding = None;
+            }
+            return;
+        }
+        if done < all {
+            let word = t(if done == 0 { "s_jk_al_start" } else { "s_jk_al_weiter" });
+            let kind = if done == 0 { ButtonKind::Strong } else { ButtonKind::Normal };
+            let start = widgets::Button::new(&word, kind, scheme).icon("graduation-cap").blocked(blocked.as_deref());
+            let mut response = row.add(start);
+            if blocked.is_none() {
+                response = response.on_hover_text(t("s_jk_al_start_h"));
+            }
+            if response.clicked() && blocked.is_none() {
+                state.teach(paths, stick, grip, None);
+            }
+        }
+        if done > 0 {
+            let word = t("s_jk_al_verwerfen");
+            let discard = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("trash-2");
+            if row.add(discard).on_hover_text(t("s_jk_al_verwerfen_h")).clicked() {
+                state.discarding = Some(stick.key());
+            }
+        } else if let Some(hint) = grip.numbers_hint_key() {
+            whole_hint(row, &t(hint), color(scheme.sub));
+        }
+    });
+}
+
+/// The least height left for the task above the map while a device is taught in, in points.
+const TASK_HEIGHT: f32 = 190.0;
+
+/// The card while a device is taught in: the task, its buttons and the map with the blinking place.
+fn teaching_card(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, paths: &Paths, data: &Data) {
+    let now = read_sticks(ui, state, paths);
+    let Some(mut teaching) = state.teaching.take() else { return };
+    let ms = (now * 1000.0) as u64;
+    let device = input_device::ids_from_ident(&teaching.stick.id);
+    for press in state.live.fresh().iter().filter(|press| Some(press.device) == device) {
+        teaching.session.press(&press.input, press.travel, ms);
+    }
+    teaching.session.tick(ms);
+    let mut keep = teaching.session.wanted().is_none();
+    let mut leave = false;
+    if !keep {
+        task(ui, scheme, &mut teaching, state.live.available(), &mut keep, &mut leave);
+    }
+    ui.add_space(GAP);
+    if let Some(names) = data.names {
+        let shown = [(teaching.stick.clone(), Some(teaching.grip))];
+        let extent = teaching.grip.layout().extent();
+        let room = (ui.clip_rect().height() - TASK_HEIGHT) / (extent.3 - extent.1);
+        state.most_scale = room.clamp(LEAST_SCALE, MOST_SCALE);
+        state.drawn.clear();
+        let lost = StickLost::default();
+        state.teaching = Some(teaching);
+        let boards = boards_of(state, paths, names, data, &lost, &shown);
+        let width = ui.available_width();
+        show_maps(ui, scheme, state, &boards, names, &lost, width, now);
+        teaching = match state.teaching.take() {
+            Some(teaching) => teaching,
+            None => return,
+        };
+    } else {
+        widgets::loading(ui, scheme, &t("s_tk_laedt"));
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    if keep {
+        state.keep_learned(paths, &teaching.stick, teaching.session.learned().clone());
+        ui.ctx().request_repaint();
+    } else if !leave {
+        state.teaching = Some(teaching);
+    }
+}
+
+/// The task: which control the player should use now, or the question where its number is already taken, and the
+/// buttons for it. `keep` ends the teaching and keeps it, `leave` ends it and forgets it.
+fn task(ui: &mut Ui, scheme: &Scheme, teaching: &mut Teaching, connected: bool, keep: &mut bool, leave: &mut bool) {
+    let Some(control) = teaching.session.wanted() else { return };
+    let title = tf("s_jk_al_titel", &[("0", Arg::from(stick_title(&teaching.stick).as_str()))]);
+    let head = widgets::card_title(ui, scheme, &title);
+    if std::mem::take(&mut teaching.reveal) {
+        head.scroll_to_me(Some(egui::Align::TOP));
+    }
+    let name_of = |slot: &str| {
+        teaching
+            .grip
+            .layout()
+            .groups
+            .iter()
+            .find_map(|group| {
+                group.controls.iter().find(|c| c.input == slot).map(|c| control_name(group, c, &Learned::new()))
+            })
+            .unwrap_or_default()
+    };
+    let (step, steps) = teaching.session.step();
+    let name = name_of(control.input);
+    let words =
+        tf("s_jk_al_schritt", &[("0", Arg::from(step)), ("1", Arg::from(steps)), ("2", Arg::from(name.as_str()))]);
+    widgets::reading(ui, RichText::new(words).strong());
+    let twice = teaching.session.twice().cloned();
+    if let Some(twice) = &twice {
+        let input = controls::input_readable(&twice.input, Some(Kind::Joystick));
+        let other = name_of(&twice.slot);
+        let words = tf("s_jk_al_doppelt", &[("0", Arg::from(input.as_str())), ("1", Arg::from(other.as_str()))]);
+        widgets::reading(ui, RichText::new(words).color(color(versekit_core::theme::WARNING_ORANGE)));
+        ui.horizontal_wrapped(|row| {
+            for (key, answer) in [
+                ("s_jk_al_verschieben", Answer::Move),
+                ("s_jk_al_beide", Answer::Both),
+                ("s_jk_al_anderer", Answer::Again),
+            ] {
+                let word = t(key);
+                if row.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
+                    teaching.session.answer(answer);
+                }
+            }
+        });
+    } else {
+        let key = if connected { "s_jk_al_druecke" } else { "s_jk_al_kein_stick" };
+        widgets::hint(ui, scheme, &t(key));
+    }
+    ui.horizontal_wrapped(|row| {
+        let button = |row: &mut Ui, key: &str, icon: &str, kind: ButtonKind| {
+            let word = t(key);
+            let help = t(&format!("{key}_h"));
+            row.add(widgets::Button::new(&word, kind, scheme).icon(icon)).on_hover_text(help).clicked()
+        };
+        if twice.is_none() && button(row, "s_jk_al_ueberspringen", "arrow-right", ButtonKind::Normal) {
+            teaching.session.skip();
+        }
+        if teaching.session.can_go_back() && button(row, "s_jk_al_zurueck", "undo-2", ButtonKind::Normal) {
+            teaching.session.back();
+        }
+        if button(row, "s_jk_al_fertig", "check", ButtonKind::Strong) {
+            *keep = true;
+        }
+        if button(row, "s_jk_al_abbrechen", "x", ButtonKind::Normal) {
+            *leave = true;
+        }
+    });
 }
 
 /// The left, top, right and bottom size of the biggest map among `boards`, as its width and height.
@@ -710,13 +1009,14 @@ fn show_maps(
     let sticks: Vec<&Board> = boards.iter().filter(|board| !on_pedals(board)).collect();
     let pedals: Vec<&Board> = boards.iter().filter(on_pedals).collect();
     let extent = biggest_extent(&sticks);
-    let mut base = MOST_SCALE;
+    let most = state.most_scale;
+    let mut base = most;
     if extent.0 > 0.0 {
         // Two maps stand side by side where each gets room for its least size, else one below the other.
         let gripped = sticks.iter().filter(|board| board.grip.is_some()).count();
         let side_by_side = gripped == 2 && (width - GAP) / 2.0 >= extent.0 * LEAST_SCALE;
         let each = if side_by_side { (width - GAP) / 2.0 } else { width };
-        let scale = (each / extent.0).min(MOST_SCALE);
+        let scale = (each / extent.0).min(most);
         base = scale;
         // Where the maps are no wider than their halves, the two stand in the middle of the card.
         let (each, pad) = if side_by_side {
@@ -745,7 +1045,7 @@ fn show_maps(
     }
     for one in pedals {
         let (w, _) = biggest_extent(&[one]);
-        let scale = (width / w).min(MOST_SCALE).min(base);
+        let scale = (width / w).min(base);
         if scale >= LEAST_SCALE {
             let pad = ((width - w * scale) / 2.0).max(0.0);
             ui.horizontal_top(|row| {
@@ -765,6 +1065,7 @@ fn show_maps(
 /// The maps of the sticks shown: what lies on each input, which inputs are doubly bound, what the search found.
 fn boards_of(
     state: &mut StickMapState,
+    paths: &Paths,
     names: &Names,
     data: &Data,
     lost: &StickLost,
@@ -775,19 +1076,30 @@ fn boards_of(
     // ⚠ A factory setting of another version of the game is no ground for "free": the version is not the one
     // installed (the game runs, the archive is not read again yet).
     let unknown = !state.own_only && (factory_missing(names) || names.freshness() != Freshness::Current);
+    // What is taught in right now counts already.
+    let taught: Vec<(Learned, bool)> = shown
+        .iter()
+        .map(|(stick, grip)| match &state.teaching {
+            _ if !grip.is_some_and(Grip::is_learned) => (Learned::new(), false),
+            Some(teaching) if teaching.stick == *stick => (teaching.session.learned().clone(), true),
+            _ => (state.learned_of(paths, stick), false),
+        })
+        .collect();
     let devices = state.devices(names, data.id, data.own);
     shown
         .iter()
-        .map(|(stick, grip)| {
+        .zip(taught)
+        .map(|((stick, grip), (learned, teaching))| {
             let mut bound = stick_map::bindings(devices, names.profile(), stick.number, filter);
             // The hat that is a point of view says `hat1_up`, else `button42`: one box for both.
             if let Some(grip) = grip {
                 grip.merge_pov(&mut bound);
             }
+            stick_learn::to_slots(&mut bound, &learned);
             let layout = grip.map(Grip::layout);
             let doubles = layout.map_or_else(BTreeSet::new, |layout| doubles_of(devices, stick.number, layout, &bound));
-            let hits =
-                layout.and_then(|layout| (!query.is_empty()).then(|| search_hits(names, layout, &bound, &query)));
+            let hits = layout
+                .and_then(|layout| (!query.is_empty()).then(|| search_hits(names, layout, &bound, &learned, &query)));
             let missing: Vec<String> = lost
                 .lines
                 .iter()
@@ -795,6 +1107,7 @@ fn boards_of(
                 .filter(|(number, ..)| *number == stick.number)
                 .filter_map(|(_, input, _)| stick_map::control_of(input))
                 .map(|input| grip.and_then(|grip| grip.pov_button(&input)).map_or(input, String::from))
+                .map(|input| stick_learn::slot_of(&learned, &input).map_or(input.clone(), String::from))
                 .collect();
             let extras = stick_map::extras(layout, &bound, &missing);
             let extra_hits = (!query.is_empty()).then(|| {
@@ -806,7 +1119,18 @@ fn boards_of(
                     .cloned()
                     .collect()
             });
-            Board { stick: stick.clone(), grip: *grip, bound, doubles, hits, extras, extra_hits, unknown }
+            Board {
+                stick: stick.clone(),
+                grip: *grip,
+                bound,
+                doubles,
+                hits,
+                extras,
+                extra_hits,
+                unknown,
+                learned,
+                teaching,
+            }
         })
         .collect()
 }
@@ -843,6 +1167,7 @@ fn search_hits(
     names: &Names,
     layout: &Layout,
     bound: &BTreeMap<String, Vec<Bound>>,
+    learned: &Learned,
     query: &str,
 ) -> BTreeSet<&'static str> {
     let figure = query.chars().all(|c| c.is_ascii_digit());
@@ -851,9 +1176,10 @@ fn search_hits(
         for control in group.controls {
             let on = bound.get(control.input).map_or(&[][..], Vec::as_slice);
             let hit = if figure {
-                control.label.eq_ignore_ascii_case(query)
+                label_of(control, learned).eq_ignore_ascii_case(query)
             } else {
-                let mut texts = vec![control_name(group, control), control.input.to_string()];
+                let mut texts = vec![control_name(group, control, learned)];
+                texts.extend(sent_by(control.input, learned).map(String::from));
                 for b in on {
                     texts.push(action_name(names, &b.action));
                     texts.push(b.action.clone());
@@ -1041,7 +1367,7 @@ fn grip_row(
         {
             whole_hint(row, &t(shown.model_key()), color(scheme.sub));
             // Removable once an owner has confirmed the numbers of a device: its hint key.
-            if let Some(hint) = shown.numbers_hint_key() {
+            if let Some(hint) = shown.numbers_hint_key().filter(|_| !shown.is_learned()) {
                 whole_hint(row, &t(hint), color(scheme.sub));
             }
         }
@@ -1118,6 +1444,9 @@ fn shown_rows<'a>(state: &StickMapState, group: &'a Group, board: &Board) -> Vec
         .controls
         .iter()
         .filter(|control| {
+            if board.teaching {
+                return true;
+            }
             if state.doubles_only {
                 return board.doubles.contains(control.input);
             }
@@ -1186,16 +1515,15 @@ fn board(
     let (l, t0, r, b) = layout.extent();
     let (area, _) = ui.allocate_exact_size(vec2((r - l) * scale, (b - t0) * scale), Sense::hover());
     let at = |(x, y): (f32, f32)| -> Pos2 { area.min + vec2((x - l) * scale, (y - t0) * scale) };
-    let textures = state.pictures(ui.ctx());
-    let texture = textures[grip.picture_index()].id();
-    let base_texture = textures[stick_map::SOL_BASE_PICTURE].id();
+    let texture = state.picture(ui.ctx(), grip.picture_index());
     let (pl, pt, pr, pb) = layout.picture;
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let searching = board.hits.is_some();
     let tone = if searching { egui::Color32::WHITE.gamma_multiply(0.7) } else { egui::Color32::WHITE };
     ui.painter().image(texture, Rect::from_min_max(at((pl, pt)), at((pr, pb))), uv, tone);
-    if let Some((bl, bt, br, bb)) = layout.base {
-        ui.painter().image(base_texture, Rect::from_min_max(at((bl, bt)), at((br, bb))), uv, tone);
+    for (n, (bl, bt, br, bb)) in grip.more_pictures() {
+        let texture = state.picture(ui.ctx(), n);
+        ui.painter().image(texture, Rect::from_min_max(at((bl, bt)), at((br, bb))), uv, tone);
     }
     for group in layout.groups {
         let rows = shown_rows(state, group, board);
@@ -1247,7 +1575,8 @@ fn board(
         {
             let on = is_lit(state, board, control.input, now);
             let tone = if on { color(scheme.accent) } else { color(scheme.fg) };
-            let number = ui.painter().layout_no_wrap(control.label.to_string(), crate::fonts::bold(small.size), tone);
+            let number =
+                ui.painter().layout_no_wrap(label_of(control, &board.learned), crate::fonts::bold(small.size), tone);
             let pill = Rect::from_center_size(at(mark.at), number.size() + vec2(8.0, 3.0));
             let fill = if on { color(scheme.accent).gamma_multiply(0.45) } else { color(scheme.surface) };
             ui.painter().rect(
@@ -1259,6 +1588,45 @@ fn board(
             );
             ui.painter().galley(pill.center() - number.size() / 2.0, number, tone);
         }
+    }
+    if board.teaching {
+        asked_places(ui, scheme, state, layout, &at, now);
+    }
+}
+
+/// How often the place asked for changes its look, in a second.
+const BLINKS: f64 = 3.0;
+
+/// The place the player should use now blinks; the place that has the same number already stands orange.
+fn asked_places(
+    ui: &Ui,
+    scheme: &Scheme,
+    state: &StickMapState,
+    layout: &Layout,
+    at: &dyn Fn((f32, f32)) -> Pos2,
+    now: f64,
+) {
+    let place = |slot: &str| {
+        layout.groups.iter().find(|group| group.controls.iter().any(|c| c.input == slot)).map(|group| {
+            let mark = group.marks.iter().find(|mark| mark.input == slot);
+            at(mark.map_or(group.anchor, |mark| mark.at))
+        })
+    };
+    let (wanted, twice) = match &state.teaching {
+        Some(teaching) => (teaching.session.wanted(), teaching.session.twice()),
+        None => return,
+    };
+    if let Some(center) = twice.and_then(|twice| place(&twice.slot)) {
+        let orange = color(versekit_core::theme::WARNING_ORANGE);
+        ui.painter().circle_stroke(center, 15.0, egui::Stroke::new(4.0, orange));
+    }
+    if let Some(center) = wanted.and_then(|control| place(control.input)) {
+        let accent = color(scheme.accent);
+        let on = (now * BLINKS) as i64 % 2 == 0;
+        let (radius, fill) = if on { (17.0, accent.gamma_multiply(0.55)) } else { (11.0, egui::Color32::TRANSPARENT) };
+        // A dark ring under the green one keeps it readable on any part of the picture.
+        ui.painter().circle_stroke(center, radius, egui::Stroke::new(7.0, egui::Color32::BLACK.gamma_multiply(0.6)));
+        ui.painter().circle(center, radius, fill, egui::Stroke::new(3.5, accent));
     }
 }
 
@@ -1320,6 +1688,7 @@ fn lost_names(lost: &StickLost, number: i64, control: &str, names: &Names) -> Ve
 
 /// What a patch took from the control `control` of the grip of `board`, also where it stood as a point of view.
 fn control_lost(lost: &StickLost, board: &Board, control: &str, names: &Names) -> Vec<String> {
+    let Some(control) = sent_by(control, &board.learned) else { return Vec::new() };
     let mut out = lost_names(lost, board.stick.number, control, names);
     if let Some(hat) = board.grip.and_then(|grip| grip.pov_input(control)) {
         out.extend(lost_names(lost, board.stick.number, hat, names));
@@ -1331,6 +1700,7 @@ fn control_lost(lost: &StickLost, board: &Board, control: &str, names: &Names) -
 /// lights as its direction, else as its button.
 fn is_lit(state: &StickMapState, board: &Board, input: &str, now: f64) -> bool {
     let id = &board.stick.id;
+    let Some(input) = sent_by(input, &board.learned) else { return false };
     state.live.is_lit(id, input, now)
         || board.grip.and_then(|grip| grip.pov_input(input)).is_some_and(|hat| state.live.is_lit(id, hat, now))
 }
@@ -1381,9 +1751,20 @@ fn row(
         .interact(rect, row_id(board.stick.number, control.input), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let chosen = state.chosen == Some((board.stick.number, control.input));
-    let title = control_name(group, control);
+    let title = control_name(group, control, &board.learned);
+    let open = is_open(control, &board.learned);
+    let asked = board.teaching
+        && state
+            .teaching
+            .as_ref()
+            .and_then(|teaching| teaching.session.wanted())
+            .is_some_and(|c| c.input == control.input);
     let actions: Vec<String> = on.iter().map(|b| action_name(names, &b.action)).collect();
-    let mut spoken = if actions.is_empty() {
+    let mut spoken = if asked {
+        format!("{title}: {}", t("s_jk_al_jetzt"))
+    } else if open {
+        format!("{title}: {}", t("s_jk_al_offen"))
+    } else if actions.is_empty() {
         let key = if board.unknown { "s_jk_unbekannt" } else { "s_jk_frei" };
         tf(key, &[("0", Arg::from(title.as_str()))])
     } else {
@@ -1424,8 +1805,8 @@ fn row(
             painter.rect_filled(rect, 0.0, color(scheme.accent).gamma_multiply(0.3));
         }
         painter.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, color(scheme.line)));
-        if chosen || hovered || look.lit {
-            let ring = egui::Stroke::new(if chosen || look.lit { 2.0 } else { 1.0 }, color(scheme.accent));
+        if chosen || hovered || look.lit || asked {
+            let ring = egui::Stroke::new(if chosen || look.lit || asked { 2.0 } else { 1.0 }, color(scheme.accent));
             painter.rect_stroke(rect.shrink(1.5), 0.0, ring, egui::StrokeKind::Inside);
         }
         if !look.lost.is_empty() {
@@ -1463,20 +1844,26 @@ fn row(
             )
         };
         let small = egui::TextStyle::Small.resolve(ui.style());
-        let mut number =
-            painter.layout_no_wrap(control.label.to_string(), crate::fonts::bold(small.size), color(scheme.fg));
+        let label = label_of(control, &board.learned);
+        let mut number = painter.layout_no_wrap(label.clone(), crate::fonts::bold(small.size), color(scheme.fg));
         // A word that is wider than the cell (`Slider`) is set smaller, with room to the edges like a figure.
         let room = number_rect.width() - 8.0;
         if number.size().x > room && room > 0.0 {
             let size = (small.size * room / number.size().x).max(7.0);
-            number = painter.layout_no_wrap(control.label.to_string(), crate::fonts::bold(size), color(scheme.fg));
+            number = painter.layout_no_wrap(label, crate::fonts::bold(size), color(scheme.fg));
         }
         painter.galley(number_rect.center() - number.size() / 2.0, number, color(scheme.fg));
         let side = (icon_rect.height() - 6.0).clamp(10.0, 16.0);
         if let Some(icon) = crate::icons::image(control.motion.icon(layout.left_hand), scheme.sub, side) {
             icon.paint_at(ui, Rect::from_center_size(icon_rect.center(), vec2(side, side)));
         }
-        let (text, strong) = row_words(on, &actions, &look.lost, board.unknown);
+        let (text, strong) = if asked {
+            (t("s_jk_al_jetzt"), true)
+        } else if open {
+            (t("s_jk_al_offen"), false)
+        } else {
+            row_words(on, &actions, &look.lost, board.unknown)
+        };
         let tone = if !look.lost.is_empty() && !strong {
             orange
         } else if strong {
@@ -1493,7 +1880,7 @@ fn row(
             ui.painter().rect_filled(rect, 0.0, color(scheme.surface).gamma_multiply(0.62));
         }
     }
-    if response.clicked() {
+    if response.clicked() && !board.teaching {
         state.chosen = Some((board.stick.number, control.input));
         state.chosen_extra = None;
         state.reveal = true;
@@ -1630,12 +2017,23 @@ fn extra_row(
 
 /// What the input chosen does: each action on it with its part of the game, its group, where it comes from, a
 /// sentence for newcomers and the way into the editor.
-fn detail(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, boards: &[Board], names: &Names) -> Option<Act> {
+fn detail(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut StickMapState,
+    paths: &Paths,
+    boards: &[Board],
+    names: &Names,
+) -> Option<Act> {
     // The input chosen: on the grip (with its name there) or among the further inputs.
     let on_grip = state.chosen.and_then(|(number, input)| {
         let board = boards.iter().find(|board| board.stick.number == number)?;
         board.grip?.layout().groups.iter().find_map(|group| {
-            group.controls.iter().find(|c| c.input == input).map(|c| (board, control_name(group, c), c.input))
+            group
+                .controls
+                .iter()
+                .find(|c| c.input == input)
+                .map(|c| (board, control_name(group, c, &board.learned), c.input))
         })
     });
     let further = state.chosen_extra.as_ref().and_then(|(number, input)| {
@@ -1650,6 +2048,22 @@ fn detail(ui: &mut Ui, scheme: &Scheme, state: &mut StickMapState, boards: &[Boa
     let head = widgets::card_title(ui, scheme, &title);
     if std::mem::take(&mut state.reveal) {
         head.scroll_to_me(Some(egui::Align::TOP));
+    }
+    if stick_learn::is_slot(input)
+        && let Some(grip) = board.grip
+    {
+        let open = !board.learned.contains_key(input);
+        let word = t(if open { "s_jk_al_eine" } else { "s_jk_al_neu" });
+        let reason = (!state.live.available()).then(|| t("s_jk_al_kein_stick"));
+        let again =
+            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("graduation-cap").blocked(reason.as_deref());
+        if ui.add(again).clicked() && reason.is_none() {
+            state.teach(paths, &board.stick, grip, Some(input));
+        }
+        if open {
+            widgets::hint(ui, scheme, &t("s_jk_al_offen_h"));
+            return None;
+        }
     }
     let on = board.bound.get(input).map_or(&[][..], Vec::as_slice);
     if on.is_empty() {
@@ -1720,7 +2134,7 @@ fn print_sheet(
                 title,
                 picture: image::RgbaImage::new(1, 1),
                 picture_rect: (0.0, 0.0, 0.0, 0.0),
-                base: None,
+                more: Vec::new(),
                 extent: (0.0, 0.0, width, bottom),
                 boxes,
             }
@@ -1795,7 +2209,8 @@ fn grip_sheet(
             .unwrap_or_else(|_| image::RgbaImage::new(1, 1))
     };
     let picture = load(board.grip.map_or(PICTURE_RIGHT, |grip| PICTURES[grip.picture_index()]));
-    let base = layout.base.map(|rect| (load(PICTURE_SOL_BASE), rect));
+    let more =
+        board.grip.into_iter().flat_map(Grip::more_pictures).map(|(n, rect)| (load(PICTURES[n]), rect)).collect();
     let mut boxes = Vec::new();
     for group in layout.groups {
         let rows = shown_rows(state, group, board);
@@ -1811,14 +2226,18 @@ fn grip_sheet(
                 let on = board.bound.get(control.input).map_or(&[][..], Vec::as_slice);
                 let actions: Vec<String> = on.iter().map(|b| action_name(names, &b.action)).collect();
                 let missing = control_lost(lost, board, control.input, names);
-                let (words, filled) = row_words(on, &actions, &missing, board.unknown);
+                let (words, filled) = if is_open(control, &board.learned) {
+                    (String::new(), false)
+                } else {
+                    row_words(on, &actions, &missing, board.unknown)
+                };
                 let motion = if control.motion == stick_map::Motion::Press {
                     String::new()
                 } else {
                     t(control.motion.text_key())
                 };
                 PrintRow {
-                    label: control.label.to_string(),
+                    label: label_of(control, &board.learned),
                     motion,
                     action: if filled || !missing.is_empty() { words } else { String::new() },
                     tint: on.first().map(|b| ink_of(b.area, scheme)),
@@ -1833,7 +2252,7 @@ fn grip_sheet(
                 shown
                     .iter()
                     .find(|control| control.input == mark.input)
-                    .map(|control| (mark.at, control.label.to_string()))
+                    .map(|control| (mark.at, label_of(control, &board.learned)))
             })
             .collect();
         boxes.push(PrintBox {
@@ -1855,7 +2274,7 @@ fn grip_sheet(
         extent.3 = one.rect.3;
         boxes.push(one);
     }
-    PrintSheet { title, picture, picture_rect: layout.picture, base, extent, boxes }
+    PrintSheet { title, picture, picture_rect: layout.picture, more, extent, boxes }
 }
 
 /// The title of the sheet of a board: the name of its grip, or the stick where it has no picture.
@@ -2062,7 +2481,7 @@ mod tests {
         layout
             .groups
             .iter()
-            .find_map(|g| g.controls.iter().find(|c| c.input == input).map(|c| control_name(g, c)))
+            .find_map(|g| g.controls.iter().find(|c| c.input == input).map(|c| control_name(g, c, &Learned::new())))
             .expect("a control")
     }
 
@@ -2516,27 +2935,47 @@ mod tests {
             (Grip::WarthogThrottle, PICTURE_WARTHOG_THROTTLE, Grip::WarthogThrottle.picture_pixels()),
             (Grip::GladiatorRight, PICTURE_GLADIATOR, Grip::GladiatorRight.picture_pixels()),
             (Grip::GladiatorLeft, PICTURE_GLADIATOR_LEFT, Grip::GladiatorLeft.picture_pixels()),
+            (Grip::MongoostThrottle, PICTURE_MONGOOST, Grip::MongoostThrottle.picture_pixels()),
+            (Grip::X52, PICTURE_X52_THROTTLE, Grip::X52.picture_pixels()),
+            (Grip::X56Stick, PICTURE_X56_STICK, Grip::X56Stick.picture_pixels()),
+            (Grip::X56Throttle, PICTURE_X56_THROTTLE, Grip::X56Throttle.picture_pixels()),
         ];
+        assert_eq!(pictures.len(), Grip::ALL.len(), "every grip is looked at");
         let load = |bytes: &[u8]| {
             image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).expect("picture").to_rgba8()
         };
-        let base = load(PICTURE_SOL_BASE);
-        assert_eq!(base.dimensions(), stick_map::SOL_BASE_PIXELS, "the base of the SOL-R 2");
+        let further = [
+            (PICTURE_SOL_BASE, stick_map::SOL_BASE_PIXELS, "the base of the SOL-R 2"),
+            (PICTURE_X52_STICK, stick_map::learned::X52_SECOND_PIC.pixels, "the X52 stick"),
+            (PICTURE_MONGOOST_SIDE, stick_map::learned::MONGOOST_SIDE_PIC.pixels, "the finger side of the MongoosT"),
+            (PICTURE_X52_SIDE, stick_map::learned::X52_SIDE_PIC.pixels, "the finger side of the X52"),
+        ];
+        for (bytes, pixels, what) in further {
+            assert_eq!(load(bytes).dimensions(), pixels, "{what}");
+        }
         for (grip, bytes, pixels) in pictures {
-            let picture = load(bytes);
-            let (width, height) = picture.dimensions();
-            assert_eq!((width, height), pixels, "{grip:?}");
             let layout = grip.layout();
+            // Every picture of the grip with its place on the page.
+            let mut sheets = vec![(load(bytes), layout.picture)];
+            assert_eq!(sheets[0].0.dimensions(), pixels, "{grip:?}");
+            sheets.extend(grip.more_pictures().map(|(n, rect)| (load(PICTURES[n]), rect)));
+            assert_eq!(
+                sheets.len(),
+                1 + usize::from(layout.base.is_some()) + usize::from(layout.third.is_some()),
+                "{grip:?}: every place for a picture has one"
+            );
+            let mut used = vec![false; sheets.len()];
             for group in layout.groups {
                 // The anchor of a group and the mark of each button of a block.
                 for place in std::iter::once(group.anchor).chain(group.marks.iter().map(|mark| mark.at)) {
-                    // A place under the first picture lies on the base.
-                    let on_base =
-                        layout.base.filter(|(l, t, r, b)| place.0 > *l && place.0 < *r && place.1 > *t && place.1 < *b);
-                    let (image, (pl, pt, pr, pb)) = match on_base {
-                        Some(rect) => (&base, rect),
-                        None => (&picture, layout.picture),
-                    };
+                    let inside =
+                        |(l, t, r, b): (f32, f32, f32, f32)| place.0 > l && place.0 < r && place.1 > t && place.1 < b;
+                    // A further picture may lie over the empty margin of the first one, so it is asked first.
+                    let on = (1..sheets.len()).find(|n| inside(sheets[*n].1)).unwrap_or(0);
+                    let (image, rect) = (&sheets[on].0, sheets[on].1);
+                    assert!(inside(rect), "{grip:?}: the place of {:?} lies on no picture", group.element);
+                    used[on] = true;
+                    let (pl, pt, pr, pb) = rect;
                     let (width, height) = image.dimensions();
                     let x = ((place.0 - pl) / (pr - pl) * width as f32).round() as i32;
                     let y = ((place.1 - pt) / (pb - pt) * height as f32).round() as i32;
@@ -2552,6 +2991,7 @@ mod tests {
                     }
                 }
             }
+            assert!(used.iter().all(|used| *used), "{grip:?}: a picture without a single place: {used:?}");
         }
     }
 
@@ -2575,7 +3015,13 @@ mod tests {
     fn a_device_is_offered_the_grips_of_its_own_make() {
         let thrustmaster = "0402044F-0000-0000-0000-504944564944";
         let vkb = "0200231D-0000-0000-0000-504944564944";
-        let cases: [(&str, &str, &[Grip]); 8] = [
+        let virpil = "81943344-0000-0000-0000-504944564944";
+        let saitek = "075C06A3-0000-0000-0000-504944564944";
+        let rhino = "A2210738-0000-0000-0000-504944564944";
+        let cases: [(&str, &str, &[Grip]); 11] = [
+            ("L-VPC Throttle MT-50CM3", virpil, &[Grip::MongoostThrottle]),
+            ("Saitek X52 Flight Control System", saitek, &[Grip::X52]),
+            ("Saitek Pro Flight X-56 Rhino Throttle", rhino, &[Grip::X56Stick, Grip::X56Throttle]),
             ("T.16000M", thrustmaster, &[Grip::T16000mLeft, Grip::T16000mRight]),
             ("TWCS Throttle", "B687044F-0000-0000-0000-504944564944", &[Grip::Twcs]),
             ("Joystick - HOTAS Warthog", "0402044F-0000-0000-0000-504944564944", &[Grip::WarthogStick]),
@@ -2588,6 +3034,343 @@ mod tests {
         for (name, id, wanted) in cases {
             assert_eq!(Grip::offered(name, id), wanted, "{name} {id}");
         }
+    }
+
+    const THROTTLE_ID: &str = "81943344-0000-0000-0000-504944564944";
+    const THROTTLE_NAME: &str = "L-VPC Throttle MT-50CM3";
+    const THROTTLE_IDS: (u16, u16) = (0x3344, 0x8194);
+
+    /// The presses a test hands to the page in place of a stick.
+    #[derive(Clone, Default)]
+    struct Feed(std::sync::Arc<std::sync::Mutex<Vec<versekit_core::stick_input::StickPress>>>);
+
+    impl crate::stick_map_live::Source for Feed {
+        fn take(&mut self) -> Vec<versekit_core::stick_input::StickPress> {
+            std::mem::take(&mut self.0.lock().expect("lock"))
+        }
+
+        fn running(&self) -> bool {
+            true
+        }
+    }
+
+    impl Feed {
+        fn press(&self, device: (u16, u16), input: &str, travel: u32) {
+            self.0.lock().expect("lock").push(versekit_core::stick_input::StickPress {
+                device,
+                handle: 1,
+                input: input.into(),
+                travel,
+            });
+        }
+    }
+
+    /// A bench with the MongoosT throttle, fire on button 41 of it, and a feed in place of the device.
+    fn throttle_bench() -> (Bench, Feed) {
+        let own = vec![(
+            "js1".to_string(),
+            vec![Binding {
+                input: "button41".into(),
+                action: FIRE.into(),
+                section: "spaceship_weapons".into(),
+                kind: Kind::Joystick,
+            }],
+        )];
+        let stored = vec![virpil(1, THROTTLE_NAME, THROTTLE_ID)];
+        let mut bench = Bench::with(1400.0, stored, own, StickLost::default());
+        let feed = Feed::default();
+        let source = feed.clone();
+        bench.harness.state_mut().0.live = Live::with_factory(Box::new(move || Some(Box::new(source.clone()))));
+        bench.harness.run_steps(3);
+        (bench, feed)
+    }
+
+    /// Presses `input` on the throttle and lets the page take it.
+    fn send(bench: &mut Bench, feed: &Feed, input: &str) {
+        feed.press(THROTTLE_IDS, input, 0);
+        bench.harness.run_steps(2);
+    }
+
+    fn wanted(bench: &Bench) -> Option<&'static str> {
+        bench.harness.state().0.teaching.as_ref().and_then(|teaching| teaching.session.wanted()).map(|c| c.input)
+    }
+
+    /// The numbers the settings of the bench keep for the throttle, read anew from the file.
+    fn kept(bench: &Bench) -> Learned {
+        let home = bench._dir.0.to_string_lossy().to_string();
+        let vars = [("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), ("APPDATA", home.as_str())];
+        let paths = Paths::new(versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &vars, &home));
+        stick_learn::read(&paths).remove(THROTTLE_ID).unwrap_or_default()
+    }
+
+    /// The inputs the page lists beside the map of the throttle.
+    fn further(bench: &mut Bench) -> Vec<String> {
+        bench.harness.run_steps(2);
+        let labels: Vec<String> = bench
+            .harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect();
+        (1..=60)
+            .filter(|n| {
+                let name = controls::input_readable(&format!("button{n}"), Some(Kind::Joystick));
+                labels.iter().any(|label| label.starts_with(&format!("{name}:")))
+            })
+            .map(|n| format!("button{n}"))
+            .collect()
+    }
+
+    /// Clicks without waiting for the page to come to rest (it blinks).
+    fn tap(bench: &mut Bench, key: &str) {
+        let word = t(key);
+        bench
+            .harness
+            .query_all_by_label(&word)
+            .find(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
+            .unwrap_or_else(|| panic!("no button {word}"))
+            .click();
+        bench.harness.run_steps(3);
+    }
+
+    #[test]
+    fn a_device_without_numbers_shows_none_and_lists_what_lies_on_it() {
+        let _language = crate::language_lock();
+        language_de();
+        let (mut bench, _feed) = throttle_bench();
+        let all = Grip::MongoostThrottle.layout().inputs().count();
+        assert_eq!(bench.rows(), all, "every control has its row");
+        assert!(bench.shows(&tf("s_jk_al_stand", &[("0", Arg::from(0)), ("1", Arg::from(all))])));
+        assert!(bench.shows(&t("s_jk_weitere")));
+        assert!(further(&mut bench).contains(&"button41".to_string()), "the fire button is a further input");
+        assert!(bench.shows(&t("s_jk_al_offen")));
+        assert!(!bench.shows(&t("s_jk_al_verwerfen")), "nothing to discard");
+        assert!(kept(&bench).is_empty());
+    }
+
+    #[test]
+    fn a_number_taught_in_stays_and_shows_what_lies_on_it() {
+        let _language = crate::language_lock();
+        language_de();
+        let (mut bench, feed) = throttle_bench();
+        tap(&mut bench, "s_jk_al_start");
+        let first = Grip::MongoostThrottle.layout().inputs().next().expect("a control").input;
+        assert_eq!(wanted(&bench), Some(first));
+        feed.press((0x231D, 0x0200), "button7", 0);
+        bench.harness.run_steps(2);
+        assert_eq!(wanted(&bench), Some(first), "a press of another device does not count");
+        while wanted(&bench) != Some("@mt_knopf_rot_druck") {
+            tap(&mut bench, "s_jk_al_ueberspringen");
+        }
+        send(&mut bench, &feed, "button41");
+        assert_ne!(wanted(&bench), Some("@mt_knopf_rot_druck"), "the press leads on");
+        assert!(kept(&bench).is_empty(), "nothing is kept before the player says so");
+        tap(&mut bench, "s_jk_al_fertig");
+        assert_eq!(kept(&bench), Learned::from([("@mt_knopf_rot_druck".to_string(), "button41".to_string())]));
+        assert!(bench.shows("Feuern"));
+        assert!(!further(&mut bench).contains(&"button41".to_string()), "the fire button has its place now");
+        let row = bench
+            .harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter_map(|node| node.accesskit_node().label())
+            .find(|label| label.contains("Feuern"))
+            .expect("the row");
+        assert!(row.contains("41"), "{row}");
+        // A press lights the place that was taught in.
+        send(&mut bench, &feed, "button41");
+        let state = &bench.harness.state().0;
+        let now = bench.harness.ctx.input(|i| i.time);
+        assert!(state.live.is_lit(THROTTLE_ID, "button41", now));
+    }
+
+    #[test]
+    fn cancelling_leaves_what_was_there_and_discarding_asks_first() {
+        let _language = crate::language_lock();
+        language_de();
+        let (mut bench, feed) = throttle_bench();
+        tap(&mut bench, "s_jk_al_start");
+        while wanted(&bench) != Some("@mt_knopf_rot_druck") {
+            tap(&mut bench, "s_jk_al_ueberspringen");
+        }
+        send(&mut bench, &feed, "button41");
+        tap(&mut bench, "s_jk_al_fertig");
+        let before = kept(&bench);
+        assert_eq!(before.len(), 1);
+        tap(&mut bench, "s_jk_al_weiter");
+        while wanted(&bench) != Some("@mt_kipp5_oben") {
+            tap(&mut bench, "s_jk_al_ueberspringen");
+        }
+        send(&mut bench, &feed, "button5");
+        tap(&mut bench, "s_jk_al_abbrechen");
+        assert!(wanted(&bench).is_none());
+        assert_eq!(kept(&bench), before, "the run given up left nothing");
+        assert_eq!(bench.harness.state().0.learned.as_ref().and_then(|all| all.get(THROTTLE_ID)), Some(&before));
+
+        tap(&mut bench, "s_jk_al_verwerfen");
+        assert_eq!(kept(&bench), before, "asked first");
+        tap(&mut bench, "s_jk_al_verwerfen_nein");
+        assert_eq!(kept(&bench), before);
+        tap(&mut bench, "s_jk_al_verwerfen");
+        tap(&mut bench, "s_jk_al_verwerfen_ja");
+        assert!(kept(&bench).is_empty());
+        assert!(further(&mut bench).contains(&"button41".to_string()), "the fire button is a further input again");
+    }
+
+    #[test]
+    fn the_same_button_at_two_places_is_asked_about_on_the_page() {
+        let _language = crate::language_lock();
+        language_de();
+        let (mut bench, feed) = throttle_bench();
+        tap(&mut bench, "s_jk_al_start");
+        while wanted(&bench) != Some("@mt_kipp5_oben") {
+            tap(&mut bench, "s_jk_al_ueberspringen");
+        }
+        send(&mut bench, &feed, "button41");
+        bench.harness.run_steps(12);
+        send(&mut bench, &feed, "button41");
+        assert_eq!(wanted(&bench), Some("@mt_kipp5_unten"));
+        assert!(bench.shows("im Bild orange umrandet"));
+        tap(&mut bench, "s_jk_al_beide");
+        tap(&mut bench, "s_jk_al_fertig");
+        assert_eq!(kept(&bench).values().filter(|input| *input == "button41").count(), 2);
+        assert!(!further(&mut bench).contains(&"button41".to_string()));
+    }
+
+    #[test]
+    fn one_place_is_taught_again_from_its_detail() {
+        let _language = crate::language_lock();
+        language_de();
+        let (mut bench, feed) = throttle_bench();
+        let show_it = |bench: &mut Bench| {
+            let state = &mut bench.harness.state_mut().0;
+            state.chosen = Some((1, "@mt_knopf_rot_druck"));
+            state.reveal = true;
+            bench.harness.run_steps(30);
+        };
+        show_it(&mut bench);
+        tap(&mut bench, "s_jk_al_eine");
+        assert_eq!(wanted(&bench), Some("@mt_knopf_rot_druck"));
+        send(&mut bench, &feed, "button9");
+        assert!(wanted(&bench).is_none(), "one place, then it is kept");
+        assert_eq!(kept(&bench).get("@mt_knopf_rot_druck").map(String::as_str), Some("button9"));
+        show_it(&mut bench);
+        tap(&mut bench, "s_jk_al_neu");
+        send(&mut bench, &feed, "button41");
+        assert_eq!(kept(&bench), Learned::from([("@mt_knopf_rot_druck".to_string(), "button41".to_string())]));
+    }
+
+    #[test]
+    fn without_the_device_nothing_can_be_taught_in() {
+        let _language = crate::language_lock();
+        language_de();
+        let mut bench = Bench::new(1400.0, vec![virpil(1, THROTTLE_NAME, THROTTLE_ID)]);
+        bench.harness.run_steps(3);
+        tap(&mut bench, "s_jk_al_start");
+        assert!(wanted(&bench).is_none());
+    }
+
+    /// Each device that is taught in: without numbers, with a number on every place and while it is taught in with
+    /// the question about a button that is there twice, in a large and a small window, dark and light.
+    #[test]
+    fn the_maps_of_the_devices_that_are_taught_in_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        let _language = crate::language_lock();
+        let devices: [(&str, &str, &str, Grip); 4] = [
+            ("mongoost", THROTTLE_NAME, THROTTLE_ID, Grip::MongoostThrottle),
+            ("x52", "Saitek X52 Flight Control System", "075C06A3-0000-0000-0000-504944564944", Grip::X52),
+            ("x56-stick", "Saitek Pro Flight X-56 Rhino Stick", "22210738-0000-0000-0000-504944564944", Grip::X56Stick),
+            (
+                "x56-schub",
+                "Saitek Pro Flight X-56 Rhino Throttle",
+                "A2210738-0000-0000-0000-504944564944",
+                Grip::X56Throttle,
+            ),
+        ];
+        let names = names();
+        let lost = StickLost::default();
+        for ((language, choice), (device, name, id, grip)) in
+            [("de", Choice::De), ("en", Choice::En)].into_iter().flat_map(|l| devices.map(|d| (l, d)))
+        {
+            versekit_core::language::set_thread_language(choice);
+            let dir =
+                std::env::temp_dir().join(format!("versekit-anlernen-{device}-{}", versekit_core::testdir::run_tag()));
+            std::fs::create_dir_all(&dir).expect("folder");
+            let _clean = tempfile_dir::Dir(dir.clone());
+            let home = dir.to_string_lossy().to_string();
+            let vars = [("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), ("APPDATA", home.as_str())];
+            let paths =
+                Paths::new(versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &vars, &home));
+            let stick = Stick { number: 1, name: name.into(), id: id.into() };
+            let numbers: Learned = grip
+                .layout()
+                .inputs()
+                .enumerate()
+                .map(|(n, control)| (control.input.to_string(), format!("button{}", n + 1)))
+                .collect();
+            let bound: Vec<Binding> = (1..=numbers.len())
+                .map(|n| Binding {
+                    input: format!("button{n}"),
+                    action: if n % 2 == 0 { FIRE } else { QUANTUM }.into(),
+                    section: "spaceship_weapons".into(),
+                    kind: Kind::Joystick,
+                })
+                .collect();
+            let own = vec![("js1".to_string(), bound)];
+            let stored = vec![virpil(1, name, id)];
+            for scheme in dark_and_light() {
+                for (size_name, size) in [("gross", vec2(1700.0, 1900.0)), ("klein", vec2(820.0, 2300.0))] {
+                    for step in ["offen", "fertig", "anlernen", "doppelt"] {
+                        let ctx = egui::Context::default();
+                        crate::install(&ctx);
+                        crate::apply(&ctx, scheme);
+                        let mut state = StickMapState {
+                            live: Live::with_factory(Box::new(|| Some(Box::new(Feed::default())))),
+                            learned: Some(BTreeMap::new()),
+                            ..Default::default()
+                        };
+                        if step == "fertig" {
+                            state.learned = Some(BTreeMap::from([(stick.key(), numbers.clone())]));
+                        }
+                        if step == "anlernen" || step == "doppelt" {
+                            state.teach(&paths, &stick, grip, None);
+                            let session = &mut state.teaching.as_mut().expect("teaching").session;
+                            let mut n = 0;
+                            while session
+                                .wanted()
+                                .is_some_and(|c| !c.input.contains("_kipp") && !c.input.contains("_kleiner"))
+                            {
+                                n += 1;
+                                session.skip();
+                            }
+                            assert!(n > 0, "{device}");
+                            session.back();
+                            session.press("button90", 0, 0);
+                            session.press("rotx", 60_000, 0);
+                            session.tick(1_000);
+                            if step == "doppelt" {
+                                session.press("button90", 0, 9_000);
+                                session.press("rotx", 60_000, 9_000);
+                                session.tick(10_000);
+                            }
+                        }
+                        let image = frame(&ctx, scheme, size, 1.0, |ui| {
+                            let data = Data { names: Some(&names), id: 1, own: &own, stored: &stored, lost: &lost };
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                show(ui, scheme, &mut state, &paths, &data);
+                            });
+                        });
+                        let ground = *image.get_pixel(0, 0);
+                        let differ = image.pixels().filter(|p| p.0[..3] != ground.0[..3]).count();
+                        assert!(differ > 50_000, "{device} {step} {} {size_name}: {differ} pixels", scheme.id);
+                        if let Some(path) =
+                            keep(&image, &format!("{device}-{language}-{step}-{}-{size_name}.png", scheme.id))
+                        {
+                            eprintln!("picture: {}", path.display());
+                        }
+                    }
+                }
+            }
+        }
+        versekit_core::language::set_thread_language(Choice::De);
     }
 
     const SOL_LEFT_ID: &str = "042A044F-0000-0000-0000-504944564944";
@@ -2604,7 +3387,7 @@ mod tests {
         layout
             .groups
             .iter()
-            .find_map(|g| g.controls.iter().find(|c| c.input == input).map(|c| control_name(g, c)))
+            .find_map(|g| g.controls.iter().find(|c| c.input == input).map(|c| control_name(g, c, &Learned::new())))
             .expect("a control")
     }
 
@@ -2715,6 +3498,8 @@ mod tests {
             extras: Vec::new(),
             extra_hits: None,
             unknown: false,
+            learned: Learned::new(),
+            teaching: false,
         }
     }
 
@@ -2753,7 +3538,7 @@ mod tests {
             let board = sol_board(grip, SOL_RIGHT_ID);
             let sheet = grip_sheet(&state, scheme, &board, &names, &lost, grip.layout(), "SOL-R 2".into());
             assert_eq!(sheet.picture.dimensions(), stick_map::SOL_GRIP_PIXELS, "{grip:?}");
-            let (base, rect) = sheet.base.as_ref().expect("the base");
+            let (base, rect) = sheet.more.first().expect("the base");
             assert_eq!(base.dimensions(), stick_map::SOL_BASE_PIXELS);
             assert_eq!(*rect, stick_map::SOL_BASE_PICTURE_RECT);
             assert!(sheet.extent.3 >= rect.3 && sheet.picture_rect.3 < rect.1, "the base lies under the grip");
@@ -2764,7 +3549,7 @@ mod tests {
             };
             let with_base = dark(sheet);
             let mut bare = grip_sheet(&state, scheme, &board, &names, &lost, grip.layout(), String::new());
-            bare.base = None;
+            bare.more.clear();
             let without_base = dark(bare);
             assert!(with_base > 20_000, "{grip:?}: the print shows the stick: {with_base} dark points");
             assert!(without_base + 20_000 < with_base, "{grip:?}: the base adds to the print: {without_base}");
@@ -2772,7 +3557,7 @@ mod tests {
         // The sheet of a grip without a base has none.
         let board = sol_board(Grip::AlphaPrimeRight, "43F43344-0000-0000-0000-504944564944");
         let sheet = grip_sheet(&state, scheme, &board, &names, &lost, Grip::AlphaPrimeRight.layout(), String::new());
-        assert!(sheet.base.is_none());
+        assert!(sheet.more.is_empty());
     }
 
     /// The pictures of the SOL-R 2 stand out on the white sheet of the print and on the dark card of every scheme.
@@ -2991,6 +3776,8 @@ mod tests {
             extras: Vec::new(),
             extra_hits: None,
             unknown: false,
+            learned: Learned::new(),
+            teaching: false,
         };
         let scheme = versekit_core::theme::by_id("original").expect("scheme exists");
         let sheet =
@@ -3143,7 +3930,7 @@ mod tests {
         let devices = controls::view(View::All, &[], names.profile());
         let bound = stick_map::bindings(&devices, names.profile(), 1, None);
         let layout = Grip::AlphaPrimeRight.layout();
-        let hits = |query: &str| search_hits(&names, layout, &bound, query);
+        let hits = |query: &str| search_hits(&names, layout, &bound, &Learned::new(), query);
         assert_eq!(hits("quanten").into_iter().collect::<Vec<_>>(), ["button9"], "by the name of the action");
         assert_eq!(hits("weapon_fire").into_iter().collect::<Vec<_>>(), ["button1"], "by the technical name");
         assert_eq!(hits("9").into_iter().collect::<Vec<_>>(), ["button9"], "a figure is a button");
@@ -3328,6 +4115,8 @@ mod tests {
             extras: Vec::new(),
             extra_hits: None,
             unknown: false,
+            learned: Learned::new(),
+            teaching: false,
         };
         let state = StickMapState::default();
         let scheme = versekit_core::theme::by_id("original").expect("scheme exists");

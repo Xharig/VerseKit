@@ -58,15 +58,35 @@ fn remove_from(container: &mut Map, key: &str, keys: &[String]) {
     }
 }
 
+/// Those of `keys` the state still asks about: they stand in the object or the list under `question`.
+/// An answer to anything else counts for nothing.
+fn asked(container: &Map, question: &str, keys: &[String]) -> Vec<String> {
+    let open = container.iter().find(|(k, _)| k == question).map(|(_, v)| v);
+    keys.iter()
+        .filter(|key| match open {
+            Some(Value::Object(inner)) => inner.iter().any(|(k, _)| k == *key),
+            Some(Value::Array(items)) => items.iter().any(|v| v.as_str() == Some(key.as_str())),
+            _ => false,
+        })
+        .cloned()
+        .collect()
+}
+
 /// Blueprints removed here: also remove them in the Basetool. Only now they
 /// are sent.
 pub fn release_removals(keys: Vec<String>) -> Change {
-    Arc::new(move |state: &mut Map| add_to(state, "pending_removals", &keys))
+    Arc::new(move |state: &mut Map| {
+        let keys = asked(state, "local_removed", &keys);
+        add_to(state, "pending_removals", &keys);
+    })
 }
 
 /// Blueprints removed in the Basetool: put them back anyway.
 pub fn override_conflicts(keys: Vec<String>) -> Change {
-    Arc::new(move |state: &mut Map| add_to(state, "overrides", &keys))
+    Arc::new(move |state: &mut Map| {
+        let keys = asked(state, "conflicts", &keys);
+        add_to(state, "overrides", &keys);
+    })
 }
 
 /// Take blueprints removed here back. Returns the change and the names the
@@ -88,23 +108,35 @@ pub fn keep_removed(state: &Map, keys: &[String]) -> (Change, Vec<String>) {
     (change, names)
 }
 
+/// Where the stock state keeps the amounts `[here, there]` each decision was taken for.
+pub const STOCK_SHOWN: &str = "decisions_shown";
+
 /// Storage amounts that differ: `mine` (this side stays) or `theirs` (the
-/// Basetool's stays).
-pub fn stock_decide(keys: Vec<String>, choice: &str) -> Change {
+/// Basetool's stays). `shown` holds the amounts `[here, there]` under each
+/// identifier as the player saw them: the answer counts for these only.
+pub fn stock_decide(shown: Map, choice: &str) -> Change {
     let choice = choice.to_string();
     Arc::new(move |state: &mut Map| {
         let stock = object_mut(state, "stock");
-        let decisions = object_mut(stock, "decisions");
-        for key in &keys {
-            map_set(decisions, key, Value::str(&choice));
+        for (key, amounts) in &shown {
+            let open = stock.iter().find(|(k, _)| k == "conflicts").and_then(|(_, v)| v.get(key));
+            if open != Some(amounts) {
+                continue;
+            }
+            map_set(object_mut(stock, "decisions"), key, Value::str(&choice));
+            map_set(object_mut(stock, STOCK_SHOWN), key, amounts.clone());
+            remove_from(stock, "conflicts", std::slice::from_ref(key));
         }
-        remove_from(stock, "conflicts", &keys);
     })
 }
 
 /// Ships missing here: also remove them in the Basetool.
 pub fn ships_release(exts: Vec<String>) -> Change {
-    Arc::new(move |state: &mut Map| add_to(object_mut(state, "ships"), "pending_removals", &exts))
+    Arc::new(move |state: &mut Map| {
+        let ships = object_mut(state, "ships");
+        let exts = asked(ships, "local_removed", &exts);
+        add_to(ships, "pending_removals", &exts);
+    })
 }
 
 /// Ships missing here stay in the Basetool: the link goes and nobody asks
@@ -113,6 +145,7 @@ pub fn ships_release(exts: Vec<String>) -> Change {
 pub fn ships_keep(exts: Vec<String>) -> Change {
     Arc::new(move |state: &mut Map| {
         let ships = object_mut(state, "ships");
+        let exts = asked(ships, "local_removed", &exts);
         remove_from(ships, "local_removed", &exts);
         add_to(ships, "kept", &exts);
     })
@@ -120,7 +153,11 @@ pub fn ships_keep(exts: Vec<String>) -> Change {
 
 /// Ships removed in the Basetool: create them again anyway.
 pub fn ships_override(exts: Vec<String>) -> Change {
-    Arc::new(move |state: &mut Map| add_to(object_mut(state, "ships"), "overrides", &exts))
+    Arc::new(move |state: &mut Map| {
+        let ships = object_mut(state, "ships");
+        let exts = asked(ships, "removed_elsewhere", &exts);
+        add_to(ships, "overrides", &exts);
+    })
 }
 
 #[cfg(test)]
@@ -153,16 +190,16 @@ mod tests {
     /// Sorted, without doubles, and the same decision twice changes nothing.
     #[test]
     fn a_release_adds_sorted_and_only_once() {
-        let mut s = state(r#"{"pending_removals": ["b", "a"]}"#);
-        let change = release_removals(keys(&["c", "a", "ä"]));
+        let mut s = state(r#"{"pending_removals": ["b", "a"], "local_removed": {"c": "bt1", "a": "bt2", "ä": "bt3"}}"#);
+        let change = release_removals(keys(&["c", "a", "ä", "not asked"]));
         change(&mut s);
         assert_eq!(texts(&s, &["pending_removals"]), ["a", "b", "c", "ä"]);
         let once = s.clone();
         change(&mut s);
         assert_eq!(s, once, "zweimal angewendet wie einmal");
-        let mut empty = Map::new();
-        override_conflicts(keys(&["x"]))(&mut empty);
-        assert_eq!(texts(&empty, &["overrides"]), ["x"]);
+        let mut asked = state(r#"{"conflicts": {"x": "bt1"}}"#);
+        override_conflicts(keys(&["x", "not asked"]))(&mut asked);
+        assert_eq!(texts(&asked, &["overrides"]), ["x"]);
     }
 
     /// Taking blueprints back: the names come from the last state of the
@@ -187,23 +224,28 @@ mod tests {
     #[test]
     fn a_stock_decision_is_kept_and_closes_the_conflict() {
         let mut s = state(r#"{"stock": {"conflicts": {"a": [1, 2], "b": [3, 4]}, "decisions": {"z": "mine"}}}"#);
-        stock_decide(keys(&["a"]), "theirs")(&mut s);
+        stock_decide(state(r#"{"a": [1, 2], "b": [3, 5], "c": [1, 1]}"#), "theirs")(&mut s);
         let stock = s.iter().find(|(k, _)| k == "stock").map(|(_, v)| v.clone()).unwrap();
         assert_eq!(stock.get("decisions").and_then(|d| d.get("a")).and_then(Value::as_str), Some("theirs"));
         assert_eq!(stock.get("decisions").and_then(|d| d.get("z")).and_then(Value::as_str), Some("mine"));
+        assert_eq!(stock.get(STOCK_SHOWN).and_then(|d| d.get("a")), stock_amounts(1, 2).as_ref());
+        // `b` was shown with another amount and `c` is not asked about.
         let conflicts = stock.get("conflicts").and_then(Value::as_object).unwrap();
         assert_eq!(conflicts.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["b"]);
-        // No stock yet: made on the way.
-        let mut fresh = Map::new();
-        stock_decide(keys(&["a"]), "mine")(&mut fresh);
-        assert!(fresh.iter().any(|(k, _)| k == "stock"));
+        assert_eq!(stock.get("decisions").and_then(Value::as_object).map(Vec::len), Some(2));
+    }
+
+    fn stock_amounts(here: i64, there: i64) -> Option<Value> {
+        Some(Value::Array(vec![Value::int(here), Value::int(there)]))
     }
 
     /// Ships: keeping them leaves the list and is remembered for good, the
     /// other two only add to their lists.
     #[test]
     fn ships_keep_release_and_override() {
-        let mut s = state(r#"{"ships": {"local_removed": {"e1": "s1", "e2": "s2"}, "kept": ["e0"]}}"#);
+        let mut s = state(
+            r#"{"ships": {"local_removed": {"e1": "s1", "e2": "s2"}, "kept": ["e0"], "removed_elsewhere": ["e3"]}}"#,
+        );
         ships_keep(keys(&["e1"]))(&mut s);
         let ships = s.iter().find(|(k, _)| k == "ships").map(|(_, v)| v.clone()).unwrap();
         assert_eq!(ships.get("local_removed").and_then(Value::as_object).map(Vec::len), Some(1));

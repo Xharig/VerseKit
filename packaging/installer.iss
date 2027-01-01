@@ -62,6 +62,11 @@
 #ifndef SourcePdb
   #define SourcePdb "..\target\release\versekit-public.pdb"
 #endif
+; The open-source libraries of the program files with their licence texts (cargo run --release -p versekit-licences --
+; target\licences writes it).
+#ifndef LicenceList
+  #define LicenceList "..\target\licences\LIZENZEN-Bibliotheken.txt"
+#endif
 #ifndef ExtensionDir
   #define ExtensionDir "..\dist\erweiterung"
 #endif
@@ -199,6 +204,12 @@ Source: "{#SourcePdb}"; DestDir: "{app}"; DestName: "versekit.pdb"; Flags: ignor
 Source: "{#SourcePdb}"; DestDir: "{app}"; DestName: "versekit.pdb"; Flags: ignoreversion
 #endif
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+; A real setup cannot be built without the licence texts; a check setup may lack them.
+#ifdef TestRun
+Source: "{#LicenceList}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+#else
+Source: "{#LicenceList}"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 ; The Hangar-Exporter for Firefox (signed by Mozilla) with its licence and the address of its source. The
 ; installer only puts the file there; it installs nothing into a browser.
 Source: "{#ExtensionDir}\*"; DestDir: "{app}\erweiterung"; Flags: ignoreversion

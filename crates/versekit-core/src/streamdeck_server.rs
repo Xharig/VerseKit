@@ -96,6 +96,8 @@ pub struct Server {
     guard: Mutex<Guard>,
     revision: Mutex<(u64, String)>,
     connections: AtomicUsize,
+    /// Milliseconds one request may take to arrive ([`READ_TIMEOUT`]).
+    read_timeout: AtomicU64,
     /// Milliseconds since the start of the server at the last question of the Stream Deck plugin for the state,
     /// plus one; 0 for none.
     contact: AtomicU64,
@@ -124,12 +126,19 @@ impl Server {
             guard: Mutex::new(Guard::default()),
             revision: Mutex::new((0, String::new())),
             connections: AtomicUsize::new(0),
+            read_timeout: AtomicU64::new(READ_TIMEOUT.as_millis() as u64),
             contact: AtomicU64::new(0),
             contact_touch_portal: AtomicU64::new(0),
             started: Instant::now(),
             #[cfg(test)]
             held: Mutex::new(None),
         })
+    }
+
+    /// How long one request may take to arrive, in place of [`READ_TIMEOUT`]; for checks, which wait for the
+    /// request itself however slow the computer is.
+    pub fn set_read_timeout(&self, timeout: Duration) {
+        self.read_timeout.store(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
     }
 
     /// Switches the interface on or off; off, every request is refused before its key is looked at.
@@ -363,9 +372,10 @@ fn since(query: &str) -> Option<u64> {
 
 /// One request on one connection.
 fn handle(mut stream: TcpStream, server: &Server, host: &dyn Host) {
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
-    let deadline = Instant::now() + READ_TIMEOUT;
+    let timeout = Duration::from_millis(server.read_timeout.load(Ordering::SeqCst));
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let deadline = Instant::now() + timeout;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 2048];
     let end = loop {

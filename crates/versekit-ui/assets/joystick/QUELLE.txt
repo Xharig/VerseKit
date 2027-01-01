@@ -15,7 +15,7 @@ sol-r2-griff-l.webp, sol-r2-griff-r.webp, sol-r2-basis.webp   Thrustmaster SOL-R
 Basis (dieselbe Basis für beide Sticks)
 Herkunft: selbst erzeugte Illustration, Form von Thrustmaster, keine Logos. Mit einem Bildgenerator erstellt und vom
 Projekt bereitgestellt, verkleinert auf 640 mal 960 (Griffe) und 960 mal 640 Bildpunkte (Basis), durchsichtiger
-Hintergrund, nur in WebP umgewandelt. Form des Sticks und Marke gehören Thrustmaster; VerseKit hat keine Verbindung
+Hintergrund, nur in WebP umgewandelt. Form des Sticks und Marke gehören Thrustmaster. VerseKit hat keine Verbindung
 zu Thrustmaster und wird von Thrustmaster weder unterstützt noch empfohlen.
 
 t16000m-l.webp, t16000m-r.webp   Thrustmaster T.16000M für die linke und die rechte Hand (das linke Bild ist das
@@ -24,9 +24,19 @@ Stick und Schubhebel, vkb-gladiator.webp   VKB Gladiator NXT EVO für die rechte
 linke Hand (das gespiegelte rechte Bild)
 Herkunft: selbst erzeugte Illustrationen, Form des jeweiligen Geräts, keine Logos. Mit einem Bildgenerator erstellt und
 vom Projekt bereitgestellt, verkleinert auf höchstens 1000 Bildpunkte Breite, durchsichtiger Hintergrund, nur in WebP
-umgewandelt. Form der Geräte und Marken gehören Thrustmaster und VKB; VerseKit hat keine Verbindung zu den Herstellern
+umgewandelt. Form der Geräte und Marken gehören Thrustmaster und VKB. VerseKit hat keine Verbindung zu den Herstellern
 und wird von ihnen weder unterstützt noch empfohlen. Die Nummern der Thrustmaster-Geräte stehen im Handbuch des
-Herstellers, die der Gladiator-Werkseinstellung in der Joystick-Karte eines Spielers; von keinem Besitzer bestätigt.
+Herstellers, die der Gladiator-Werkseinstellung in der Joystick-Karte eines Spielers. Von keinem Besitzer bestätigt.
+
+mongoost-schub.webp, mongoost-finger.webp   Virpil MongoosT-50CM3 Throttle, ganzes Gerät und Fingerseite der Griffe,
+x52-schub.webp, x52-schub-finger.webp, x52-stick.webp   Logitech X52 (auch Saitek), Schubhebel, seine Fingerseite und
+Stick, x56-stick.webp, x56-schub.webp   Logitech X56 (auch Saitek X-56 Rhino), Stick und Schubhebel
+Herkunft: selbst erzeugte Illustrationen, Form des jeweiligen Geräts, keine Logos. Mit einem Bildgenerator erstellt und
+vom Projekt bereitgestellt, verkleinert auf höchstens 900 Bildpunkte Breite, die drei Bilder der Fingerseiten und des X52-Sticks
+auch auf ihren Inhalt zugeschnitten, durchsichtiger Hintergrund, in WebP umgewandelt. Auf dem Bild x56-schub.webp ist ein Buchstabe auf einer Taste geglättet. Form der Geräte und Marken gehören
+Virpil und Logitech. VerseKit hat keine Verbindung zu den Herstellern und wird von ihnen weder unterstützt noch
+empfohlen. Für diese Geräte nennt VerseKit keine Nummern: Der Spieler lernt sie an. Die Lage der Anschlusspunkte steht
+in crates/versekit-core/src/stick_map/learned.rs.
 
 Form des Griffs und der Pedale und Marke gehören Virpil (VIRPIL Controls). VerseKit hat keine Verbindung zu
 Virpil und wird von Virpil weder unterstützt noch empfohlen.

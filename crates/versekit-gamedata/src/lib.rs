@@ -26,6 +26,7 @@
 
 pub mod cart_data;
 mod catalog;
+mod catalog_v3;
 pub mod commodity_names;
 pub mod contract_enemies;
 mod contract_facts;
@@ -37,6 +38,7 @@ pub mod corrections;
 pub mod craft_book;
 pub mod cross_check;
 pub mod description_stats;
+pub mod emotes;
 mod error;
 pub mod farm;
 mod fields;
@@ -46,13 +48,16 @@ mod item_values;
 pub mod list;
 mod localization;
 mod location_targets;
+pub mod makers;
 pub mod mineables;
+mod mining_stats;
 pub mod name_needs;
 pub mod place_names;
 pub mod places;
 pub mod product_table;
 pub mod quality;
 pub mod quality_goods;
+pub mod query_generation;
 #[cfg(test)]
 mod real_names;
 mod recipes;
@@ -62,11 +67,14 @@ pub mod scmdb;
 pub mod scmdb_catalog;
 pub mod ship_slots;
 pub mod ship_values;
+pub mod slot_check;
 mod sources;
 pub mod stand_read;
 mod starters;
 pub mod storage_places;
 mod tech_values;
+#[cfg(test)]
+mod test_needs;
 pub mod texts_watch;
 pub mod value_source;
 pub mod values;
@@ -102,6 +110,9 @@ const MAX_ENTRY_LEN: u64 = 2 << 30;
 #[derive(Debug)]
 pub struct GameData {
     archive: Arc<Archive>,
+    /// The results of one side-by-side reading of the queries ([`GameData::prepare`]); the readers of the contracts,
+    /// the places, the reputation and the slots take theirs from here, else read on their own.
+    generation: std::sync::OnceLock<query_generation::Generation>,
 }
 
 /// The archive open right now, by its file, size and time of change: readings that run at the same time (the
@@ -181,7 +192,82 @@ impl GameData {
         if path.is_file() {
             versekit_core::archive_lock::wait_with(closed, poll);
         }
-        Ok(Self { archive: shared_archive(&path)? })
+        Ok(Self { archive: shared_archive(&path)?, generation: std::sync::OnceLock::new() })
+    }
+
+    /// Reads the parts `wanted` of the queries side by side from one session ([`query_generation`]) and keeps them
+    /// for the readers of this game data, all of them or none: [`GameData::contract_catalog`],
+    /// [`GameData::location_catalog`], [`GameData::contract_reputation`], [`GameData::rank_thresholds`] and the
+    /// slots then take theirs from there. Game data that keep a reading already keep that one.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the reading ([`Error::Cancelled`], [`Error::ArchiveChanged`], [`Error::Encrypted`],
+    /// [`Error::Contracts`], [`Error::Reputation`], [`Error::Slots`]); nothing is kept then, and each reader reads on
+    /// its own.
+    pub fn prepare(
+        &self,
+        wanted: query_generation::Wanted,
+        cancel: Option<&p4kx_extraction::CancelToken>,
+    ) -> Result<&query_generation::Generation, Error> {
+        if let Some(kept) = self.generation.get() {
+            return Ok(kept);
+        }
+        let read = query_generation::read(self, wanted, cancel)?;
+        Ok(self.generation.get_or_init(|| read))
+    }
+
+    /// [`GameData::prepare`] for a reading that goes on without it: a reading that fails is noted under `label`, and
+    /// each reader then reads on its own, as before the side-by-side reading. Only a cancellation and a change of the
+    /// archive stop the reading.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] and [`Error::ArchiveChanged`].
+    pub fn prepare_or_note(
+        &self,
+        wanted: query_generation::Wanted,
+        cancel: Option<&p4kx_extraction::CancelToken>,
+        label: &str,
+    ) -> Result<(), Error> {
+        match self.prepare(wanted, cancel) {
+            Ok(_) => Ok(()),
+            Err(error @ (Error::Cancelled | Error::ArchiveChanged)) => Err(error),
+            Err(error) => {
+                versekit_core::errors::note(label, &versekit_core::errors::chain_text(&error));
+                Ok(())
+            }
+        }
+    }
+
+    /// The catalog of the slots (ships, items, loadouts, manufacturers) read one owner at a time on this thread, as
+    /// before the side-by-side reading: only to compare the two.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encrypted`] for an encrypted DataForge, [`Error::Slots`] when p4kx cannot read a dataset.
+    pub fn slot_catalog_one_at_a_time(&self) -> Result<serde_json::Value, Error> {
+        let session = self.query_session().map_err(|error| match error {
+            Error::Contracts { source } => Error::Slots { source },
+            other => other,
+        })?;
+        let parsed = session.parsed(None).map_err(|source| Error::Slots { source: Box::new(source) })?;
+        catalog_v3::slot_catalog(&parsed, self.archive.build()).map_err(|source| Error::Slots { source })
+    }
+
+    /// The catalog of the slots read side by side ([`query_generation::Wanted::SLOTS`]): only to compare it with
+    /// [`GameData::slot_catalog_one_at_a_time`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`GameData::prepare`].
+    pub fn slot_catalog_side_by_side(&self) -> Result<serde_json::Value, Error> {
+        Ok(query_generation::read(self, query_generation::Wanted::SLOTS, None)?.take_slots().unwrap_or_default())
+    }
+
+    /// The reading [`GameData::prepare`] keeps, if any.
+    fn prepared(&self) -> Option<&query_generation::Generation> {
+        self.generation.get()
     }
 
     /// Opens the `Data.p4k` `versekit_core::paths` finds: the file given from
@@ -370,24 +456,71 @@ impl GameData {
         facts_of(&self.contract_catalog()?, &self.location_catalog()?)
     }
 
-    /// The Basetool catalog of p4kx for the contract generators of the
-    /// archive, as JSON, e.g. to keep it for tests.
+    /// The contracts of the archive (the compact contract summaries of p4kx) as a catalog of
+    /// format 2 in JSON (`catalog_v3::contract_summary_catalog`), e.g. to keep it for tests.
     ///
     /// # Errors
     ///
     /// The errors of [`GameData::contract_facts`].
     pub fn contract_catalog(&self) -> Result<Vec<u8>, Error> {
-        self.catalog_of(contract_facts::CONTRACT_GENERATORS)
+        if let Some(kept) = self.prepared().and_then(|read| read.contracts.clone()) {
+            return Ok(kept);
+        }
+        let failed = |source: Box<dyn std::error::Error + Send + Sync>| Error::Contracts { source };
+        // The selective reading reports no progress: the build that asks is told only when it begins and ends.
+        let report = versekit_core::build_progress::reporter();
+        report.reading_begins();
+        let read = self.query_session().and_then(|session| {
+            session
+                .parsed(None)
+                .map_err(|source| failed(Box::new(source)))?
+                .with_contract_summaries_and_ship_spawns(
+                    p4kx_export::catalog_queries::CatalogRecordSelection::All,
+                    None,
+                    |view| catalog_v3::contract_summary_catalog(&view),
+                )
+                .map_err(|source| failed(Box::new(source)))?
+                .map_err(|source| failed(Box::new(source)))
+        });
+        report.reading_ends();
+        read
     }
 
-    /// The Basetool catalog of p4kx for the location templates of the archive (the places the location queries of
-    /// the contracts search), as JSON, e.g. to keep it for tests.
+    /// The contracts of the archive as the full contract query of p4kx gives them, as a catalog of format 2 in JSON
+    /// (`catalog_v3::contract_catalog`): only to compare it with [`GameData::contract_catalog`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`GameData::contract_facts`].
+    pub fn full_contract_catalog(&self) -> Result<Vec<u8>, Error> {
+        let failed = |source: Box<dyn std::error::Error + Send + Sync>| Error::Contracts { source };
+        self.query_session()?
+            .with_contracts(p4kx_export::catalog_queries::CatalogRecordSelection::All, None, |snapshot| {
+                catalog_v3::contract_catalog(&snapshot)
+            })
+            .map_err(|source| failed(Box::new(source)))?
+            .map_err(|source| failed(Box::new(source)))
+    }
+
+    /// The mission location templates of the archive (the places the location queries of the contracts search, the
+    /// template query of p4kx) as a catalog of format 2 in JSON (`catalog_v3::location_catalog`).
     ///
     /// # Errors
     ///
     /// The errors of [`GameData::contract_facts`].
     pub fn location_catalog(&self) -> Result<Vec<u8>, Error> {
-        self.catalog_of(contract_facts::LOCATION_TEMPLATES)
+        if let Some(kept) = self.prepared().and_then(|read| read.locations.clone()) {
+            return Ok(kept);
+        }
+        let failed = |source: Box<dyn std::error::Error + Send + Sync>| Error::Contracts { source };
+        self.query_session()?
+            .with_mission_location_templates(
+                p4kx_export::catalog_queries::CatalogRecordSelection::All,
+                None,
+                |snapshot| catalog_v3::location_catalog(&snapshot),
+            )
+            .map_err(|source| failed(Box::new(source)))?
+            .map_err(|source| failed(Box::new(source)))
     }
 
     /// From which reputation each rank begins: text key of the rank's name → threshold (see
@@ -402,16 +535,86 @@ impl GameData {
         &self,
         contracts: &[u8],
     ) -> Result<Vec<(String, versekit_core::injection::ranks::Threshold)>, Error> {
-        let catalog = self.catalog_of(reputation_ranks::REPUTATION_RECORDS).map_err(|error| match error {
-            Error::Contracts { source } => Error::Reputation { source },
-            other => other,
-        })?;
+        let catalog = match self.prepared().and_then(|read| read.ranks.clone()) {
+            Some(kept) => kept,
+            None => self.reputation_query(p4kx_export::catalog_queries::ReputationSelection::ranks(), |snapshot| {
+                catalog_v3::reputation_catalog(&snapshot)
+            })?,
+        };
         let failed = |source: serde_json::Error| Error::Reputation { source: Box::new(source) };
         let used = contract_reputation::used_scales(
             &serde_json::from_slice(contracts).map_err(failed)?,
             &serde_json::from_slice(&catalog).map_err(failed)?,
         );
         reputation_ranks::thresholds(&catalog, &used).map_err(failed)
+    }
+
+    /// The selective reading of p4kx for the archive, with English texts.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encrypted`] when the DataForge is encrypted, [`Error::Contracts`] when p4kx cannot read it.
+    fn query_session(&self) -> Result<p4kx_export::catalog_queries::CatalogQuerySession<'_>, Error> {
+        self.query_session_with(None)
+    }
+
+    /// [`GameData::query_session`] that stops when `cancel` is cancelled.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`GameData::query_session`].
+    fn query_session_with(
+        &self,
+        cancel: Option<&p4kx_extraction::CancelToken>,
+    ) -> Result<p4kx_export::catalog_queries::CatalogQuerySession<'_>, Error> {
+        if let Some(entry) = DATAFORGE_ENTRIES.iter().find_map(|path| self.find_entry(path))
+            && entry.is_encrypted()
+        {
+            return Err(Error::Encrypted { entry: entry.path().to_string() });
+        }
+        p4kx_export::catalog_queries::CatalogQuerySession::open(
+            &self.archive,
+            p4kx_export::catalog_queries::CatalogLanguageSelection::Selected(&[p4kx_localization::Language::English]),
+            cancel,
+        )
+        .map_err(|source| Error::Contracts { source: Box::new(source) })
+    }
+
+    /// The reputation definitions `selection` asks for, handed to `read`, which turns them into a catalog of format 2.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encrypted`] for an encrypted DataForge, [`Error::Reputation`] when p4kx cannot read the definitions or
+    /// `read` fails.
+    fn reputation_query(
+        &self,
+        selection: p4kx_export::catalog_queries::ReputationSelection,
+        read: impl FnOnce(p4kx_export::catalog_queries::ReputationSnapshot<'_>) -> Result<Vec<u8>, serde_json::Error>,
+    ) -> Result<Vec<u8>, Error> {
+        let session = self.query_session().map_err(|error| match error {
+            Error::Contracts { source } => Error::Reputation { source },
+            other => other,
+        })?;
+        session
+            .with_reputation(selection, None, read)
+            .map_err(|source| Error::Reputation { source: Box::new(source) })?
+            .map_err(|source| Error::Reputation { source: Box::new(source) })
+    }
+
+    /// The reputation definitions as the readers of [`contract_reputation`] take them: the faction reputations, the
+    /// scopes and the standings in one catalog of format 2.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encrypted`] when the DataForge is encrypted, [`Error::Reputation`] when p4kx cannot read the
+    /// definitions.
+    pub fn reputation_catalog(&self) -> Result<Vec<u8>, Error> {
+        match self.prepared().and_then(|read| read.reputation.clone()) {
+            Some(kept) => Ok(kept),
+            None => self.reputation_query(p4kx_export::catalog_queries::ReputationSelection::all(), |snapshot| {
+                catalog_v3::reputation_catalog(&snapshot)
+            }),
+        }
     }
 
     /// Whom each contract credits reputation and the terms of each, in the form of `auftraege` and `angaben` in
@@ -435,18 +638,11 @@ impl GameData {
         corrections: &[corrections::Correction],
         amounts: &contract_reputation::Amounts,
     ) -> Result<contract_reputation::Contracts, Error> {
-        let catalog = |filter: &str| {
-            self.catalog_of(filter).map_err(|error| match error {
-                Error::Contracts { source } => Error::Reputation { source },
-                other => other,
-            })
-        };
-        let factions = catalog(contract_reputation::FACTION_RECORDS)?;
-        let reputation = catalog(reputation_ranks::REPUTATION_RECORDS)?;
+        let reputation = self.reputation_catalog()?;
         let build = self.scmdb_build().unwrap_or_default();
         let failed = |source: serde_json::Error| Error::Reputation { source: Box::new(source) };
         let mut read =
-            contract_reputation::from_catalogs(contracts, keys, &factions, &reputation, corrections, &build, amounts)
+            contract_reputation::from_catalogs(contracts, keys, &reputation, &reputation, corrections, &build, amounts)
                 .map_err(failed)?;
         let entries: serde_json::Value = serde_json::from_slice(contracts).map_err(failed)?;
         read.regions = contract_reputation::regions(&entries, keys, offered);
@@ -560,23 +756,29 @@ impl GameData {
         let mut catalogs = ship_slots::Catalogs::default();
         catalogs.paints = ship_slots::PaintFacts::read(&forge);
         catalogs.values = ship_values::ShipValues::read(&forge);
+        // The values of the mining equipment, which the catalog rows of the items of p4kx 0.5 do not carry.
+        catalogs.pending_stats = mining_stats::read(&forge);
         Ok(catalogs)
     }
 
-    /// Adds the catalogs p4kx builds of the archive for each of [`ship_slots::FILTERS`].
+    /// Adds the ships, items, loadouts and manufacturers from the equipment queries of one session, as one catalog,
+    /// and then the values of the mining equipment [`GameData::slot_facts`] read. The catalog is the one of the
+    /// reading [`GameData::prepare`] keeps, else one read side by side for this call alone
+    /// ([`query_generation::Wanted::SLOTS`]).
     fn add_slot_catalogs(&self, catalogs: &mut ship_slots::Catalogs) -> Result<(), Error> {
-        for text in ship_slots::FILTERS {
-            let filter = p4kx_export::Filter::new(text);
-            let options = p4kx_export::CatalogOptions {
-                filter: Some(&filter),
-                ..p4kx_export::CatalogOptions::new(std::time::SystemTime::UNIX_EPOCH)
-            };
-            let built = p4kx_export::build_catalog(&self.archive, &options)
-                .map_err(|source| Error::Slots { source: Box::new(source) })?;
-            let catalog: serde_json::Value = serde_json::from_slice(&built.into_parts().0)
-                .map_err(|source| Error::Slots { source: Box::new(source) })?;
-            catalogs.add(&catalog);
-        }
+        let catalog = match self.prepared().and_then(query_generation::Generation::take_slots) {
+            Some(kept) => kept,
+            None => query_generation::read(self, query_generation::Wanted::SLOTS, None)
+                .map_err(|error| match error {
+                    Error::Contracts { source } => Error::Slots { source },
+                    other => other,
+                })?
+                .take_slots()
+                .unwrap_or_default(),
+        };
+        catalogs.add(&catalog);
+        let stats = std::mem::take(&mut catalogs.pending_stats);
+        catalogs.set_stats(&stats);
         Ok(())
     }
 
@@ -819,6 +1021,15 @@ fn same_entry_path(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{channel_of, localization_folder, same_entry_path, scmdb_build};
+
+    #[test]
+    fn a_channel_folder_and_its_archive_name_the_same_file() {
+        let folder = std::env::temp_dir();
+        assert_eq!(crate::test_needs::archive_in(folder.clone()), folder.join("Data.p4k"));
+        let file = folder.join("Data.p4k");
+        assert_eq!(crate::test_needs::archive_in(file.clone()), file);
+        assert_eq!(crate::test_needs::var("VERSEKIT_NEVER_SET"), None);
+    }
 
     #[test]
     fn the_channel_is_read_from_the_end_of_the_folder_name() {

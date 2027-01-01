@@ -499,7 +499,8 @@ mod tests {
         assert_eq!(unended(&data), [open("Hunt", "2026-10-01T10:00:05")]);
 
         // With an overlay: what it wrote, here a title that runs twice and one the contract log does not hold yet.
-        let open_of = |title: &str, count| live_contracts::Open { title: title.into(), count, bounty: false };
+        let open_of =
+            |title: &str, count| live_contracts::Open { title: title.into(), contract: None, count, bounty: false };
         live_contracts::save_open(&paths, &[open_of("Hunt <EM4>[BP]</EM4>", 2), open_of("New", 1)]);
         data.set_overlay_runs(|| true);
         assert!(data.follow_open(None));

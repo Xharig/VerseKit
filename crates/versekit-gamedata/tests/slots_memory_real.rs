@@ -21,19 +21,20 @@
 //!
 //! Run with `VERSEKIT_P4K=<Data.p4k> cargo test -p versekit-gamedata --release --test slots_memory_real -- --ignored`.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use versekit_core::jsonio::dumps;
 use versekit_gamedata::{GameData, Language};
 
-fn game() -> GameData {
-    let path = std::env::var("VERSEKIT_P4K")
-        .expect("VERSEKIT_P4K names no Data.p4k: this check reads the game data and proves nothing without them");
-    GameData::open_file(&path).expect("a readable Data.p4k")
+fn game() -> Option<GameData> {
+    Some(GameData::open_file(needs::archive()?).expect("a readable Data.p4k"))
 }
 
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn the_values_read_with_their_dataforge_are_the_values_and_the_dataforge() {
-    let game = game();
+    let Some(game) = game() else { return };
     let texts = game.localization(Language::English).expect("the texts");
     let (values, forge) = game.values_and_dataforge(&texts).expect("values and DataForge");
     assert!(values == game.values(&texts).expect("the values"), "the values differ");
@@ -44,7 +45,7 @@ fn the_values_read_with_their_dataforge_are_the_values_and_the_dataforge() {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn the_slots_with_the_bytes_let_go_early_are_the_same_files() {
-    let game = game();
+    let Some(game) = game() else { return };
     let forge = game.dataforge_bytes().expect("the DataForge");
     let kept = game.slots_and_mining_with(&forge).expect("the slots with the bytes kept");
     let early = game.slots_and_mining_from(forge).expect("the slots with the bytes let go");

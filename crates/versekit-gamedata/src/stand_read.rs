@@ -45,7 +45,7 @@ use crate::{GameData, Language, corrections, list, tech_values};
 
 /// The version of what [`read_stand`] reads; a new one when a list is added or read another way, so that the
 /// comparison of two stands knows the readers differ.
-pub const READER: &str = "archiv-9";
+pub const READER: &str = "archiv-10";
 
 /// Whether the builds of the catalog make stands. Not in the checks of this crate, which build catalogs of invented
 /// archives all the time.
@@ -308,6 +308,9 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
     let channel = crate::channel_of(folder.file_name()?.to_str()?)?.to_ascii_uppercase();
     let mut stand = Stand::new(&channel, &build, date, READER);
     stand.archive_stamp = jsonio::dumps(&list::file_stamp(game.archive_path()), None, true);
+    // Every query of p4kx side by side from one session: the readers below take theirs from there. An archive that
+    // changed meanwhile makes no stand.
+    game.prepare_or_note(crate::query_generation::Wanted::ALL, None, "stand_read.queries").ok()?;
     let mut failed = 0_i64;
     let mut add = |area: &str, root: &Value| stands::add_areas(cache(area), root, &mut stand.areas);
 

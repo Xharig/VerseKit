@@ -36,6 +36,7 @@
 //! it shows. Every change reads the file anew and writes it at once ([`update`]).
 
 pub mod format;
+pub mod markdown;
 pub mod table;
 
 use std::sync::Mutex;

@@ -20,9 +20,15 @@
 //! the player changes them or adds own ones.
 //!
 //! Saved as one setting, `telemetrie_presets`: a list of `{"art", "name", "werte", "overlay"}`, where `werte` holds
-//! catalogue keys, a size after a colon where it is not the small one (`"tempo:breit"`).
+//! catalogue keys, a size after a colon where it is not the small one (`"tempo:breit"`). Tiles that appear only
+//! when needed stand under `wann` (`{"radarhoehe": "sinken"}`).
 
-use super::catalog::{self, CATALOG, Entry};
+use std::time::Instant;
+
+use super::State;
+use super::catalog::{self, CATALOG, Entry, Landing, Reading};
+use super::look::{self, Tone};
+use super::warnings::Limits;
 use crate::jsonio::Value;
 use crate::language;
 use crate::paths::Paths;
@@ -139,24 +145,106 @@ impl Kind {
     }
 }
 
+/// When the tile of a value appears on the dashboard and in the overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    #[default]
+    Always,
+    /// Only while the value itself warns ([`warns`]).
+    Warning,
+    /// Only while the ship comes down ([`sinking`]).
+    Sinking,
+}
+
+impl When {
+    pub const ALL: [When; 3] = [When::Always, When::Warning, When::Sinking];
+
+    pub fn saved(self) -> &'static str {
+        match self {
+            When::Always => "immer",
+            When::Warning => "warnung",
+            When::Sinking => "sinken",
+        }
+    }
+
+    pub fn of(saved: &str) -> Option<When> {
+        When::ALL.into_iter().find(|when| when.saved() == saved)
+    }
+
+    /// The text key of the name of the choice.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            When::Always => "tm_wann_immer",
+            When::Warning => "tm_wann_warnung",
+            When::Sinking => "tm_wann_sinken",
+        }
+    }
+
+    /// The choices a value offers: a warning only where the value can warn at all.
+    pub fn choices(entry: &Entry) -> impl Iterator<Item = When> {
+        let can_warn = entry.is_lamp()
+            || entry.key == "warn_tafel"
+            || entry.key == "landehilfe"
+            || look::threshold_of(entry.key, &Limits::default()).is_some();
+        When::ALL.into_iter().filter(move |when| *when != When::Warning || can_warn)
+    }
+}
+
+/// Whether `reading` warns: a lamp that is lit, a supply or the landing aid in another colour than the usual one.
+pub fn warns(entry: &Entry, reading: &Reading, limits: &Limits) -> bool {
+    if entry.key == "warn_tafel"
+        && let Reading::Text(codes) = reading
+    {
+        return catalog::lamp_states(codes).into_iter().any(catalog::lamp_is_lit);
+    }
+    if entry.is_lamp() {
+        return catalog::lamp_is_lit(catalog::lamp_state(Some(reading)));
+    }
+    look::gauge(entry, reading, limits)
+        .is_some_and(|gauge| matches!(gauge.tone(), Tone::Yellow | Tone::Orange | Tone::Red))
+}
+
+/// Whether the ship comes down at `now`: in flight, faster downwards than [`Landing::SINKS`].
+pub fn sinking(state: &State, now: Instant) -> bool {
+    !matches!(state.read_key("gelandet", now), Some(Reading::Flag(true)))
+        && state.read_key("steigrate", now).and_then(|r| r.number()).is_some_and(|v| -v >= Landing::SINKS)
+}
+
+/// Whether the tile of `tile` stands while the game sends `state`: the one rule of the dashboard page and of the
+/// overlay. `hide_empty` leaves out a value the game does not send.
+pub fn stands(tile: &Tile, state: &State, now: Instant, limits: &Limits, hide_empty: bool) -> bool {
+    let Some(entry) = tile.entry() else { return false };
+    let reading = state.read(entry, now);
+    if hide_empty && reading.is_none() {
+        return false;
+    }
+    match tile.when {
+        When::Always => true,
+        When::Warning => reading.is_some_and(|reading| warns(entry, &reading, limits)),
+        When::Sinking => sinking(state, now),
+    }
+}
+
 /// One value on a preset, with the size of its tile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
     pub key: String,
     /// Cells of the board across and down, each within [`CELLS`].
     pub cells: (u8, u8),
+    /// When the tile appears; saved beside the values, so that an earlier version still reads the preset.
+    pub when: When,
 }
 
 impl Tile {
     pub fn new(key: &str) -> Tile {
-        Tile { key: key.to_string(), cells: SIZES[0].1 }
+        Tile { key: key.to_string(), cells: SIZES[0].1, when: When::Always }
     }
 
     pub fn entry(&self) -> Option<&'static Entry> {
         catalog::entry(&self.key)
     }
 
-    fn saved(&self) -> String {
+    pub(super) fn saved(&self) -> String {
         match SIZES.iter().position(|(_, cells)| *cells == self.cells) {
             Some(0) => self.key.clone(),
             Some(at) => format!("{}:{}", self.key, SIZES[at].0),
@@ -164,7 +252,7 @@ impl Tile {
         }
     }
 
-    fn of(saved: &str) -> Option<Tile> {
+    pub(super) fn of(saved: &str) -> Option<Tile> {
         let (key, size) = saved.split_once(':').unwrap_or((saved, SIZES[0].0));
         let entry = catalog::entry(key)?;
         let named = SIZES.iter().find(|(name, _)| *name == size).map(|(_, cells)| *cells);
@@ -172,7 +260,8 @@ impl Tile {
             let cell = |n: &str| n.parse::<u8>().ok().filter(|n| CELLS.contains(n));
             Some((cell(across)?, cell(down)?))
         });
-        Some(Tile { key: entry.key.to_string(), cells: named.or(counted).unwrap_or(SIZES[0].1) })
+        let cells = named.or(counted).unwrap_or(SIZES[0].1);
+        Some(Tile { key: entry.key.to_string(), cells, when: When::Always })
     }
 }
 
@@ -241,12 +330,22 @@ impl Preset {
     }
 
     fn to_value(&self) -> Value {
-        Value::Object(vec![
+        let when: Vec<(String, Value)> = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.when != When::Always)
+            .map(|tile| (tile.key.clone(), Value::str(tile.when.saved())))
+            .collect();
+        let mut value = vec![
             ("art".into(), Value::str(self.kind.saved())),
             ("name".into(), Value::str(self.name.clone())),
             ("werte".into(), Value::Array(self.tiles.iter().map(|t| Value::str(t.saved())).collect())),
             ("overlay".into(), Value::Bool(self.overlay)),
-        ])
+        ];
+        if !when.is_empty() {
+            value.push(("wann".into(), Value::Object(when)));
+        }
+        Value::Object(value)
     }
 
     fn of(value: &Value) -> Option<Preset> {
@@ -259,6 +358,10 @@ impl Preset {
                     tiles.push(tile);
                 }
             }
+        }
+        for tile in &mut tiles {
+            let saved = value.get("wann").and_then(|all| all.get(&tile.key)).and_then(Value::as_str);
+            tile.when = saved.and_then(When::of).unwrap_or_default();
         }
         let overlay = !matches!(value.get("overlay"), Some(Value::Bool(false)));
         let preset = Preset { kind, name, tiles, overlay };
@@ -343,6 +446,16 @@ impl Board {
             return None;
         }
         self.presets.push(Preset { kind: Kind::Own, name: name.to_string(), tiles: Vec::new(), overlay: true });
+        Some(self.presets.len() - 1)
+    }
+
+    /// Adds a preset read from a file, always as a new own one; its place, `None` at [`MOST`].
+    pub fn add(&mut self, mut preset: Preset) -> Option<usize> {
+        if self.presets.len() >= MOST {
+            return None;
+        }
+        preset.kind = Kind::Own;
+        self.presets.push(preset);
         Some(self.presets.len() - 1)
     }
 

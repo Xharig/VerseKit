@@ -145,7 +145,8 @@ pub const ADDED: [&str; 6] = [
     "Star Citizen Handle Query (Kuehlwagen)",
 ];
 /// People that version 5 names and version 4.12 does not: their ideas or the faults they found came with 5.0.
-pub const ADDED_PEOPLE: [&str; 11] = [
+pub const ADDED_PEOPLE: [&str; 12] = [
+    "HoboKit (Hobo Security)",
     "Katschaeng",
     "pinhead92",
     "DarthUrmel",
@@ -181,7 +182,7 @@ const fn person(
 }
 
 /// Everyone named on the page, in the order of the page.
-pub const PEOPLE: [Person; 61] = [
+pub const PEOPLE: [Person; 62] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
     person(
@@ -190,7 +191,7 @@ pub const PEOPLE: [Person; 61] = [
         &["s_dkv_morkhan_idee"],
         &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2", "s_dkv_morkhan_bugs3"],
     ),
-    person("Horthy", "KRT", &["s_dkv_horthy_idee"], &["s_dkv_horthy_bugs", "s_dkv_horthy_bugs2"]),
+    person("Horthy", "KRT", &["s_dkv_horthy_idee", "s_dkv_horthy_idee2"], &["s_dkv_horthy_bugs", "s_dkv_horthy_bugs2"]),
     person(
         "Bushwick4711",
         "KRT",
@@ -328,6 +329,7 @@ pub const PEOPLE: [Person; 61] = [
     person("IndelibleSix", "", &[], &["s_dkv_indeliblesix_bugs"]),
     person("Serima-Elplaga", "", &[], &["s_dkv_serima_bugs", "s_dkv_serima_bugs2", "s_dkv_serima_bugs3"]),
     person("Rhinopias", "", &[], &["s_dkv_rhinopias_bugs"]),
+    person("HoboKit (Hobo Security)", "", &["s_dkv_hobokit_idee"], &[]),
 ];
 
 /// The notice for the trademark and fan content, as the fan kit asks: its

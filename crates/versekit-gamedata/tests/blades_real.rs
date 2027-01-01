@@ -24,6 +24,9 @@
 //! `VERSEKIT_CHANNEL_FOLDER` the game folder comes from `GameData::open_installed`; with it, that channel folder is
 //! read.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::BTreeSet;
 
 use versekit_core::erkul_slots::{ErkulParts, Part, SlotInfo, hardpoints};
@@ -31,11 +34,8 @@ use versekit_core::jsonio::{Map, Value};
 use versekit_core::ships::{ErkulShips, ShipId};
 use versekit_gamedata::{GameData, ship_slots};
 
-fn open() -> GameData {
-    match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    }
+fn open() -> Option<GameData> {
+    Some(GameData::open(needs::game_folder()?).unwrap())
 }
 
 fn field<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
@@ -54,11 +54,38 @@ fn blades<'p>(ships: &ErkulShips, parts: &'p ErkulParts, name: &str, class: &str
     Some((slot, offered))
 }
 
+/// The battery ports right on the ships that carry no part, kind or size in the game data are fixed slots; the ones
+/// that name a kind and size (the Paladin's) and the ones in the radars stay choosable.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_battery_port_of_a_ship_is_fixed_and_the_one_of_a_radar_is_not() {
+    let Some(game) = open() else { return };
+    let (ships_value, _) = game.ship_slots().expect("the slots");
+    let text = versekit_core::jsonio::dumps(&ships_value, None, false);
+    let file: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let (mut on_ship, mut below, mut wrong) = (0, 0, Vec::new());
+    for (ship, entry) in file["schiffe"].as_object().expect("ships") {
+        for slot in entry["slots"].as_array().into_iter().flatten().filter(|s| s["art"] == "Battery") {
+            let path = slot["pfad"].as_str().unwrap_or_default();
+            let fixed = slot["fest"] == true;
+            let top = !path.contains('/');
+            on_ship += usize::from(top);
+            below += usize::from(!top);
+            let bare = slot["groesse"].is_null() && slot.get("passt").is_none() && slot.get("werk").is_none();
+            if fixed != (top && bare) {
+                wrong.push(format!("{ship}: {slot}"));
+            }
+        }
+    }
+    println!("{on_ship} battery ports on ships, {below} below a part");
+    assert!(on_ship > 0 && below > 0 && wrong.is_empty(), "{on_ship}/{below}: {wrong:?}");
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn the_blade_slot_of_every_ship_offers_only_the_blades_of_that_ship() {
     versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-    let game = open();
+    let Some(game) = open() else { return };
     println!("archive: {} ({:?})", game.archive_path().display(), game.scmdb_build());
     let (ships_value, parts_value) = game.ship_slots().expect("the slots");
     let dir = std::env::temp_dir().join(format!("versekit-blades-real-{}", versekit_core::testdir::run_tag()));
@@ -97,12 +124,17 @@ fn the_blade_slot_of_every_ship_offers_only_the_blades_of_that_ship() {
     assert!(offered.iter().all(|p| p.tags.iter().any(|t| t.eq_ignore_ascii_case("AEGS_Gladius_Blade"))), "{names:?}");
     assert!(offered.len() >= 3, "the factory blade and the two to buy: {names:?}");
 
-    // A factory blade without tags: the Constellation Andromeda (Mk IV) gets its own two by the class name.
-    if let Some((_, offered)) = blades(&ships, &parts, "Constellation Andromeda", "RSI_Constellation_Andromeda") {
-        let names: Vec<String> = offered.iter().map(|p| format!("{} ({})", p.name, p.class)).collect();
-        println!("Constellation Andromeda: offered {names:?}");
-        assert!(offered.iter().all(|p| p.tags.is_empty()), "{names:?}");
-    }
+    // The Constellation Andromeda (Mk IV): the parts hold blades of the same names without a tag too; the slot offers
+    // only the ones with its tag.
+    let (_, offered) = blades(&ships, &parts, "Constellation Andromeda", "RSI_Constellation_Andromeda_GS")
+        .expect("the Andromeda has a blade slot");
+    let names: Vec<String> = offered.iter().map(|p| format!("{} ({})", p.name, p.class)).collect();
+    println!("Constellation Andromeda: offered {names:?}");
+    assert!(
+        offered.iter().all(|p| p.tags.iter().any(|t| t.trim_start_matches('$') == "RSI_Constellation_Andromeda_Blade")),
+        "{names:?}"
+    );
+    assert!(offered.len() >= 3, "the factory blade and the two to buy: {names:?}");
 
     // Every ship: its factory blade is offered, and every other blade has its tags, or with none its class family.
     let Some(Value::Object(listed)) = (match &ships_value {

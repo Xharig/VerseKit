@@ -385,6 +385,8 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let host: Arc<dyn Host> = fake.clone();
         let server = Server::new(KEY.into());
+        // As patient as the client: these tests are about what arrives, not about how fast the computer is.
+        server.set_read_timeout(Duration::from_secs(120));
         std::thread::spawn(move || streamdeck_server::serve(listener, server, host));
         let folder = versekit_core::testdir::Dir::new(name);
         let home = folder.path().to_string_lossy().into_owned();

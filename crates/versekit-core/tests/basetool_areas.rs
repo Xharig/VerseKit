@@ -368,6 +368,8 @@ fn start_blueprints_never_go_out_and_default_ones_are_never_removed_over_there()
     assert_eq!(b.double.blueprint_names(), ["Bastion Helm", "Dust Gloves"], "the start blueprint stays here");
     // Released for removal, but the Basetool gives it to everybody: it is not sent.
     b.remove_local("Dust Gloves");
+    b.pass();
+    assert_eq!(object_keys(&b.state(), "local_removed"), [blueprint_key("Dust Gloves")], "asked about");
     assert!(b.sync.decide(decisions::release_removals(vec![blueprint_key("Dust Gloves")])));
     b.pass();
     assert_eq!(b.double.blueprint_names(), ["Bastion Helm", "Dust Gloves"]);
@@ -977,8 +979,10 @@ fn the_player_decides_a_stock_conflict_for_this_side_or_for_the_basetool() {
     b.pass();
     assert_eq!(count(&b.counts("stock"), "conflicts"), 2);
     // Gold: mine counts. Iron: theirs counts.
-    assert!(b.sync.decide(decisions::stock_decide(vec!["bt-gold|lorville|100|0".into()], "mine")));
-    assert!(b.sync.decide(decisions::stock_decide(vec!["bt-iron|orbituary|500|0".into()], "theirs")));
+    let gold = stock_answer(&b, &["bt-gold|lorville|100|0"], "mine");
+    let iron = stock_answer(&b, &["bt-iron|orbituary|500|0"], "theirs");
+    assert!(b.sync.decide(gold));
+    assert!(b.sync.decide(iron));
     b.pass();
     assert_eq!(b.double.lot_amount("Gold", "Lorville", 100, false), 1.0);
     let ops = b.double.ops_sent(ROUTE_STOCK);
@@ -2794,4 +2798,229 @@ fn a_double_linked_beside_the_bought_entry_is_not_asked_to_be_removed() {
     assert_eq!(external_of(&b.hangar_ships()[0]), bought, "its own link stays its own");
     assert_eq!((b.double.ships().len(), ops_of_kind(&b, "remove")), (2, 0));
     assert_eq!(ships_state(&b, "local_removed"), Value::Object(Map::new()), "no removal is asked for");
+}
+
+// ---------------------------------------------------------------- an answer counts for what was asked
+
+impl Bench {
+    /// One pass during which `click` runs: it starts when the pass asks for `route`, and the pass goes on
+    /// after it.
+    fn click_during_pass(&self, route: &str, click: impl FnOnce()) {
+        let (arrived_tx, arrived_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        self.double.on_next_request(route, move || {
+            arrived_tx.send(()).expect("test waits");
+            let _ = go_rx.recv_timeout(std::time::Duration::from_secs(30));
+        });
+        std::thread::scope(|scope| {
+            let pass = scope.spawn(|| self.pass());
+            arrived_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the pass asks for the route");
+            click();
+            go_tx.send(()).expect("pass waits");
+            pass.join().expect("the pass");
+        });
+    }
+}
+
+const GOLD: &str = "bt-gold|lorville|100|0";
+
+/// What the button of the stock card does: the answer carries the amounts the card shows.
+fn answer_stock(b: &Bench, choice: &str) -> versekit_core::basetool::sync::Change {
+    stock_answer(b, &[GOLD], choice)
+}
+
+fn stock_answer(b: &Bench, keys: &[&str], choice: &str) -> versekit_core::basetool::sync::Change {
+    let card = versekit_core::basetool::overview::decision_cards(&b.state())
+        .into_iter()
+        .find(|card| card.kind == versekit_core::basetool::overview::DecisionKind::StockAmounts)
+        .expect("the card of the amounts");
+    let shown: Map = card.amounts.into_iter().filter(|(key, _)| keys.contains(&key.as_str())).collect();
+    assert_eq!(shown.len(), keys.len(), "the card asks about {keys:?}");
+    decisions::stock_decide(shown, choice)
+}
+
+/// A decision an older version wrote has no amounts: the player is asked again, nothing is sent or taken.
+#[test]
+fn a_stock_decision_without_its_amounts_is_asked_again() {
+    let b = gold_conflict("answer-stock-old");
+    assert!(b.sync.decide(Arc::new(|state: &mut Map| {
+        let Some((_, Value::Object(stock))) = state.iter_mut().find(|(k, _)| k == "stock") else { return };
+        let decided = Value::Object(vec![(GOLD.into(), Value::str("mine"))]);
+        map_set(stock, "decisions", decided);
+        map_set(stock, "conflicts", Value::Object(Map::new()));
+    })));
+    b.pass();
+    b.pass();
+    assert_eq!(sent(&b.double, ROUTE_STOCK), 0);
+    assert_eq!(b.double.lot_amount("Gold", "Lorville", 100, false), 2.0);
+    assert_eq!(amount(find_row(&b.raw(), "material", "Gold").expect("gold")), 1.0);
+    assert_eq!(count(&b.counts("stock"), "conflicts"), 1, "asked again");
+}
+
+/// Gold 1 here and 2 over there: a conflict the card shows with these amounts.
+fn gold_conflict(name: &str) -> Bench {
+    let b = bench(name, &[SETTING_BLUEPRINTS, SETTING_STOCK]);
+    b.save_stock(&[raw_row("Gold", 1.0, 100, "Lorville")], &[]);
+    b.double.set_lot("Gold", "Lorville", 100, false, 2.0);
+    b.pass();
+    assert_eq!(count(&b.counts("stock"), "conflicts"), 1);
+    b
+}
+
+/// `route`: before the stock area runs, or while it runs.
+fn a_stock_answer_for_old_amounts(name: &str, route: &str) {
+    let b = gold_conflict(name);
+    let answer = answer_stock(&b, "mine");
+    b.double.set_lot("Gold", "Lorville", 100, false, 7.0);
+    b.click_during_pass(route, || assert!(b.sync.decide(answer)));
+    let card = versekit_core::basetool::overview::decision_cards(&b.state());
+    let now_shown = Value::Array(vec![Value::Float(1.0), Value::Float(7.0)]);
+    assert_eq!(
+        card.iter().find_map(|card| card.amounts.iter().find(|(key, _)| key == GOLD).map(|(_, v)| v)),
+        Some(&now_shown),
+        "the conflict found in this pass stays on the card",
+    );
+    b.pass();
+    b.pass();
+    assert_eq!(b.double.lot_amount("Gold", "Lorville", 100, false), 7.0, "7 was never shown");
+    assert_eq!(sent(&b.double, ROUTE_STOCK), 0);
+    assert_eq!(amount(find_row(&b.raw(), "material", "Gold").expect("gold")), 1.0);
+    assert_eq!(count(&b.counts("stock"), "conflicts"), 1, "asked again");
+}
+
+#[test]
+fn a_stock_answer_given_before_the_stock_area_runs_counts_only_for_the_amounts_shown() {
+    a_stock_answer_for_old_amounts("answer-stock-before", "/me/blueprints");
+}
+
+#[test]
+fn a_stock_answer_given_while_the_stock_area_runs_counts_only_for_the_amounts_shown() {
+    a_stock_answer_for_old_amounts("answer-stock-during", "/me/stock");
+}
+
+/// The hangar with one of two ships gone here: the card asks about it. Returns the identifier.
+fn cutlass_missing(name: &str) -> (Bench, String) {
+    let b = bench(name, &[SETTING_STOCK, SETTING_SHIPS]);
+    b.save_stock(&[], &[]);
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge"), ship("Cutlass Black", "Drake", "pledge")]);
+    b.pass();
+    let ext = external_of(&ship_entry("Cutlass Black", "Drake"));
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.pass();
+    assert!(ships_state(&b, "local_removed").get(&ext).is_some());
+    (b, ext)
+}
+
+/// The ship is back when the button of the old card is pressed, and goes away again later: nothing was
+/// answered for that second time.
+fn a_ship_answer_after_it_came_back(
+    name: &str,
+    route: &str,
+    answer: fn(Vec<String>) -> versekit_core::basetool::sync::Change,
+) {
+    let (b, ext) = cutlass_missing(name);
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge"), ship("Cutlass Black", "Drake", "pledge")]);
+    b.click_during_pass(route, || assert!(b.sync.decide(answer(vec![ext.clone()]))));
+    b.pass();
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.pass();
+    b.pass();
+    assert_eq!(b.double.ships().len(), 2, "not removed over there without a new yes");
+    assert!(ships_state(&b, "local_removed").get(&ext).is_some(), "asked again");
+}
+
+#[test]
+fn keeping_a_ship_that_came_back_is_not_kept_for_good_before_the_hangar_runs() {
+    a_ship_answer_after_it_came_back("answer-keep-before", "/me/stock", decisions::ships_keep);
+}
+
+#[test]
+fn keeping_a_ship_that_came_back_is_not_kept_for_good_while_the_hangar_runs() {
+    a_ship_answer_after_it_came_back("answer-keep-during", "/me/ships", decisions::ships_keep);
+}
+
+#[test]
+fn a_yes_to_remove_a_ship_that_came_back_is_void_before_the_hangar_runs() {
+    a_ship_answer_after_it_came_back("answer-release-before", "/me/stock", decisions::ships_release);
+}
+
+#[test]
+fn a_yes_to_remove_a_ship_that_came_back_is_void_while_the_hangar_runs() {
+    a_ship_answer_after_it_came_back("answer-release-during", "/me/ships", decisions::ships_release);
+}
+
+/// The yes to make a ship again is used up by the pass it is given in: removed over there once more, it is
+/// asked about once more.
+#[test]
+fn a_yes_to_make_a_ship_again_counts_once() {
+    let b = bench("answer-ship-again", &[SETTING_STOCK, SETTING_SHIPS]);
+    b.save_stock(&[], &[]);
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.pass();
+    let ext = external_of(&ship_entry("Avenger Titan", "Aegis Dynamics"));
+    let id = b.double.ships()[0].id.clone();
+    b.double.remove_ship_elsewhere(&id);
+    b.pass();
+    b.click_during_pass("/me/stock", || assert!(b.sync.decide(decisions::ships_override(vec![ext.clone()]))));
+    assert_eq!(b.double.ships().len(), 1, "made again");
+    let id = b.double.ships()[0].id.clone();
+    b.double.remove_ship_elsewhere(&id);
+    b.pass();
+    b.pass();
+    assert!(b.double.ships().is_empty(), "not made a second time without a new yes");
+}
+
+#[test]
+fn a_yes_to_bring_a_blueprint_back_counts_once() {
+    let b = bench("answer-bp-again", &[SETTING_BLUEPRINTS]);
+    b.add_local("Aether Rifle", "hand");
+    b.pass();
+    b.double.remove_blueprint_elsewhere("Aether Rifle");
+    b.pass();
+    // A new name of this installation is sent at the start of the pass, before the area runs.
+    assert!(b.paths.set_setting(versekit_core::basetool::scopes::SETTING_LABEL, Value::str("new name")));
+    let answer = decisions::override_conflicts(vec![blueprint_key("Aether Rifle")]);
+    b.click_during_pass("/me/installation", || assert!(b.sync.decide(answer)));
+    assert_eq!(b.double.blueprint_names(), ["Aether Rifle"], "brought back");
+    b.double.remove_blueprint_elsewhere("Aether Rifle");
+    let before = sent(&b.double, ROUTE_BLUEPRINTS);
+    b.pass();
+    b.pass();
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), before, "not sent a second time without a new yes");
+    assert!(b.double.blueprint_names().is_empty());
+}
+
+/// The blueprint is here again when the button of the old card is pressed.
+fn a_blueprint_yes_after_it_came_back(name: &str, route: &str) {
+    let b = bench(name, &[SETTING_BLUEPRINTS, SETTING_STOCK]);
+    b.save_stock(&[], &[]);
+    b.add_local("Aether Rifle", "hand");
+    b.add_local("Bastion Helm", "hand");
+    b.pass();
+    b.remove_local("Bastion Helm");
+    b.pass();
+    b.add_local("Bastion Helm", "log");
+    assert!(b.paths.set_setting(versekit_core::basetool::scopes::SETTING_LABEL, Value::str("new name")));
+    let answer = decisions::release_removals(vec![blueprint_key("Bastion Helm")]);
+    b.click_during_pass(route, || assert!(b.sync.decide(answer)));
+    b.pass();
+    let removals = b.double.ops_sent(ROUTE_BLUEPRINTS);
+    let removals = removals.iter().flatten().filter(|op| op.get("op").and_then(Value::as_str) == Some("remove"));
+    assert_eq!(removals.count(), 0, "it is here: no removal is sent, not even for a moment");
+    assert_eq!(b.double.blueprint_names(), ["Aether Rifle", "Bastion Helm"], "it is here: it stays over there");
+    b.remove_local("Bastion Helm");
+    b.pass();
+    b.pass();
+    assert_eq!(b.double.blueprint_names(), ["Aether Rifle", "Bastion Helm"], "not removed without a new yes");
+    assert_eq!(object_keys(&b.state(), "local_removed"), [blueprint_key("Bastion Helm")], "asked again");
+}
+
+#[test]
+fn a_yes_to_remove_a_blueprint_that_came_back_is_void_before_the_blueprints_run() {
+    a_blueprint_yes_after_it_came_back("answer-bp-before", "/me/installation");
+}
+
+#[test]
+fn a_yes_to_remove_a_blueprint_that_came_back_is_void_while_the_blueprints_run() {
+    a_blueprint_yes_after_it_came_back("answer-bp-during", "/me/blueprints");
 }

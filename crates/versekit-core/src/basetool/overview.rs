@@ -41,6 +41,7 @@ use crate::language::{self, Arg, t, tf};
 pub const COUNTS_BLUEPRINTS: &str = "blueprints";
 pub const COUNTS_STOCK: &str = "stock";
 pub const COUNTS_SHIPS: &str = "ships";
+pub const COUNTS_LOADOUTS: &str = "loadouts";
 pub const COUNTS_DEMAND: &str = "demand";
 pub const COUNTS_ORGSTOCK: &str = "orgstock";
 pub const COUNTS_REFINERY: &str = "refinery";
@@ -171,6 +172,36 @@ fn refused(lines: &mut Vec<String>, counts: &Map, sub: &Map) {
     }
 }
 
+/// The line of the loadouts, which are part of the hangar.
+fn loadout_lines(lines: &mut Vec<String>, c: &Map) {
+    if count(c, "no_right") != 0 {
+        lines.push(t("s_btv_ausst_ohne_recht"));
+        return;
+    }
+    if count(c, "unreadable") != 0 {
+        lines.push(t("s_btv_ausst_unlesbar"));
+        return;
+    }
+    if field(c, "linked").is_none() {
+        return;
+    }
+    lines.push(tf(
+        "s_btv_ausst_stand",
+        &[
+            n("verknuepft", count(c, "linked")),
+            n("angelegt", count(c, "created")),
+            n("gesendet", count(c, "written")),
+            n("uebernommen", count(c, "taken")),
+            n("entfernt", count(c, "removed")),
+        ],
+    ));
+    for (key, text) in [("rejected", "s_btv_ausst_abgelehnt"), ("questions", "s_btv_ausst_fragen")] {
+        if count(c, key) != 0 {
+            lines.push(tf(text, &[n("n", count(c, key))]));
+        }
+    }
+}
+
 /// The lines under an area: what the last pass did, always from the same
 /// source, so the player reads from the page that it works.
 pub fn area_lines(setting: &str, counts: &Map, state: &Map, demand: Option<&DemandInfo>) -> Vec<String> {
@@ -297,6 +328,7 @@ pub fn area_lines(setting: &str, counts: &Map, state: &Map, demand: Option<&Dema
                     lines.push(tf("s_btv_hangar_leihschiffe", &[n("n", count(c, "loaners"))]));
                 }
             }
+            loadout_lines(&mut lines, object(counts, COUNTS_LOADOUTS).unwrap_or(&empty));
         }
         SETTING_REFINERY => {
             let sub = object(state, "refinery").unwrap_or(&empty);
@@ -470,7 +502,7 @@ pub enum DecisionKind {
 }
 
 /// A card that asks the player something.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DecisionCard {
     pub kind: DecisionKind,
     pub title: String,
@@ -479,6 +511,8 @@ pub struct DecisionCard {
     pub listing: String,
     /// The keys the buttons act on.
     pub keys: Vec<String>,
+    /// Storage amounts only: `[here, there]` under each key, as the card shows them. Empty for the others.
+    pub amounts: Map,
 }
 
 const LISTING_LIMIT: usize = 12;
@@ -571,6 +605,7 @@ pub fn decision_cards(state: &Map) -> Vec<DecisionCard> {
             help: t("s_btv_konflikte_h"),
             listing: listing(conflicts, &names),
             keys: conflicts.iter().map(|(k, _)| k.clone()).collect(),
+            amounts: Map::new(),
         });
     }
 
@@ -582,6 +617,7 @@ pub fn decision_cards(state: &Map) -> Vec<DecisionCard> {
             help: t("s_btv_hier_entfernt_h"),
             listing: listing(removed, &names),
             keys: removed.iter().map(|(k, _)| k.clone()).collect(),
+            amounts: Map::new(),
         });
     }
 
@@ -594,6 +630,7 @@ pub fn decision_cards(state: &Map) -> Vec<DecisionCard> {
             help: t("s_btv_lager_konflikte_h"),
             listing: stock_lines(state).join("\n"),
             keys: amounts.iter().map(|(k, _)| k.clone()).collect(),
+            amounts: amounts.clone(),
         });
     }
 
@@ -623,6 +660,7 @@ pub fn decision_cards(state: &Map) -> Vec<DecisionCard> {
             help: t("s_btv_hangar_weg_h"),
             listing: shown.join(", "),
             keys: gone.iter().map(|(k, _)| k.clone()).collect(),
+            amounts: Map::new(),
         });
     }
     let elsewhere = texts_of(field(ships, "removed_elsewhere"));
@@ -638,6 +676,7 @@ pub fn decision_cards(state: &Map) -> Vec<DecisionCard> {
             help: t("s_btv_hangar_dort_weg_h"),
             listing: shown.join(", "),
             keys: elsewhere,
+            amounts: Map::new(),
         });
     }
     cards

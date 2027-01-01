@@ -19,6 +19,7 @@ use super::*;
 use crate::render;
 
 mod pulse;
+mod sizes;
 
 /// VerseKit as a test wants it: a state, bindings, and a list of the commands it got.
 pub(super) struct FakeVerse {
@@ -1920,7 +1921,11 @@ fn two_devices_are_offered_their_profiles_one_after_the_other() {
     assert_eq!(second[0]["device"], other);
     assert_eq!(
         events(&shown, "setGlobalSettings")[0]["payload"]["profil_angeboten"],
-        json!([offer_mark(&first_device, PROFILE_EDITION), offer_mark(other, PROFILE_EDITION)])
+        // The device "XL" is a Stream Deck + XL, whose profile keeps its edition.
+        json!([first_device.as_str(), other].map(|d| {
+            let base = if d == "XL" { "VerseKit-StreamDeck-PlusXL" } else { "VerseKit-StreamDeck-Mobile" };
+            offer_mark(d, edition_for(base, PROFILE_EDITION))
+        }))
     );
     // Without any key showing, the next device gets its offer after the pause.
     let mut plugin =
@@ -1957,7 +1962,7 @@ fn appear_on(context: &str, device: &str) -> Value {
 }
 
 #[test]
-fn a_virtual_deck_gets_no_profile_and_no_hint() {
+fn the_deck_of_a_tool_gets_no_profile_and_no_hint() {
     // As the Stream Deck program reports the deck of a tool: kind 14, „MCP Deck“; beside it a real XL.
     let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-XL-DE")]);
     let mut verse = FakeVerse::new();
@@ -1978,22 +1983,21 @@ fn a_virtual_deck_gets_no_profile_and_no_hint() {
 }
 
 #[test]
-fn the_virtual_stream_deck_of_the_program_gets_no_profile_and_no_hint_and_real_kinds_stay_as_they_were() {
-    // Kind 11 is the „Virtual Stream Deck“ of the program; the real kinds must not be taken for virtual ones.
-    assert!(VIRTUAL_KINDS.contains(&11) && VIRTUAL_KINDS.contains(&14));
-    for real in [0u64, 1, 2, 3, 5, 7, 9, 10, 13] {
-        assert!(!VIRTUAL_KINDS.contains(&real), "kind {real} is a real device");
+fn only_the_deck_of_a_tool_is_passed_over() {
+    assert_eq!(streamdeck::profile_base(TOOL_DECK), None);
+    // Without its profile files every other device is told to VerseKit, the virtual deck of the program too.
+    for kind in [0u64, 1, 2, 3, 5, 7, 9, 10, 11, 13, TOOL_DECK] {
+        let mut plugin = Plugin::new("PLUGIN", Vec::new());
+        let mut verse = FakeVerse::new();
+        plugin.poll(&mut verse);
+        plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
+        plugin.on_event(
+            &json!({"event": "deviceDidConnect", "device": "V", "deviceInfo": {"type": kind, "name": "Deck"}}),
+            &mut verse,
+        );
+        let told = verse.commands.iter().any(|c| matches!(c, Command::DeviceHint(Some(_))));
+        assert_eq!(told, kind != TOOL_DECK, "kind {kind}");
     }
-    let mut plugin = Plugin::new("PLUGIN", Vec::new());
-    let mut verse = FakeVerse::new();
-    plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
-    let out = plugin.on_event(
-        &json!({"event": "deviceDidConnect", "device": "V", "deviceInfo": {"type": 11, "name": "Virtual Stream Deck"}}),
-        &mut verse,
-    );
-    assert!(events(&out, "switchToProfile").is_empty());
-    assert!(!verse.commands.iter().any(|c| matches!(c, Command::DeviceHint(Some(_)))), "{:?}", verse.commands);
 }
 
 #[test]
@@ -2058,6 +2062,47 @@ fn the_choice_marks_what_the_deck_cannot_press_and_an_emote_key_chooses_among_th
     assert_eq!(ids.len(), 35, "the emotes, one the bindings bring besides, and the one chosen");
     assert!(ids.contains(&"emote_wave") && ids.contains(&"v_lights") && !ids.contains(&"v_horn"), "{ids:?}");
     assert!(entry(&payload(&mut plugin, &mut verse, "K1"), "v_horn").is_some(), "a game action key still has all");
+}
+
+/// What VerseKit reads as switched off in the game is marked in the choice, on an emote key and on a game action key;
+/// a key with one stays as it is and still goes to the game.
+#[test]
+fn an_emote_switched_off_in_the_game_is_marked_in_the_choice_and_its_key_stays() {
+    let (mut plugin, mut verse) = ready();
+    let settings = json!({"aktion": "emote_bow", "name": "Verbeugen"});
+    plugin.on_event(&appear("E1", Action::Emote, settings.clone()), &mut verse);
+    let marked = |plugin: &mut Plugin, verse: &mut FakeVerse| -> Vec<String> {
+        let ask = json!({"event": "propertyInspectorDidAppear", "context": "E1"});
+        let out = plugin.on_event(&ask, verse);
+        let payload = events(&out, "sendToPropertyInspector")[0]["payload"].clone();
+        assert_eq!(payload["texte"]["sd_pi_abgeschaltet"], "im Spiel abgeschaltet");
+        let list = payload["aktionen"].as_array().expect("list").clone();
+        assert!(list.iter().all(|a| a["abgeschaltet"].is_boolean()));
+        let mut names: Vec<String> = list
+            .iter()
+            .filter(|a| a["abgeschaltet"] == true)
+            .filter_map(|a| a["id"].as_str().map(String::from))
+            .collect();
+        names.sort();
+        names
+    };
+    assert!(marked(&mut plugin, &mut verse).is_empty(), "nothing is said before the game data are read");
+    verse.bindings["aktionen"].as_array_mut().expect("list").push(
+        json!({"id": "emote_bow", "art": "tastatur", "taste": "F2", "name": "Verbeugen", "gruppe": "Emotes", "karte": "player_emotes"}),
+    );
+    verse.bindings[streamdeck::FIELD_SWITCHED_OFF] = json!(["emote_bow", "emote_dance", "emote_sleep", "emote_taunt"]);
+    verse.set("belegung_stand", json!("b"));
+    let out = plugin.poll(&mut verse);
+    assert!(events(&out, "setSettings").is_empty(), "the key keeps its settings");
+    assert_eq!(plugin.keys["E1"].settings, settings);
+    assert_eq!(marked(&mut plugin, &mut verse), ["emote_bow", "emote_dance", "emote_sleep", "emote_taunt"]);
+    press_for(&mut plugin, &mut verse, "E1", Duration::from_millis(120));
+    assert!(game_commands(&verse).contains(&("emote_bow".to_string(), Phase::Down)), "it is still sent");
+    // The game switches them on again: the mark goes with the next list.
+    verse.bindings[streamdeck::FIELD_SWITCHED_OFF] = json!([]);
+    verse.set("belegung_stand", json!("c"));
+    plugin.poll(&mut verse);
+    assert!(marked(&mut plugin, &mut verse).is_empty());
 }
 
 #[test]
@@ -3007,10 +3052,12 @@ fn the_transform_key_asks_for_the_direction_the_state_of_the_ship_names_and_noth
     assert_eq!(plugin.transform_action(&key, "v_lights".into()).as_deref(), Some("v_lights"));
 }
 
-/// The game action keys of every page of a shipped profile: the place (column, row) and the settings.
+/// The game action keys of every page of a profile of edition 5, or of the shipped one where that edition had none:
+/// the place (column, row) and the settings.
 fn shipped_game_keys(file: &str) -> Vec<((u64, u64), Value)> {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
-    let path = super::edition5::old_profile_path(&folder, file);
+    let old = super::edition5::old_profile_path(&folder, file);
+    let path = if old.exists() { old } else { folder.join(file) };
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut keys = Vec::new();
     for entry in versekit_core::zip::entries(&bytes).expect("zip") {
@@ -3107,7 +3154,12 @@ fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_o
     // the keys that the devices without dials lacked and the key for the G-Safe boost, edition 10 the key "Back",
     // edition 11 the names "Result today" and "Result this week" on the keys of the finances.
     // The plugin cannot add a page to an installed profile. A new edition is a decision of the maintainer.
-    assert_eq!(PROFILE_EDITION, 11, "a new edition is a decision of the maintainer");
+    assert_eq!(PROFILE_EDITION, 13, "a new edition is a decision of the maintainer");
+    // The Stream Deck + XL keeps its profile and its mark, so it is not asked again.
+    let plus_xl = "VerseKit-StreamDeck-PlusXL";
+    assert_eq!(edition_for(plus_xl, PROFILE_EDITION), 11);
+    assert_eq!(shipped_profile(plus_xl, Lang::De, PROFILE_EDITION), "VerseKit-StreamDeck-PlusXL-DE-11");
+    assert_eq!(shipped_profile("VerseKit-StreamDeck-XL", Lang::De, PROFILE_EDITION), "VerseKit-StreamDeck-XL-DE-13");
     // The first edition keeps the names and the marks from before editions: nothing is offered twice.
     assert_eq!(shipped_profile("VerseKit-StreamDeck-MK2", Lang::En, 1), "VerseKit-StreamDeck-MK2-EN");
     assert_eq!(offer_mark("IPAD", 1), "IPAD");
@@ -4079,7 +4131,8 @@ fn the_property_inspector_chooses_the_colours_of_all_keys_and_nothing_else_of_th
     );
     let saved = &events(&offered, "setGlobalSettings")[0]["payload"];
     assert_eq!(saved["farbschema"], "je_art");
-    assert_eq!(saved["profil_angeboten"], json!(["IPAD", offer_mark("MK2", PROFILE_EDITION)]));
+    let mark = offer_mark("MK2", edition_for("VerseKit-StreamDeck-MK2", PROFILE_EDITION));
+    assert_eq!(saved["profil_angeboten"], json!(["IPAD", mark]));
 }
 
 #[test]
@@ -4833,6 +4886,13 @@ fn every_page_of_every_profile_is_reached_and_leads_back() {
                 && let Some(to) = super::page_of_switch_key(settings)
             {
                 links.entry(*page).or_default().push(usize::try_from(to).expect("page number"));
+                // Held, the key of the area shown leads where the key of an area not shown does.
+                if settings["bereich"] == true
+                    && settings["aktiv"] == true
+                    && let Some(held) = settings["seite_nr"].as_u64()
+                {
+                    links.entry(*page).or_default().push(usize::try_from(held).expect("page number"));
+                }
             }
         }
         let reached = |from: usize| {

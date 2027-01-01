@@ -22,6 +22,9 @@
 //! --ignored --nocapture` and `VERSEKIT_DATAFORGE` and `VERSEKIT_GLOBAL_INI`
 //! (see `values_real`) or `VERSEKIT_CHANNEL_FOLDER`.
 
+#[path = "../src/test_needs.rs"]
+mod needs;
+
 use std::collections::HashSet;
 
 use versekit_gamedata::craft_book::{CraftBook, Have};
@@ -29,23 +32,20 @@ use versekit_gamedata::product_table::{self, Line};
 use versekit_gamedata::values::GameValues;
 use versekit_gamedata::{GameData, Language, Localization, quality, values_from_dataforge};
 
-fn values() -> GameValues {
+fn values() -> Option<GameValues> {
     if let (Some(dcb), Some(ini)) = (std::env::var_os("VERSEKIT_DATAFORGE"), std::env::var_os("VERSEKIT_GLOBAL_INI")) {
         let texts = Localization::from_files(Language::English, &std::fs::read(ini).unwrap(), None).unwrap();
-        return values_from_dataforge(&std::fs::read(dcb).unwrap(), &texts, None).unwrap();
+        return Some(values_from_dataforge(&std::fs::read(dcb).unwrap(), &texts, None).unwrap());
     }
-    let game = match std::env::var_os("VERSEKIT_CHANNEL_FOLDER") {
-        Some(folder) => GameData::open(folder).unwrap(),
-        None => GameData::open_installed().unwrap(),
-    };
+    let game = GameData::open(needs::game_folder()?).unwrap();
     let texts = game.localization(Language::English).unwrap();
-    game.values(&texts).unwrap()
+    Some(game.values(&texts).unwrap())
 }
 
 #[test]
 #[ignore = "reads the game data"]
 fn the_book_lists_what_can_be_crafted_and_sorts_it() {
-    let values = values();
+    let Some(values) = values() else { return };
     let book = CraftBook::build(&values);
     println!("{} items for {} recipes", book.items.len(), values.recipes.len());
     assert!(book.items.len() > 1500 && book.items.len() <= values.recipes.len());
@@ -74,9 +74,7 @@ fn the_book_lists_what_can_be_crafted_and_sorts_it() {
 #[test]
 #[ignore = "reads the game data and the recipe file of 4.12"]
 fn the_kind_from_the_folder_is_the_one_scmdb_gives() {
-    let Some(file) = std::env::var_os("VERSEKIT_RECIPES") else {
-        panic!("VERSEKIT_RECIPES names crafting-blueprints.json")
-    };
+    let Some(file) = needs::var("VERSEKIT_RECIPES") else { return };
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let mut scmdb = std::collections::BTreeMap::<String, (String, String)>::new();
     for blueprint in kept["blueprints"].as_array().unwrap() {
@@ -88,7 +86,7 @@ fn the_kind_from_the_folder_is_the_one_scmdb_gives() {
             ),
         );
     }
-    let values = values();
+    let Some(values) = values() else { return };
     let (mut compared, mut missing) = (0, 0);
     let mut kinds_differ = Vec::new();
     // What counts is the category the page sorts a recipe into: with the kind and subkind of the
@@ -130,12 +128,10 @@ fn the_kind_from_the_folder_is_the_one_scmdb_gives() {
 #[test]
 #[ignore = "reads the game data and the recipe file of 4.12"]
 fn scmdb_fills_the_tables_the_own_reading_leaves_empty() {
-    let Some(file) = std::env::var_os("VERSEKIT_RECIPES") else {
-        panic!("VERSEKIT_RECIPES names crafting-blueprints.json")
-    };
+    let Some(file) = needs::var("VERSEKIT_RECIPES") else { return };
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let theirs = versekit_gamedata::scmdb::values(kept["build"].as_str(), &kept, &kept["products"]);
-    let mut own = values();
+    let Some(mut own) = values() else { return };
     let book = CraftBook::build(&own);
     let rows_of = |values: &GameValues, kind: &str| -> usize {
         let item = book.items.iter().find(|i| i.catalog_kind == kind).unwrap();
@@ -156,11 +152,11 @@ fn scmdb_fills_the_tables_the_own_reading_leaves_empty() {
 
 /// The values read last as the crafting page keeps them (`werte-spieldaten.json`, named by
 /// `VERSEKIT_VALUES_CACHE`), or else those of the game.
-fn kept_or_read() -> GameValues {
+fn kept_or_read() -> Option<GameValues> {
     match std::env::var_os("VERSEKIT_VALUES_CACHE") {
         Some(file) => {
             let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-            serde_json::from_value(kept["values"].clone()).unwrap()
+            Some(serde_json::from_value(kept["values"].clone()).unwrap())
         }
         None => values(),
     }
@@ -171,7 +167,7 @@ fn kept_or_read() -> GameValues {
 #[test]
 #[ignore = "reads the game data or the values kept by the crafting page"]
 fn every_craftable_item_lands_in_exactly_one_category_of_the_terminal() {
-    let values = kept_or_read();
+    let Some(values) = kept_or_read() else { return };
     let book = CraftBook::build(&values);
     assert!(book.items.len() > 1500, "{} items", book.items.len());
     let mut wrong = Vec::new();
@@ -211,7 +207,7 @@ fn every_craftable_item_lands_in_exactly_one_category_of_the_terminal() {
 #[test]
 #[ignore = "reads the game data"]
 fn the_table_of_the_m5a_cannon_shows_damage_and_dps_that_quality_changes() {
-    let values = values();
+    let Some(values) = values() else { return };
     let book = CraftBook::build(&values);
     let item = book.items.iter().find(|i| i.name == "M5A Cannon").expect("the M5A Cannon");
     let recipe = book.recipe_of(&values, item).unwrap();

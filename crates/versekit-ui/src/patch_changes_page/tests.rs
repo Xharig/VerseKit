@@ -184,6 +184,23 @@ fn the_page_opens_with_the_current_patch_and_its_sections() {
 }
 
 #[test]
+fn the_showcase_compares_the_two_live_builds() {
+    let _german = german();
+    let ctx = context();
+    let mut state = PatchChangesState::showcase();
+    let nodes = frame(&ctx, &mut state, Vec::new());
+    assert_eq!(state.chosen.as_deref(), Some("5.0.0-LIVE.13468618"));
+    assert_eq!(state.base.as_deref(), Some("4.10.3-LIVE.13220821"));
+    assert!(has(&nodes, "FR-66") && has(&nodes, "MPUV Cargo"), "{nodes:?}");
+    let Shown::Ready(view) = &state.shown else { panic!("{:?}", state.shown) };
+    let cards = view.sections.iter().flat_map(|s| &s.parts).flat_map(|p| &p.cards);
+    let hold = cards.into_iter().find(|c| c.title == "MPUV Cargo").expect("the ship");
+    let [line] = hold.lines.as_slice() else { panic!("{hold:?}") };
+    assert_eq!(line.label, t("s_cv_w_fracht"));
+    assert_eq!((line.old.as_str(), line.new.as_str()), ("2 SCU", "4 SCU"));
+}
+
+#[test]
 fn the_search_looks_in_every_section() {
     let _german = german();
     let ctx = context();

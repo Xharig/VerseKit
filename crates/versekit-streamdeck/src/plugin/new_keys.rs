@@ -40,6 +40,12 @@ pub const SETTING_INVERT: &str = "umkehren";
 /// The settings of a page key: how many subpages its page has, and which one is shown.
 pub const SETTING_DOTS: &str = "punkte";
 pub const SETTING_DOT: &str = "punkt";
+/// A key of the column of areas (`true`): drawn with the area large and the open page under it.
+pub const SETTING_AREA: &str = "bereich";
+/// A key whose writing and dots stay clear of the brackets ([`crate::draft::set_clear`]).
+pub const SETTING_CLEAR: &str = "frei";
+/// On the key of the active area: the number of the page it stands on, from 0.
+pub const SETTING_HERE: &str = "seite_jetzt";
 /// The setting of a dial of game actions with tabs: the list of its tabs.
 pub const SETTING_TABS: &str = "reiter";
 /// The press of this dial of game actions goes on to the next tab instead of sending an action.
@@ -118,7 +124,10 @@ impl Plugin {
                 key.settings[SETTING_STATE].as_str().is_some_and(|id| !id.is_empty())
                     || key.settings[SETTING_STYLE].as_str().is_some()
             }
-            Action::PageSwitch => key.settings[SETTING_DOTS].as_u64().is_some_and(|n| n >= 1),
+            Action::PageSwitch => {
+                key.settings[SETTING_DOTS].as_u64().is_some_and(|n| n >= 1)
+                    || key.settings[SETTING_STYLE].as_str() == Some("neu")
+            }
             // The keys of VerseKit itself, where the profile says they are drawn after the design page.
             Action::Overlay
             | Action::Main
@@ -362,6 +371,11 @@ impl Plugin {
                 KeyFace::Quantum(self.quantum_look(key, state))
             }
             Action::GameAction => KeyFace::Action(self.action_look(context, key)),
+            // A key of a selection page names one page: symbol and name, large. The keys of the column of areas
+            // say so and are drawn as such.
+            Action::PageSwitch if key.settings[SETTING_AREA] != true && !key.settings[SETTING_DOTS].is_u64() => {
+                KeyFace::Action(self.action_look(context, key))
+            }
             _ => KeyFace::Side(self.side_look(key)),
         })
     }
@@ -369,7 +383,7 @@ impl Plugin {
     /// The picture of a key of the new deck, or `None` for a key that has another face.
     pub fn face_png(&self, context: &str, colours: &crate::paint::KeyColours) -> Option<Vec<u8>> {
         use crate::paint::value_key as draw;
-        crate::draft::set_english(self.lang() == versekit_core::language::Lang::En);
+        self.prepare_drawing(context);
         let face = self.face_of(context)?;
         let Some(note) = self.face_note(context) else {
             return Some(match face {
@@ -398,6 +412,12 @@ impl Plugin {
             KeyFace::Action(look) => draw::action_svg(look, ctx),
             KeyFace::Quantum(look) => draw::quantum_svg(look, ctx),
         }))
+    }
+
+    /// The language and the arrangement the key `context` is drawn in.
+    pub(super) fn prepare_drawing(&self, context: &str) {
+        crate::draft::set_english(self.lang() == versekit_core::language::Lang::En);
+        crate::draft::set_clear(self.keys.get(context).is_some_and(|k| k.settings[SETTING_CLEAR] == true));
     }
 
     /// What an action key shows: its name and symbol; a dangerous one in red with how far it is held.
@@ -827,14 +847,18 @@ impl Plugin {
         }
     }
 
-    fn side_look(&self, key: &Key) -> SideLook {
+    pub(super) fn side_look(&self, key: &Key) -> SideLook {
         let look = self.look(key);
+        let (dots, dot) = shown_dots(
+            key.settings[SETTING_DOTS].as_u64().unwrap_or(0),
+            key.settings[SETTING_DOT].as_u64().unwrap_or(0),
+        );
         SideLook {
             name: self.key_name(key, look.label),
             sub: key.settings["unter"].as_str().unwrap_or("").to_string(),
             here: key.settings["aktiv"] == true,
-            dots: key.settings[SETTING_DOTS].as_u64().unwrap_or(0).min(12) as u8,
-            dot: key.settings[SETTING_DOT].as_u64().unwrap_or(0).min(11) as u8,
+            dots,
+            dot,
         }
     }
 
@@ -950,6 +974,15 @@ impl Plugin {
         let now = self.panel_tab.get(context).copied().unwrap_or(0);
         Some(self.select_game_tab(context, (now + 1) % count))
     }
+}
+
+/// The dots of a page key for `count` pages with the page `at` shown: how many are drawn and which one is filled.
+/// At most twelve are drawn, more pages share them in their order. `at` behind the last page, as on a selection page,
+/// fills none.
+fn shown_dots(count: u64, at: u64) -> (u8, u8) {
+    let dots = count.min(12);
+    let dot = if at < count { at * dots / count } else { u64::from(u8::MAX) };
+    (dots as u8, dot as u8)
 }
 
 /// The phase of the boost: at rest while it puts out nothing and is not engaged.

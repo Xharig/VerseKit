@@ -113,7 +113,7 @@ let keyed = {};
 const SEITEN = [
   { id: 'start', gruppe: '', label: 'Auf einen Blick', hint: 'Wächst VerseKit, kommen Updates an? Klick auf eine Kachel öffnet ihren Bereich.', karten: ['start', 'startActive', 'startDownloads'] },
   { id: 'wachstum-nutzer', gruppe: 'Wachstum', label: 'Nutzer und Neue', hint: 'Läuft VerseKit, kommen Neue dazu?', karten: ['running'] },
-  { id: 'wachstum-aktiv', gruppe: 'Wachstum', label: 'Aktive je Tag und Woche', hint: 'Kurven mit Vorzeitraum und Versionsmarken.', karten: ['active'] },
+  { id: 'wachstum-aktiv', gruppe: 'Wachstum', label: 'Aktive je Tag und Woche', hint: 'Kurven mit Vorzeitraum und Versionsmarken.', karten: ['active', 'counted'] },
   { id: 'wachstum-bleiben', gruppe: 'Wachstum', label: 'Bleiben sie?', hint: 'Startwochen und wer wiederkommt.', karten: ['staying'] },
   { id: 'wachstum-herkunft', gruppe: 'Wachstum', label: 'Woher kommen Neue?', hint: 'Kanäle und Länder.', karten: ['origin', 'countries'] },
   { id: 'wachstum-github', gruppe: 'Wachstum', label: 'GitHub-Besucher', hint: 'Aufrufe des Repos bei GitHub, woher sie kommen.', karten: ['github'] },
@@ -861,6 +861,21 @@ function reports(parent, c) {
   notLinked(b);
 }
 
+// Active by fetch: the count of aktiv.json at GitHub, apart from the voluntary report.
+function counted(parent, c) {
+  const b = card(parent, 'counted', 'Aktive laut Abruf (alle Installationen)', 'Jede veröffentlichte Installation ruft einmal am Tag (UTC) die Datei aktiv.json ihrer Version bei GitHub ab, auch wer „Nutzung zählen“ abgelehnt hat. Hier steht der Unterschied der Zählerstände je Tag und Version, getrennt von der freiwilligen Meldung: beide Zahlen nicht addieren. Ein Tag reicht von etwa 00:17 bis 00:17 UTC. Ab VerseKit 5.15.0. Der Filter Plattform/Version wirkt hier nicht.', true);
+  const from = c.days[0];
+  const rows = (c.d.aktive || []).filter((r) => r.tag >= from && (r.n > 0 || r.hinweis))
+    .map((r) => ({ ...r, note: [r.hinweis, r.laeuft ? 'Tag läuft noch' : ''].filter(Boolean).join(', ') }));
+  if (!rows.length) return empty(b, 'Noch keine Daten. Gezählt wird ab VerseKit 5.15.0.');
+  sortTable(b, 'counted', [
+    { key: 'tag', label: 'Tag', cell: (r) => $('td', { text: short(r.tag) }) },
+    { key: 'version', label: 'Version', cell: (r) => $('td', { class: 'ganz', text: r.version }) },
+    { key: 'n', label: 'Aktive', num: true, cell: (r) => $('td', { class: 'num', text: int(r.n) }) },
+    { key: 'note', label: 'Hinweis', cell: (r) => $('td', { class: 'leise', text: r.note }) },
+  ], rows, { def: ['tag', 'ab'], shown: 14 });
+}
+
 // Die Downloads je Version, neueste zuerst, gelöschte eingeschlossen.
 function releaseRows(d) {
   const current = new Set(d.downloads.map((r) => r.tag));
@@ -876,7 +891,8 @@ function releaseRows(d) {
 // Downloads je Version: Windows und Linux in eigener Farbe; je Reihe (5.5, 5.4 …)
 // eine Zeile mit der Summe, auf Klick ihre Versionen. Alles vor 5.0 ist eine Reihe.
 // Mit start (auf „Auf einen Blick“): nur die letzten 2 Versionen und zum Vergleich
-// die stärkste Version überhaupt, auch wenn sie eine der beiden ist.
+// die stärkste Version überhaupt, auch wenn sie eine der beiden ist. Dann steht
+// darunter die stärkste, die vor ihr erschienen ist.
 function downloads(parent, c, start) {
   const d = c.d;
   const b = card(parent, start ? 'start-downloads' : 'downloads', start ? 'Downloads der neuesten Versionen' : 'Downloads je Version (neueste zuerst)', 'Zahlen von GitHub, mit Auto-Updates. Vorabversionen zählen nicht. Gelöschte Versionen stehen mit „gelöscht“. Je Reihe (5.9, 5.8 …) eine Zeile mit der Summe, alles vor 5.0 in einer. Klick auf eine Reihe zeigt ihre Versionen. Der Filter Plattform/Version wirkt hier nicht.', true);
@@ -893,8 +909,11 @@ function downloads(parent, c, start) {
   }
   groups.sort((x, y) => (x.key === 'vor 5.0') - (y.key === 'vor 5.0'));
   if (!rel.length) empty(b, 'Noch keine Daten.');
-  const older = rel.reduce((m, r) => (!m || r.gesamt > m.gesamt ? r : m), null);
-  const shownRows = start ? rel.slice(0, 2).concat(older ? [older] : []) : rel;
+  const strongest = (rows) => rows.reduce((m, r) => (!m || r.gesamt > m.gesamt ? r : m), null);
+  const best = strongest(rel);
+  const bestAt = rel.indexOf(best);
+  const before = best && bestAt < 2 ? strongest(rel.slice(bestAt + 1)) : null;
+  const shownRows = start ? rel.slice(0, 2).concat([best, before].filter(Boolean)) : rel;
   const dlMax = Math.max(1, ...(start ? [] : groups.map((g) => g.gesamt)), ...shownRows.map((r) => r.gesamt));
   const list = $('div', { class: 'liste versionen' });
   b.appendChild(list);
@@ -910,7 +929,10 @@ function downloads(parent, c, start) {
     parts(r.tag + ' · ' + short(String(r.am)) + (r.weg ? ' · gelöscht' : ''), r));
   if (start) {
     rel.slice(0, 2).forEach((r) => list.appendChild(single(r, false)));
-    if (older) list.appendChild($('div', { class: 'bar vergleich' }, parts('Vergleich, stärkste bisher: ' + older.tag + ' · ' + short(String(older.am)) + (older.weg ? ' · gelöscht' : ''), older)));
+    const compare = (label, r) => list.appendChild($('div', { class: 'bar vergleich' },
+      parts(label + ': ' + r.tag + ' · ' + short(String(r.am)) + (r.weg ? ' · gelöscht' : ''), r)));
+    if (best) compare('Vergleich, stärkste bisher', best);
+    if (before) compare('Vergleich, stärkste davor', before);
   } else if (rel.length) list.appendChild(single(rel[0], false));
   for (const g of (start ? [] : groups)) {
     const key = 'dl:' + g.key;
@@ -1289,7 +1311,7 @@ function raw(parent, c) {
   notLinked(b);
 }
 
-const CARDS = { start: startCard, startActive: (p, c) => active(p, c, true), startDownloads: (p, c) => downloads(p, c, true), running, active, staying, origin, countries, github, updates, reports, downloads,
+const CARDS = { counted, start: startCard, startActive: (p, c) => active(p, c, true), startDownloads: (p, c) => downloads(p, c, true), running, active, staying, origin, countries, github, updates, reports, downloads,
   features, who, languages, modules, plugins, pages, actions, stumbling, clicks, misses, search, raw };
 
 // ------------------------------------------------------------ Seitenleiste

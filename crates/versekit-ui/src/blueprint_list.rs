@@ -113,6 +113,8 @@ pub struct ListData {
     caps: HashMap<String, (i64, Option<String>)>,
     /// The newest patch that brought blueprints, short ([`bp::newest_patch`]): the state „new in the game“.
     new_patch: Option<String>,
+    /// The makers of the crafting page, which the list names as well ([`bp::maker`]). Set by the window.
+    pub makers: std::sync::Arc<HashMap<String, String>>,
     size_kinds: HashSet<String>,
     grade_kinds: HashSet<String>,
     /// Category and subcategory per blueprint ([`bp::classify_blueprint`]: from the recipe where the catalog
@@ -347,6 +349,7 @@ impl ListData {
             save_failed: false,
             caps: HashMap::new(),
             new_patch: None,
+            makers: std::sync::Arc::default(),
             size_kinds: HashSet::new(),
             grade_kinds: HashSet::new(),
             categories: Vec::new(),
@@ -499,6 +502,18 @@ impl ListData {
     /// Takes a state of the build from outside (a check, a picture) in place of the real one.
     pub fn set_build_progress(&mut self, seen: Option<versekit_core::build_progress::Snapshot>) {
         self.progress.set(seen);
+    }
+
+    /// See [`crate::catalog_progress::BuildWatch::hold`].
+    #[cfg(test)]
+    pub(crate) fn hold_build_progress(&mut self) {
+        self.progress.hold();
+    }
+
+    /// Whether no build changes what the list says about one.
+    #[cfg(test)]
+    pub(crate) fn build_progress_is_held(&self) -> bool {
+        self.progress.is_held()
     }
 
     /// How the last build of the list's own ended.
@@ -1266,7 +1281,7 @@ fn sub_line(data: &ListData, blueprint: &Blueprint) -> String {
     {
         parts.push(letter.to_string());
     }
-    parts.extend(blueprint.maker.clone());
+    parts.extend(bp::maker(blueprint, &data.makers).map(str::to_string));
     parts.join(" · ")
 }
 
@@ -1380,7 +1395,7 @@ fn passes(data: &ListData, state: &ListState, i: usize, search: &str, since: Opt
     let (category, subcategory) = &data.categories[i];
     let kind = bp::blueprint_kind(blueprint);
     let [pick_kind, pick_sub, pick_class, pick_size, pick_source, pick_grade, pick_patch] = &state.picks;
-    if !search.is_empty() && !bp::hits_kind(kind, search) && !bp::matches(blueprint, search) {
+    if !search.is_empty() && !bp::hits_kind(kind, search) && !bp::matches(blueprint, &data.makers, search) {
         return false;
     }
     if since.is_some_and(|since| !received_since(data, blueprint, since)) {
@@ -4428,6 +4443,23 @@ mod tests {
         assert!(at_word_bounds("abc-mk4 legs grey", "mk4 legs"));
         assert!(!at_word_bounds("warden backpack purgatory camo", "arden backpack"));
         assert!(at_word_bounds("warden backpack", "warden backpack"));
+    }
+
+    #[test]
+    fn a_blueprint_shows_and_finds_the_maker_of_the_crafting_page() {
+        let mut data = ListData::sample();
+        data.catalog.blueprints[0].maker = None;
+        data.catalog.blueprints[1].maker = Some("Own Maker".into());
+        data.catalog.blueprints[2].maker = Some("Only Here".into());
+        let keys = [0, 1].map(|i| data.catalog.blueprints[i].key.clone());
+        assert!(!keys.contains(&data.catalog.blueprints[2].key));
+        data.makers = std::sync::Arc::new(keys.into_iter().map(|key| (key, "Caldera".to_string())).collect());
+        let state = ListState::default();
+        for (i, maker) in [(0, "Caldera"), (1, "Caldera"), (2, "Only Here")] {
+            assert!(sub_line(&data, &data.catalog.blueprints[i]).ends_with(maker), "{i}");
+            assert!(passes(&data, &state, i, &maker.to_lowercase(), None), "{i}");
+        }
+        assert!(!passes(&data, &state, 1, "own maker", None), "the search finds what is shown");
     }
 
     #[test]

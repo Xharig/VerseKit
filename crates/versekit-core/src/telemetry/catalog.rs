@@ -209,6 +209,9 @@ pub enum Source {
     /// The light amplification as the plugin of the game maker reads it: the turret's while the player sits in one
     /// (the first path), otherwise the ship's (the second).
     LightAmp(&'static [u32], &'static [u32]),
+    /// The seconds to the ground, worked out from the height over ground, the vertical speed and whether the
+    /// ship stands ([`Landing`]).
+    Landing,
     /// The ten warning lamps of [`LAMPS`] as one text of ten digits, each the state of a lamp (its place in the list of
     /// states, 0 where the game sends none); no value while it sends no lamp.
     Lamps,
@@ -345,6 +348,50 @@ pub enum Reading {
     Text(String),
     /// A named state, by its text key.
     Choice(&'static str),
+    /// How the ship comes down.
+    Landing(Landing),
+}
+
+/// How the ship comes down, from its height over ground, its vertical speed and whether it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing {
+    Landed,
+    /// Level or climbing: no time to the ground.
+    Level,
+    /// Going down: metres to the ground and metres per second downwards.
+    Sinking {
+        distance: f64,
+        speed: f64,
+    },
+}
+
+impl Landing {
+    /// From this speed downwards, in metres per second, the ship counts as coming down; less is hovering.
+    pub const SINKS: f64 = 0.5;
+
+    /// `None` while the game tells neither that the ship stands nor both its height and its vertical speed
+    /// (upwards positive).
+    pub fn of(landed: bool, distance: Option<f64>, vertical: Option<f64>) -> Option<Landing> {
+        if landed {
+            return Some(Landing::Landed);
+        }
+        let (distance, vertical) = (distance?, vertical?);
+        if !distance.is_finite() || !vertical.is_finite() {
+            return None;
+        }
+        if -vertical < Landing::SINKS {
+            return Some(Landing::Level);
+        }
+        Some(Landing::Sinking { distance: distance.max(0.0), speed: -vertical })
+    }
+
+    /// The seconds to the ground at the speed of now.
+    pub fn seconds(self) -> Option<f64> {
+        match self {
+            Landing::Sinking { distance, speed } => Some(distance / speed),
+            _ => None,
+        }
+    }
 }
 
 impl Reading {
@@ -355,6 +402,7 @@ impl Reading {
             Reading::Whole(v) => Some(*v as f64),
             Reading::Flag(on) => Some(if *on { 1.0 } else { 0.0 }),
             Reading::Text(_) | Reading::Choice(_) => None,
+            Reading::Landing(landing) => landing.seconds(),
         }
     }
 }
@@ -514,6 +562,7 @@ pub const CATALOG: &[Entry] = &[
     e("hoehe", G::Flight, S::OptFloat(&[3, 2, 8, 3, 6]), U::Metres, false),
     e("radarhoehe", G::Flight, S::Float(&[3, 2, 8, 3, 7]), U::Metres, true),
     e("steigrate", G::Flight, S::Float(&[3, 2, 8, 3, 8]), U::MetresPerSecond, false),
+    e("landehilfe", G::Flight, S::Landing, U::Word, false),
     e("dichte", G::Flight, S::Float(&[3, 2, 8, 3, 9]), U::KgPerCubicMetre, false),
     e("kurs", G::Flight, S::Float(&[3, 2, 8, 3, 10]), U::Degrees, true),
     // The same heading as a compass: the degrees with the direction, a compass rose on the tile.
@@ -679,6 +728,7 @@ pub fn icon_of(entry: &Entry, reading: Option<&Reading>) -> &'static str {
 pub fn icon(entry: &Entry) -> &'static str {
     match entry.key {
         "konto" => "wallet",
+        "landehilfe" => "plane-landing",
         "fortbewegung" => "footprints",
         "rolle" => "user",
         "sitz" | "ereignis_sitz_rein" | "ereignis_sitz_raus" => "armchair",
@@ -838,7 +888,43 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
         }
         Reading::Text(text) => text.clone(),
         Reading::Choice(key) => language::t_in(lang, key),
+        Reading::Landing(landing) => match landing {
+            Landing::Landed => language::t_in(lang, "tm_c_gelandet"),
+            Landing::Level => "–".to_string(),
+            Landing::Sinking { .. } => {
+                let seconds = landing.seconds().unwrap_or_default().round() as i64;
+                language::tf_in(lang, "tm_lande_sekunden", &[("0", language::Arg::from(seconds))])
+            }
+        },
     }
+}
+
+/// The height and the sink speed behind the landing aid, written as their own tiles write them; `None` unless the
+/// ship comes down.
+pub fn landing_parts(lang: Lang, reading: &Reading) -> Option<[String; 2]> {
+    let Reading::Landing(Landing::Sinking { distance, speed }) = reading else { return None };
+    let written =
+        |key: &str, value: f64| entry(key).map(|e| shown_in(lang, e, &Reading::Number(value))).unwrap_or_default();
+    Some([written("radarhoehe", *distance), written("steigrate", -speed)])
+}
+
+/// The three lines of the landing aid where there is room for them: the time, the height and the sink speed.
+pub fn landing_lines(lang: Lang, entry: &Entry, reading: &Reading) -> Option<[String; 3]> {
+    let [distance, speed] = landing_parts(lang, reading)?;
+    let part = |key: &str, value: String| language::tf_in(lang, key, &[("0", value.into())]);
+    Some([
+        part("tm_lande_boden", shown_in(lang, entry, reading)),
+        part("tm_lande_abstand", distance),
+        part("tm_lande_sinkrate", speed),
+    ])
+}
+
+/// The one line of the landing aid where a list has room for more than the seconds: `96 m · 8 s`.
+pub fn row_text(entry: &Entry, reading: &Reading) -> Option<String> {
+    let lang = language::current();
+    let [distance, _] = landing_parts(lang, reading)?;
+    let seconds = shown_in(lang, entry, reading);
+    Some(language::tf_in(lang, "tm_lande_reihe", &[("0", distance.into()), ("1", seconds.into())]))
 }
 
 /// The separator of the names of a place in the telemetry (`Stanton › Hurston › Lorville`).
@@ -922,6 +1008,9 @@ fn short_shard(entry: &Entry, reading: &Reading) -> Option<String> {
 /// The whole text of a value that [`shown_in`] writes shorter (the shard), for its hint; `None` where the shown
 /// value is already whole.
 pub fn whole_text(entry: &Entry, reading: &Reading) -> Option<String> {
+    if let Some(lines) = landing_lines(language::current(), entry, reading) {
+        return Some(lines.join(" · "));
+    }
     let short = short_shard(entry, reading)?;
     match reading {
         Reading::Text(name) if *name != short => Some(name.clone()),
@@ -989,6 +1078,7 @@ pub fn usual(entry: &Entry) -> Reading {
             Reading::Text(example_text(entry.key).to_string())
         }
         Source::Lamps => Reading::Text("1".repeat(LAMPS.len())),
+        Source::Landing => Reading::Landing(Landing::Sinking { distance: 96.0, speed: 12.0 }),
         Source::Choice(_, names) => Reading::Choice(names.iter().copied().find(|n| !n.is_empty()).unwrap_or("")),
         Source::Availability(_) => Reading::Choice("tm_c_an"),
         Source::LastEvent => Reading::Choice(EVENT_NAMES[2]),

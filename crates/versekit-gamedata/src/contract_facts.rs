@@ -20,8 +20,8 @@
 //! pools a contract or sub contract hands out, the faction it is given for,
 //! every place it is offered at and whether it can be shared.
 //!
-//! The catalog is built for the contract generators only (a Filter on their
-//! record path), so p4kx reads no starmap, shop or loot data for it.
+//! The contracts come from the selective contract query of p4kx (`with_contracts`), made into a catalog of format 2
+//! by `catalog_v3::contract_catalog`, so p4kx reads no starmap, shop or loot data for them.
 
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -32,12 +32,6 @@ use p4kx_export::{CatalogOptions, CatalogPhase, CatalogProgress, Filter};
 use serde::Deserialize;
 
 use crate::location_targets::LocationTargets;
-
-/// The record path part that selects the contract generators.
-pub(crate) const CONTRACT_GENERATORS: &str = "records/contracts/contractgenerator/";
-
-/// The record path part that selects the location templates the location queries of the contracts search.
-pub(crate) const LOCATION_TEMPLATES: &str = "records/missiondata/pu_locations/";
 
 /// The `condition` of a location query that searches templates by their tags.
 const TAG_SEARCH: &str = "tagSearch";
@@ -117,9 +111,10 @@ impl ContractFacts {
     pub fn from_catalog(json: &[u8]) -> Result<Self, serde_json::Error> {
         let catalog: RawCatalog = serde_json::from_slice(json)?;
         let mut entries = HashMap::new();
-        for entry in catalog.contracts {
-            let Some(contract) = guid(&entry.guid) else { continue };
-            let sub = match entry.sub_contract_guid.as_deref() {
+        // Format 2 holds the entries at the top; format 3 (p4kx 0.5) under `projections.contracts.rows`.
+        for entry in catalog.contracts.into_iter().chain(catalog.projections.contracts.rows) {
+            let Some(contract) = entry.guid.get().and_then(guid) else { continue };
+            let sub = match entry.sub_contract_guid.as_ref().and_then(Text::get) {
                 Some(text) => match guid(text) {
                     Some(sub) => Some(sub),
                     None => continue,
@@ -139,7 +134,7 @@ impl ContractFacts {
                 giver: entry.giver_faction.and_then(|giver| guid(&giver.faction.guid)),
                 localities: offered.locality_guids.iter().filter_map(|text| guid(text)).collect(),
                 locations: offered.locations.iter().filter_map(|place| guid(&place.starmap_object_guid)).collect(),
-                shareable: entry.can_be_shared.and_then(|fact| fact.value),
+                shareable: entry.can_be_shared.and_then(|fact| fact.value).and_then(Flag::get),
                 queries: entry.location_queries.iter().map(|query| query.query_guid.to_ascii_lowercase()).collect(),
             };
             entries.entry((contract, sub)).or_insert(facts);
@@ -148,8 +143,9 @@ impl ContractFacts {
         Ok(Self { entries, queries, targets: LocationTargets::default() })
     }
 
-    /// The same facts with the location templates of a Basetool catalog in JSON, e.g. one [`catalog_json`] built for
-    /// the record path `LOCATION_TEMPLATES`; the places the location queries lead to are read from them.
+    /// The same facts with the location templates of a Basetool catalog in JSON, e.g. the one of the mission location
+    /// templates (`GameData::location_catalog`); the places the location queries lead to are read
+    /// from them.
     ///
     /// # Errors
     ///
@@ -198,7 +194,8 @@ impl ContractFacts {
 }
 
 /// The Basetool catalog of the records of `archive` whose path matches `filter` (all of them without a filter), as
-/// JSON.
+/// JSON. Records that cannot be read in full (encrypted ones) do not hold back the rest: the catalog then carries the
+/// records it could read and says that it is incomplete.
 ///
 /// # Errors
 ///
@@ -214,6 +211,7 @@ pub fn catalog_json(archive: &Archive, filter: Option<&str>) -> Result<Vec<u8>, 
     let options = CatalogOptions {
         filter: filter.as_ref(),
         progress: Some(&count),
+        publication_mode: p4kx_export::CatalogPublicationMode::DiagnosticPartial,
         ..CatalogOptions::new(SystemTime::UNIX_EPOCH)
     };
     report.reading_begins();
@@ -233,6 +231,55 @@ struct RawCatalog {
     contracts: Vec<RawEntry>,
     #[serde(default)]
     contract_location_queries: Vec<RawQuery>,
+    #[serde(default)]
+    projections: RawProjections,
+}
+
+/// The projections of format 3; only the contracts are read.
+#[derive(Default, Deserialize)]
+struct RawProjections {
+    #[serde(default)]
+    contracts: RawRows,
+}
+
+#[derive(Default, Deserialize)]
+struct RawRows {
+    #[serde(default)]
+    rows: Vec<RawEntry>,
+}
+
+/// A text of the catalog: plain (format 2) or wrapped with its source (`{"state": "present", "value": ..}`, format 3).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Text {
+    Plain(String),
+    Sourced { value: Option<String> },
+}
+
+impl Text {
+    fn get(&self) -> Option<&str> {
+        match self {
+            Self::Plain(text) => Some(text),
+            Self::Sourced { value } => value.as_deref(),
+        }
+    }
+}
+
+/// A flag of the catalog: plain or wrapped with its source like [`Text`].
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Flag {
+    Plain(bool),
+    Sourced { value: Option<bool> },
+}
+
+impl Flag {
+    fn get(self) -> Option<bool> {
+        match self {
+            Self::Plain(flag) => Some(flag),
+            Self::Sourced { value } => value,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -294,8 +341,8 @@ struct RawQueryRef {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawEntry {
-    guid: String,
-    sub_contract_guid: Option<String>,
+    guid: Text,
+    sub_contract_guid: Option<Text>,
     #[serde(default)]
     offered_at: Option<RawOffered>,
     #[serde(default)]
@@ -343,7 +390,7 @@ struct RawReward {
 
 #[derive(Deserialize)]
 struct RawFlag {
-    value: Option<bool>,
+    value: Option<Flag>,
 }
 
 #[cfg(test)]
@@ -383,6 +430,47 @@ mod tests {
         let sub = facts.get(guid(0x01), Some(guid(0x02))).unwrap();
         assert!(sub.rewards.is_empty() && sub.giver.is_none() && sub.shareable.is_none());
         assert!(facts.get(guid(0x02), None).is_none());
+    }
+
+    /// The form p4kx 0.5 writes (format 3, seen in a catalog of the PTU 5.0): the rows are under
+    /// `projections.contracts.rows`, the ids and the flag wear their source (`{"state": .., "value": ..}`), the
+    /// location queries stay at the top. Read as format 2 this gave an EMPTY list of contracts with a successful read.
+    const FORMAT_3: &[u8] = br#"{"schemaVersion": 3, "projections": {"shipBaseFacts": {"availability": "available", "rows": []},
+        "contracts": {"availability": "available", "rows": [
+          {"source": {"inputRef": "a0.1", "recordIndex": 71735, "subContract": null},
+           "guid": {"state": "present", "value": "10000000-0000-4000-8000-000000000001", "sourceSetComplete": true},
+           "subContractGuid": {"state": "absent", "value": null, "sourceSetComplete": true},
+           "offeredAt": {"localityGuids": ["10000000-0000-4000-8000-000000000011"],
+                         "locations": [{"starmapObjectGuid": "10000000-0000-4000-8000-000000000012", "objectType": null, "place": null}],
+                         "brokerFallback": false},
+           "giverFaction": {"source": "reputationResult",
+                            "faction": {"guid": "10000000-0000-4000-8000-000000000021", "name": "f", "displayName": null}},
+           "blueprintRewards": [{"poolGuid": "10000000-0000-4000-8000-000000000031", "source": "result", "chance": 1.0}],
+           "canBeShared": {"value": {"state": "present", "value": true}, "layer": {"state": "present", "value": "template"}},
+           "locationQueries": [{"variable": "Loc", "token": "Location", "level": "contract",
+                                "queryGuid": "AAAAAAAA-0000-4000-8000-000000000001"}]},
+          {"guid": {"state": "present", "value": "10000000-0000-4000-8000-000000000001"},
+           "subContractGuid": {"state": "present", "value": "10000000-0000-4000-8000-000000000002"},
+           "blueprintRewards": [], "canBeShared": null}]}},
+        "contractLocationQueries": [{"guid": "AAAAAAAA-0000-4000-8000-000000000001", "conditions": []}]}"#;
+
+    #[test]
+    fn the_entries_of_format_3_are_read_from_the_projections_with_their_wrapped_ids() {
+        let facts = ContractFacts::from_catalog(FORMAT_3).unwrap();
+        assert_eq!(facts.len(), 2, "a read that finds the rows under projections.contracts.rows is no empty list");
+        let guid = |last: u8| format!("10000000-0000-4000-8000-0000000000{last:02x}").parse().unwrap();
+        let contract = facts.get(guid(0x01), None).unwrap();
+        assert_eq!(contract.rewards, [(guid(0x31), Some(1.0))]);
+        assert_eq!(contract.giver, Some(guid(0x21)));
+        assert_eq!(
+            (contract.localities.as_slice(), contract.locations.as_slice()),
+            (&[guid(0x11)][..], &[guid(0x12)][..])
+        );
+        assert_eq!(contract.shareable, Some(true), "the flag wrapped with its source");
+        assert_eq!(contract.queries, ["aaaaaaaa-0000-4000-8000-000000000001"]);
+        assert!(facts.query(&contract.queries[0]).is_some(), "the location queries at the top are read as before");
+        let sub = facts.get(guid(0x01), Some(guid(0x02))).unwrap();
+        assert!(sub.shareable.is_none() && sub.rewards.is_empty());
     }
 
     #[test]

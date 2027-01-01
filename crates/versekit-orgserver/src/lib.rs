@@ -263,13 +263,13 @@ impl Config {
             let key = member.get("key").and_then(Value::as_str).unwrap_or_default();
             if key.chars().count() < MIN_KEY {
                 return Err(format!(
-                    "the key of member {id} is shorter than {MIN_KEY} characters; give every member an own random key \
+                    "the key of member {id} is shorter than {MIN_KEY} characters. Give every member an own random key \
                      (openssl rand -base64 18)"
                 ));
             }
             if EXAMPLE_KEYS.contains(&key) {
                 return Err(format!(
-                    "member {id} still has the example key of an older template; give every member an own random key"
+                    "member {id} still has the example key of an older template. Give every member an own random key"
                 ));
             }
             config = config.with_member(id, name, key);
@@ -353,7 +353,7 @@ impl Config {
                 .map(|(_, name)| *name)
                 .collect();
                 return Err(format!(
-                    "the portal needs all three Discord settings, missing: {}; set them in .env, or remove the others to leave the portal off",
+                    "the portal needs all three Discord settings, missing: {}. Set them in .env, or remove the others to leave the portal off",
                     missing.join(", ")
                 ));
             }
@@ -642,10 +642,10 @@ impl Server {
                     Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
                     Ok(text) => {
                         let root: Value = serde_json::from_str(&text).map_err(|e| {
-                            format!("{} is not valid JSON ({e}); restore a backup (backup-*/ next to it) or remove the file", file.display())
+                            format!("{} is not valid JSON ({e}). Restore a backup (backup-*/ next to it) or remove the file", file.display())
                         })?;
                         let format = root.get("format").and_then(Value::as_u64).ok_or_else(|| {
-                            format!("{} has no format number; restore a backup (backup-*/ next to it)", file.display())
+                            format!("{} has no format number. Restore a backup (backup-*/ next to it)", file.display())
                         })?;
                         if format > STATE_FORMAT {
                             return Err(format!(
@@ -932,7 +932,7 @@ impl Server {
         let mut state = self.lock();
         state.pending.retain(|p| p.expires > now);
         if state.pending.len() >= PENDING_MAX {
-            return Response::problem(429, "RATE_LIMITED", "too many logins are waiting; try again in a minute")
+            return Response::problem(429, "RATE_LIMITED", "too many logins are waiting. Try again in a minute")
                 .with_header("Retry-After", "60");
         }
         let user_code = loop {

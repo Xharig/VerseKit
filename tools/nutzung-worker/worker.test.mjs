@@ -2225,3 +2225,68 @@ test('GitHub-Besucher: der stündliche Lauf holt sie neben den Downloads, ein Fe
   assert.deepEqual(results.map((r) => r.status), ['rejected', 'fulfilled']);
   assert.equal(all(e, DAYS).length, 2);
 });
+
+// ---------------------------------------------------------------- Aktive laut Abruf
+
+import { activePerDay } from './worker.js';
+
+const NOW = Date.parse('2027-01-12T12:00:00Z');
+const stand = (tag, version, n) => ({ tag, version, stand: n });
+
+test('Aktive sind der Unterschied der Zählerstände, der erste Stand ist unvollständig', () => {
+  const rows = activePerDay([stand('2027-01-11', 'v5.15.0', 40), stand('2027-01-10', 'v5.15.0', 25),
+    stand('2027-01-12', 'v5.15.0', 47), stand('2027-01-11', 'v5.15.1', 3)], NOW);
+  assert.deepEqual(rows.map((r) => [r.tag, r.version, r.n, r.hinweis !== '', r.laeuft]), [
+    ['2027-01-10', 'v5.15.0', 25, true, false],
+    ['2027-01-11', 'v5.15.0', 15, false, false],
+    ['2027-01-11', 'v5.15.1', 3, true, false],
+    ['2027-01-12', 'v5.15.0', 7, false, true],
+  ]);
+});
+
+test('eine Lücke und ein neu begonnener Zähler sind gekennzeichnet', () => {
+  const rows = activePerDay([stand('2027-01-01', 'v5.15.0', 25), stand('2027-01-04', 'v5.15.0', 55),
+    stand('2027-01-05', 'v5.15.0', 4)], NOW);
+  assert.deepEqual(rows.map((r) => r.n), [25, 30, 4]);
+  assert.match(rows[1].hinweis, /mehrere Tage/);
+  assert.match(rows[2].hinweis, /neu begonnen/);
+});
+
+test('der stündliche Lauf legt den Stand von aktiv.json ab, nach Mitternacht noch zum Vortag', async () => {
+  const kept = [];
+  const e = env({ DB: {
+    prepare: (sql) => ({ all: async () => ({ results: [{ n: 1, je: 0 }] }),
+      bind: (...args) => ({ sql, args, run: async () => ({}), all: async () => ({ results: [] }) }) }),
+    batch: async (list) => { for (const s of list) kept.push(s); return []; },
+  } });
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify([
+    { tag_name: 'v5.15.0', published_at: '2027-01-10T10:00:00Z', assets: [
+      { name: 'VerseKit-Setup.exe', download_count: 9 }, { name: 'aktiv.json', download_count: 31 }] },
+    { tag_name: 'v5.14.0', published_at: '2027-01-01T10:00:00Z', assets: [{ name: 'VerseKit-Setup.exe', download_count: 100 }] },
+  ]), { status: 200 });
+  try {
+    await snapshot(e, Date.parse('2027-01-12T00:17:00Z'));
+  } finally {
+    globalThis.fetch = real;
+  }
+  const aktiv = kept.filter((s) => /INTO aktiv_stand/.test(s.sql));
+  assert.deepEqual(aktiv.map((s) => s.args), [['2027-01-11', 'v5.15.0', 31]]);
+  // The file never counts as a download.
+  const bestand = kept.filter((s) => /INTO download_bestand/.test(s.sql));
+  assert.deepEqual(bestand.map((s) => s.args.slice(0, 4)), [['v5.15.0', 9, 0, 9], ['v5.14.0', 100, 0, 100]]);
+});
+
+test('the website leaves aktiv.json out of the download sum', async () => {
+  const source = readFileSync(new URL('../../assets/seite.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('function zahlHolen(');
+  const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
+  const assets = [{ name: 'VerseKit-Setup.exe', download_count: 9 }, { name: 'aktiv.json', download_count: 500 }];
+  const box = {
+    downloads: null, fassung: 'v5.15.0', zahlZeigen: () => {}, sessionStorage: { setItem: () => {} },
+    fetch: async () => ({ ok: true, json: async () => [{ tag_name: 'v5.15.0', assets }] }),
+  };
+  vm.runInNewContext(body + 'zahlHolen(1, 0);', box);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(box.downloads, 9);
+});

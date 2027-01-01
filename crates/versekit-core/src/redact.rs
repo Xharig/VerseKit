@@ -21,7 +21,7 @@
 //! Replaced: the home folder (`<heim>`), a Documents folder outside it
 //! (`<dokumente>`) and its own parent (`<eigener-ordner>`), every further
 //! occurrence of the user name (`<benutzer>`), and credentials: the report
-//! address, Discord webhooks, tokens, JWTs, `Authorization`/`DPoP` headers.
+//! address, Discord webhooks, tokens, JWTs, `Authorization`/`DPoP`/`X-VerseKit-Token` headers.
 //! Other paths (a game folder on `D:\`) stay.
 //!
 //! Beyond 4.12, for lines of the game's log in a report: the player handles
@@ -49,13 +49,25 @@ const GENERIC_PARENTS: [&str; 6] = ["users", "benutzer", "home", "onedrive", "da
 
 // Python's `\s` also covers `\x1c` to `\x1f`.
 const WEBHOOK: &str = r"(?i)https://[\w.-]*discord(?:app)?\.com/api/webhooks/[^\s\x1C-\x1F]+";
-const AUTH_HEADER: &str = r"(?i)((?:Authorization|DPoP|DPoP-Nonce|Idempotency-Key)[\s\x1C-\x1F]*[:=][\s\x1C-\x1F]*)(?:(?:DPoP|Bearer)[\s\x1C-\x1F]+)?[^\s\x1C-\x1F,;]+";
+const AUTH_HEADER: &str = r#"(?i)((?:Authorization|X-VerseKit-Token|DPoP|DPoP-Nonce|Idempotency-Key)["']?[\s\x1C-\x1F]*[:=][\s\x1C-\x1F]*["']?)(?:(?:DPoP|Bearer|Basic|token)[\s\x1C-\x1F]+)?[^\s\x1C-\x1F,;]+"#;
+/// A sign-in value without its header: only a long one with a digit is one.
+const BARE_SCHEME: &str = r"(?i)\b((?:Bearer|Basic|token)[ \t]+)([A-Za-z0-9+/_.~=-]{16,})";
+/// A home folder of anyone, also of another computer (a crash place out of a library names one).
+const WINDOWS_HOME: &str = r#"(?i)[A-Za-z]:(?:\\{1,2}|/)(?:Users|Benutzer)(?:\\{1,2}|/)[^\\/\n"'<>|:*?]{1,100}"#;
+const UNIX_HOME: &str = r#"/(?:home|Users)/[^/\s"'<>:]{1,100}"#;
+/// The address of a network card.
+const MAC: &str = r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}";
 /// The passphrase of the game telemetry, as the `user.cfg`, the profile or a log line of the game may name it:
 /// everything behind the name goes.
 const TELEMETRY_KEY: &str = r"(?i)(telemetry\.?passphrase)[^\r\n]*[^\s]";
 const JWT: &str = r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*";
+/// Keys of GitHub, classic and fine grained, and a private key in PEM form (to its end, or the rest of the text).
+const GITHUB_TOKEN: &str = r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})";
+const PRIVATE_KEY: &str = r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)";
+/// The token of the KRT website, wherever it stands.
+const KARTELL_TOKEN: &str = r"\bkv_[A-Za-z0-9_-]{16,}";
 const FORM_SECRET: &str = r"(\b(?:refresh_token|access_token|device_code|client_secret)=)[^&\s\x1C-\x1F]+";
-const CREDENTIAL: &str = r"(?i)([?&](?:token|key|api[_-]?key|apikey|secret|auth|password|passwd|pw|access[_-]?token|signature|sig|refresh[_-]?token|device[_-]?code|handoff)=)[^&\s\x1C-\x1F]+";
+const CREDENTIAL: &str = r"(?i)([?&](?:token|key|api[_-]?key|apikey|secret|auth|password|passwd|pw|access[_-]?token|signature|sig|refresh[_-]?token|client[_-]?secret|device[_-]?code|handoff)=)[^&\s\x1C-\x1F]+";
 
 /// The player number after a name without underscore (a thing or a figure of the game has one,
 /// `Harvestable_Oza_123`) behind `for`, `by` or `Kill:`, or after a handle already replaced:
@@ -78,7 +90,14 @@ const PLAIN_HOSTS: [&str; 2] = ["localhost", "localhost.localdomain"];
 struct Patterns {
     webhook: Regex,
     auth_header: Regex,
+    bare_scheme: Regex,
+    windows_home: Regex,
+    unix_home: Regex,
+    mac: Regex,
     jwt: Regex,
+    github_token: Regex,
+    private_key: Regex,
+    kartell_token: Regex,
     telemetry_key: Regex,
     form_secret: Regex,
     credential: Regex,
@@ -98,7 +117,14 @@ fn patterns() -> Option<&'static Patterns> {
             Some(Patterns {
                 webhook: Regex::new(WEBHOOK).ok()?,
                 auth_header: Regex::new(AUTH_HEADER).ok()?,
+                bare_scheme: Regex::new(BARE_SCHEME).ok()?,
+                windows_home: Regex::new(WINDOWS_HOME).ok()?,
+                unix_home: Regex::new(UNIX_HOME).ok()?,
+                mac: Regex::new(MAC).ok()?,
                 jwt: Regex::new(JWT).ok()?,
+                github_token: Regex::new(GITHUB_TOKEN).ok()?,
+                private_key: Regex::new(PRIVATE_KEY).ok()?,
+                kartell_token: Regex::new(KARTELL_TOKEN).ok()?,
                 telemetry_key: Regex::new(TELEMETRY_KEY).ok()?,
                 form_secret: Regex::new(FORM_SECRET).ok()?,
                 credential: Regex::new(CREDENTIAL).ok()?,
@@ -116,7 +142,7 @@ fn patterns() -> Option<&'static Patterns> {
 
 /// The marks a redaction sets. A text redacted once is often redacted again (the error log, then the report):
 /// no name is looked for inside them.
-const MARKS: [&str; 12] = [
+const MARKS: [&str; 13] = [
     "<heim>",
     "<dokumente>",
     "<eigener-ordner>",
@@ -129,6 +155,7 @@ const MARKS: [&str; 12] = [
     "<IP>",
     "<MAIL>",
     "<KENNUNG>",
+    "<MAC>",
 ];
 
 /// `replace` applied to the stretches of `text` between the [`MARKS`], which stay as they are.
@@ -172,6 +199,37 @@ fn replace_word(text: &str, needle: &Regex, mark: &str) -> String {
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Every match of `pattern` whose neighbours (the character before it, the text behind it) let it pass.
+fn replace_standing(text: &str, pattern: &Regex, mark: &str, alone: impl Fn(Option<char>, &str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for found in pattern.find_iter(text) {
+        if !alone(text[..found.start()].chars().next_back(), &text[found.end()..]) {
+            continue;
+        }
+        out.push_str(&text[last..found.start()]);
+        out.push_str(mark);
+        last = found.end();
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Home folders of others and network card addresses; the relay replaces the same (`lib/text.js`).
+fn replace_foreign(text: &str, p: &Patterns) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let text = replace_standing(text, &p.windows_home, "<heim>", |before, _| !before.is_some_and(word));
+    let text =
+        replace_standing(&text, &p.unix_home, "<heim>", |before, _| !before.is_some_and(|c| word(c) || c == '<'));
+    replace_standing(&text, &p.mac, "<MAC>", |before, after| {
+        let mut after = after.chars();
+        let next = after.next();
+        !before.is_some_and(|c| word(c) || c == '-')
+            && !next.is_some_and(|c| word(c) || c == '-')
+            && !(next == Some(':') && after.next().is_some_and(|c| c.is_ascii_hexdigit()))
+    })
 }
 
 /// IPv4 addresses with each part up to 255, standing alone; `127.0.0.1` stays.
@@ -365,6 +423,17 @@ impl Redactor {
             .as_ref()
     }
 
+    /// A name the player states on purpose: it stays, but a key, a mail address or an IP address inside it goes.
+    pub fn redact_name(&self, name: &str) -> String {
+        let done = self.redact_secrets(name.to_string()).and_then(|text| {
+            let p = patterns()?;
+            let text = p.mail.replace_all(&text, NoExpand("<MAIL>"));
+            let text = replace_ipv4(&text, &p.ipv4);
+            Some(replace_ipv6(&text, &p.ipv6))
+        });
+        done.unwrap_or_else(|| REDACT_FAILED.to_string())
+    }
+
     fn try_redact(&self, text: &str) -> Option<String> {
         let mut text = text.to_string();
         for variant in variants(&self.home) {
@@ -410,6 +479,7 @@ impl Redactor {
                 c[0].to_string()
             }
         });
+        let text = replace_foreign(&text, p);
         let text = replace_ipv4(&text, &p.ipv4);
         Some(replace_ipv6(&text, &p.ipv6))
     }
@@ -432,10 +502,16 @@ impl Redactor {
             text = text.replace(&passphrase, "<geheim>");
         }
         let p = patterns()?;
+        let text = p.private_key.replace_all(&text, NoExpand("<geheim>"));
+        let text = p.github_token.replace_all(&text, NoExpand("<geheim>"));
         let text = p.webhook.replace_all(&text, NoExpand("<meldeadresse>"));
         let text = p.auth_header.replace_all(&text, "${1}<geheim>");
+        let text = p.bare_scheme.replace_all(&text, |c: &regex::Captures| {
+            if c[2].bytes().any(|b| b.is_ascii_digit()) { format!("{}<geheim>", &c[1]) } else { c[0].to_string() }
+        });
         let text = p.telemetry_key.replace_all(&text, "${1} <geheim>");
         let text = p.jwt.replace_all(&text, NoExpand("<geheim>"));
+        let text = p.kartell_token.replace_all(&text, NoExpand("<geheim>"));
         let text = p.form_secret.replace_all(&text, "${1}<geheim>");
         Some(p.credential.replace_all(&text, "${1}<geheim>").into_owned())
     }
@@ -548,11 +624,25 @@ mod tests {
         assert_eq!(r.redact("GET https://x.de/a?id=3&token=geheim&b=1"), "GET https://x.de/a?id=3&token=<geheim>&b=1");
         assert_eq!(r.redact("Authorization: Bearer abc.def"), "Authorization: <geheim>");
         assert_eq!(r.redact("DPoP-Nonce: n1"), "DPoP-Nonce: <geheim>");
+        // The token of the KRT website goes with its header and also where it stands alone.
+        let token = crate::kartell::double::TOKEN;
+        assert_eq!(r.redact("X-VerseKit-Token: abc.def"), "X-VerseKit-Token: <geheim>");
+        assert_eq!(r.redact(&format!("x-versekit-token={token}, b")), "x-versekit-token=<geheim>, b");
+        assert_eq!(r.redact(&format!("Text ({token})")), "Text (<geheim>)");
         for line in ["server.game.telemetry.passphrase = abc123", "name=\"GameTelemetryPassphrase\" value=\"abc123\"/>"]
         {
             assert!(!r.redact(line).contains("abc123"), "{}", r.redact(line));
         }
         assert_eq!(r.redact("t eyJhbGciOi.eyJzdWIiOi.sig"), "t <geheim>");
+        // Keys of GitHub and private keys, put together here so no key stands in the file.
+        for token in [format!("ghp_{}", "A1".repeat(18)), format!("github_pat_{}", "b2".repeat(20))] {
+            assert_eq!(r.redact(&format!("x {token} y")), "x <geheim> y");
+        }
+        let key = format!("-----BEGIN {k}-----\nMIIabc\n-----END {k}-----", k = "RSA PRIVATE KEY");
+        assert_eq!(r.redact(&format!("a {key} b")), "a <geheim> b");
+        // A key of GitHub and the token of the KRT website in one text: both go.
+        let both = format!("g ghp_{} k kv_{} e", "A1".repeat(18), "c3".repeat(21));
+        assert_eq!(r.redact(&both), "g <geheim> k <geheim> e");
         assert_eq!(r.redact("refresh_token=xyz&a=1"), "refresh_token=<geheim>&a=1");
         assert_eq!(r.redact("an https://bericht.xharig.com/bericht"), "an <meldeadresse>");
         let own = redactor("/home/spieler", &[("VERSEKIT_BERICHT_ZIEL", " https://example.org/hook ")]);

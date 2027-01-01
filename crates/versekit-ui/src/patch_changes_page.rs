@@ -215,9 +215,18 @@ impl PatchChangesState {
     }
 
     /// [`Self::sample`] as a released program shows it: no test channel.
-    pub fn sample_released() -> PatchChangesState {
+    #[cfg(test)]
+    pub(crate) fn sample_released() -> PatchChangesState {
         let mut state = PatchChangesState::with_source(Source::Sample(Arc::new(sample_data(false))));
         state.seen = Some(BTreeSet::from(["4.9.0-LIVE.2".to_string()]));
+        state.build();
+        state
+    }
+
+    /// The page for a picture: shields and a ship with the values the game had in 4.10.3 and has in 5.0.0.
+    pub fn showcase() -> PatchChangesState {
+        let mut state = PatchChangesState::with_source(Source::Sample(Arc::new(showcase_data())));
+        state.seen = Some(BTreeSet::from(["4.10.3-LIVE.13220821".to_string()]));
         state.build();
         state
     }
@@ -527,22 +536,66 @@ fn keep_seen(paths: &Paths, seen: &BTreeSet<String>) {
 
 // ------------------------------------------------------------------ The preview
 
+/// One entry of a made-up build: numbers as numbers, everything else as text.
+fn sample_entry(fields: &[(&str, &str)]) -> versekit_core::stands::Entry {
+    use versekit_core::stands::Leaf;
+    fields
+        .iter()
+        .map(|(k, v)| {
+            let leaf = v.parse::<i64>().map(Leaf::Int).ok().or_else(|| v.parse::<f64>().map(Leaf::number).ok());
+            (k.to_string(), leaf.unwrap_or_else(|| Leaf::Text(v.to_string())))
+        })
+        .collect()
+}
+
+/// Shields of size 1 and the cargo hold of the MPUV Cargo, with the values of the builds 4.10.3 and 5.0.0.
+fn showcase_data() -> Sample {
+    // Name, shield HP and pause after a hit, each before and after.
+    const SHIELDS: [(&str, [&str; 2], [&str; 2]); 5] = [
+        ("FR-66", ["3168", "3707"], ["4.79", "7.2"]),
+        ("SecureHyde", ["3168", "3707"], ["6.33", "9.5"]),
+        ("AllStop", ["3168", "3707"], ["5.75", "8.6"]),
+        ("Palisade", ["2160", "2527"], ["4.17", "6.3"]),
+        ("Jaghte", ["1920", "2246"], ["3.86", "5.8"]),
+    ];
+    let stand = |build: &str, date: &str, side: usize| {
+        let mut stand = Stand::new("LIVE", build, date, "sample");
+        let mut put = |area: &str, key: &str, fields: &[(&str, &str)]| {
+            stand.areas.entry(area.to_string()).or_default().entries.insert(key.to_string(), sample_entry(fields));
+        };
+        for (i, (name, hp, delay)) in SHIELDS.iter().enumerate() {
+            let (id, key) = (format!("s{i}"), format!("item_name_{i}"));
+            put(
+                "katalog.werte",
+                &id,
+                &[
+                    ("art", "schild"),
+                    ("name", &key),
+                    ("w.schild_hp", hp[side]),
+                    ("w.verzoegerung_treffer", delay[side]),
+                ],
+            );
+            put("werte.items", &id, &[("name", name), ("size", "1")]);
+        }
+        let cargo = ["2", "4"][side];
+        put("schiffe.schiffe", "one", &[("id", "one"), ("name", "Argo MPUV Cargo"), ("werte.fracht", cargo)]);
+        stand
+    };
+    let (new, old) = (("5.0.0-LIVE.13468618", "2026-12-19"), ("4.10.3-LIVE.13220821", "2026-11-14"));
+    let names: String = SHIELDS.iter().enumerate().map(|(i, s)| format!("item_name_{i}={}\n", s.0)).collect();
+    Sample {
+        patches: [new, old].map(|(build, date)| (build.to_string(), date.to_string())).to_vec(),
+        stands: vec![stand(new.0, new.1, 1), stand(old.0, old.1, 0)],
+        names: change_names::Names::parse(&names),
+    }
+}
+
 /// Made-up builds: two of the live game and, where asked, two of a test channel.
 fn sample_data(with_test: bool) -> Sample {
-    use versekit_core::stands::{Entry, Leaf};
-    let entry = |fields: &[(&str, &str)]| -> Entry {
-        fields
-            .iter()
-            .map(|(k, v)| {
-                let leaf = v.parse::<i64>().map(Leaf::Int).ok().or_else(|| v.parse::<f64>().map(Leaf::number).ok());
-                (k.to_string(), leaf.unwrap_or_else(|| Leaf::Text(v.to_string())))
-            })
-            .collect()
-    };
     let stand = |channel: &str, build: &str, hp: &str, newer: bool| {
         let mut stand = Stand::new(channel, build, "2026-01-01", "sample");
         let mut put = |area: &str, key: &str, fields: &[(&str, &str)]| {
-            stand.areas.entry(area.to_string()).or_default().entries.insert(key.to_string(), entry(fields));
+            stand.areas.entry(area.to_string()).or_default().entries.insert(key.to_string(), sample_entry(fields));
         };
         for (i, name) in ["FR-66", "Castra", "PIN", "Rhada", "Allure"].iter().enumerate() {
             let delay = if newer { "7.2" } else { "4.79" };

@@ -203,10 +203,28 @@ pub fn gauge_or_none(entry: &Entry, reading: Option<&Reading>, limits: &Limits) 
     reading.and_then(|r| gauge(entry, r, limits))
 }
 
+/// Below these seconds to the ground the landing aid turns yellow and red; from [`LANDING_FULL`] on its ring is
+/// full.
+pub const LANDING_YELLOW: f64 = 10.0;
+pub const LANDING_RED: f64 = 5.0;
+const LANDING_FULL: f64 = 30.0;
+
 /// The ring of `entry` with `reading`; `None` for a value without one.
 pub fn gauge(entry: &Entry, reading: &Reading, limits: &Limits) -> Option<Gauge> {
     if entry.is_lamp() {
         return Some(Gauge::Lamp { tone: lamp_tone(catalog::lamp_state(Some(reading))) });
+    }
+    if let Reading::Landing(landing) = reading {
+        return landing.seconds().map(|seconds| {
+            let tone = if seconds < LANDING_RED {
+                Tone::Red
+            } else if seconds < LANDING_YELLOW {
+                Tone::Yellow
+            } else {
+                Tone::Accent
+            };
+            Gauge::Fill { share: (seconds / LANDING_FULL).clamp(0.0, 1.0) as f32, tone }
+        });
     }
     let value = match reading {
         Reading::Number(v) if v.is_finite() => *v,

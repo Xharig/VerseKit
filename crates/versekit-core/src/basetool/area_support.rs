@@ -196,7 +196,11 @@ pub fn pull_generic(
 
 /// The send routes whose change sets keep their `Idempotency-Key` until an answer comes: the same set sent again
 /// after a lost answer goes under the key it first went with.
-pub const KEPT_KEY_ROUTES: [&str; 2] = [crate::basetool::scopes::ROUTE_REFINERY, crate::basetool::scopes::ROUTE_SHIPS];
+pub const KEPT_KEY_ROUTES: [&str; 3] = [
+    crate::basetool::scopes::ROUTE_REFINERY,
+    crate::basetool::scopes::ROUTE_SHIPS,
+    crate::basetool::scopes::ROUTE_LOADOUTS,
+];
 
 /// Where the kept keys stand in the sync state: route → hash of the change set → key.
 const KEPT_KEYS: &str = "kept_keys";

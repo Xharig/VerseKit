@@ -61,6 +61,10 @@ crate = "versekit-gamedata"
 allow = ["GPL-3.0-only"]
 
 [[licenses.exceptions]]
+crate = "versekit-licences"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
 crate = "versekit-orgserver"
 allow = ["GPL-3.0-only"]
 

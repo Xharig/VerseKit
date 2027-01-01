@@ -100,6 +100,9 @@ fn faults(key: &str, tab: usize, size: egui::Vec2) -> Vec<String> {
     if let Some(which) = TABBED_PAGES.iter().position(|(p, ..)| *p == key) {
         page.tab_of[which] = tab;
     }
+    // A fixed state of the catalog build: another test of the same process may build one, and its strip would move
+    // the list between two frames.
+    page.show_catalog_build(None, None);
     for _ in 0..4 {
         probe::take();
         probe::take_areas();
@@ -157,6 +160,9 @@ fn no_long_list_scrolls_its_head_away_and_each_leads_back_up() {
     // What the probe notes stays in its thread, so the pages can be looked at side by side.
     let next = std::sync::atomic::AtomicUsize::new(0);
     let look = || {
+        // Language, scheme, contrast and motion are shared by all tests: each looker keeps its own, so no other test
+        // changes the layout between two frames.
+        let _language = crate::language_lock();
         let mut found = Vec::new();
         while let Some((key, tab, size)) = views.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             found.extend(faults(key, *tab, *size));

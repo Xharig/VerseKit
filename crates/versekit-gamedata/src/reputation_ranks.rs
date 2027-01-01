@@ -32,9 +32,6 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Deserialize;
 use versekit_core::injection::ranks::Threshold;
 
-/// The record path part that selects the reputation scopes, standings and contexts.
-pub(crate) const REPUTATION_RECORDS: &str = "libs/foundry/records/reputation/";
-
 /// `versekit_core::injection::ranks::refresh` with the archive `versekit_core::paths` finds: read only when the
 /// stored thresholds do not fit `game_version`, and not while the game runs (the old ones stay until the next
 /// time); a failed reading goes to the error log and keeps the old ones.

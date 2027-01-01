@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use versekit_core::language::{self, Lang};
 use versekit_core::streamdeck::{self, Action, Command, Phase, State};
-pub use versekit_core::streamdeck::{PROFILE_DEVICES, PROFILE_EDITION, profile_base, shipped_profile};
+pub use versekit_core::streamdeck::{PROFILE_DEVICES, PROFILE_EDITION, edition_for, profile_base, shipped_profile};
 use versekit_core::telemetry::action::{HELD_DOWN, HOLDABLE, USUALLY_LISTED};
 use versekit_core::telemetry::catalog;
 
@@ -74,11 +74,13 @@ pub struct Device {
     pub id: String,
     pub kind: u64,
     pub name: String,
+    /// Columns and rows of its keys, where the Stream Deck program says them.
+    pub size: Option<(u64, u64)>,
 }
 
-/// The kinds of device the Stream Deck program reports for a virtual deck (`deviceInfo.type` 14, „MCP Deck“, and 11,
-/// „Virtual Stream Deck“): no hardware, so neither a profile nor the hint that one is missing.
-pub const VIRTUAL_KINDS: [u64; 2] = [14, 11];
+/// The kind of the „MCP Deck“ (`deviceInfo.type` 14, model „AI Stream Deck“): the deck the Stream Deck program keeps
+/// for tools that connect to it. Nobody looks at it, so it gets neither a profile nor the hint that one is missing.
+pub const TOOL_DECK: u64 = 14;
 
 /// The symbol of a page key: that of the page where the profiles have one, otherwise the one of the action.
 pub fn page_icon(page: &str) -> &'static str {
@@ -114,6 +116,10 @@ pub fn start_tab(kind: versekit_core::streamdeck_panel::Kind, settings: &Value) 
 #[cfg(test)]
 pub const PROFILE_VERSION: &str = "5.14";
 
+/// The same for the profiles whose pages changed since: those with 8 x 4 keys that choose their pages.
+#[cfg(test)]
+pub const CHOOSING_VERSION: &str = "5.15";
+
 /// How long the next device waits at most for its offer after the one before: the Stream Deck program installs one
 /// profile at a time, and its question may stay open. A key of the plugin that appears on the device offered at least
 /// [`OFFER_SETTLED`] after the offer ends the wait sooner (the installed profile shows).
@@ -128,16 +134,34 @@ pub fn offer_mark(device: &str, edition: u32) -> String {
     if edition <= 1 { device.to_string() } else { format!("{device}#{edition}") }
 }
 
+/// The setting of the key of an area whose pages are chosen: the number of the first of them.
+pub const SETTING_FIRST: &str = "erste";
+/// The key of the area shown, held this long, goes back to its selection page.
+pub const AREA_HOLD: Duration = EMOTE_TAP;
+/// The first edition with the pages chosen on selection pages: a key of an earlier one counts other pages.
+const PAGES_CHOSEN_SINCE: u64 = 12;
+
+/// The key of the area shown, on a device that chooses its pages: it acts when it comes up, as held long it
+/// does something else.
+fn is_shown_area(key: &Key) -> bool {
+    key.action == Action::PageSwitch && key.settings["aktiv"] == true && key.settings[SETTING_FIRST].is_u64()
+}
+
 /// The page a page switch key leads to. A key of a group of subpages, pressed on a page of its own group, goes to the
 /// next subpage of the group (after the last, to the first); pressed from another group it goes to the first one.
 fn page_of_switch_key(settings: &Value) -> Option<u64> {
     let first = settings["seite_nr"].as_u64()?;
     let dots = settings[new_keys::SETTING_DOTS].as_u64().unwrap_or(0);
-    if dots < 2 || settings["aktiv"] != true {
+    if settings["aktiv"] != true || (dots < 2 && !settings[SETTING_FIRST].is_u64()) {
         return Some(first);
     }
-    let at = settings[new_keys::SETTING_DOT].as_u64().unwrap_or(0).min(dots - 1);
-    Some(first + (at + 1) % dots)
+    let at = settings[new_keys::SETTING_DOT].as_u64().unwrap_or(0);
+    // The key of an area with selection pages names the first page of the area beside the selection page. No dot
+    // is filled on the selection page: from there the first page follows.
+    if let Some(start) = settings[SETTING_FIRST].as_u64() {
+        return Some(if at >= dots { start } else { start + (at + 1) % dots });
+    }
+    Some(first + (at.min(dots - 1) + 1) % dots)
 }
 
 /// The name a shipped profile has in the manifest and in `switchToProfile`: its path without the extension.
@@ -174,6 +198,9 @@ pub struct Plugin {
     /// Why VerseKit gave no state; `None` while it answers.
     pub missing: Option<Missing>,
     pub bindings: HashMap<String, Binding>,
+    /// The game actions the game has switched off, as VerseKit reads them from the game data: the choice says so, a
+    /// key with one stays as it is.
+    switched_off: std::collections::HashSet<String>,
     bindings_mark: Option<String>,
     /// The pictures last sent, so the same one is not sent again.
     shown: HashMap<String, String>,
@@ -202,7 +229,7 @@ pub struct Plugin {
     /// The hint about a device without a profile last told VerseKit.
     told_hint: Option<Option<String>>,
     /// The devices with a profile last told to VerseKit, and the number of the last wish to offer profiles.
-    told_devices: Option<Vec<(String, String, Option<u64>)>>,
+    told_devices: Option<Vec<streamdeck::DeckDevice>>,
     offer_wish: Option<u64>,
     /// Whether VerseKit was told that a key "Zahlen" is on a deck (`None` while it was told nothing).
     told_numbers: Option<bool>,
@@ -248,8 +275,15 @@ pub struct Plugin {
     launch_due: Option<Instant>,
     /// Whether the state said last that the game runs.
     game_running: bool,
-    /// Devices a switch at the start of the game was sent to and not seen yet.
-    launch_sent: std::collections::HashSet<String>,
+    /// Devices sent to an installed profile (at the start of the game, after a change of their size) and not seen
+    /// there yet, with that profile.
+    launch_sent: HashMap<String, String>,
+    /// The last size of each deck whose size the player sets, also after it was disconnected.
+    sizes: HashMap<String, (u64, u64)>,
+    /// Decks whose new size asks for another profile, and since when it is the same.
+    resized: HashMap<String, Instant>,
+    /// The profile offered after a change of the size, the page it is to show and since when, by device.
+    page_goal: HashMap<String, (String, u64, Instant)>,
     /// Whether a start of the game was told in this run of the plugin.
     launch_seen: bool,
     /// The program last told as started was the shader run of the launcher: its end is no end of the game.
@@ -625,13 +659,17 @@ impl Plugin {
             state: None,
             missing: None,
             bindings: HashMap::new(),
+            switched_off: std::collections::HashSet::new(),
             bindings_mark: None,
             shown: HashMap::new(),
             held: HashMap::new(),
             end_sent: HashMap::new(),
             launch_due: None,
             game_running: false,
-            launch_sent: std::collections::HashSet::new(),
+            launch_sent: HashMap::new(),
+            sizes: HashMap::new(),
+            resized: HashMap::new(),
+            page_goal: HashMap::new(),
             launch_seen: false,
             shader_run: false,
             game_seen: if cfg!(test) { || None } else { versekit_core::game_start::game_process_seen },
@@ -721,6 +759,7 @@ impl Plugin {
         if watch {
             self.switch_waiting.insert(device.to_string(), (page, self.now()));
         }
+        self.page_goal.remove(device);
         vec![
             json!({"event": "switchToProfile", "context": self.uuid, "device": device, "payload": {"profile": profile_name(profile), "page": page}}),
         ]
@@ -732,7 +771,10 @@ impl Plugin {
     fn switch_by_key(&mut self, context: &str, key: &Key) -> Vec<Value> {
         let page = page_of_switch_key(&key.settings);
         let profile = key.settings["profil"].as_str().and_then(|p| crate::pack::packed_profile(p, self.edition));
-        let (Some(page), Some(profile)) = (page, profile) else { return vec![Self::alert(context)] };
+        let (Some(mut page), Some(profile)) = (page, profile) else { return vec![Self::alert(context)] };
+        if let Some(start) = self.start_for_outdated_key(&key.settings, &profile) {
+            page = start;
+        }
         // The page the player chose stays: a wish that waited for the keys to come up is dropped.
         self.page_pending = None;
         let out = self.switch_page_by(&key.device, &profile, page, true, true);
@@ -744,11 +786,18 @@ impl Plugin {
         out
     }
 
+    /// The page a key of an earlier edition leads to where the pages of `profile` are chosen: that edition counted
+    /// other pages, so its number would hit any page. The start page instead.
+    fn start_for_outdated_key(&self, settings: &Value, profile: &str) -> Option<u64> {
+        let outdated = settings["ausgabe"].as_u64()? < PAGES_CHOSEN_SINCE;
+        let names = self.pages.get(profile).filter(|names| outdated && sizes::chooses(names))?;
+        Some(self.start_page(names, self.game_reported()).unwrap_or(0) as u64)
+    }
+
     /// The name of the page of the shipped profile `device` shows, where the plugin switched it there.
     fn page_shown(&self, device: &str) -> Option<String> {
         let number = usize::try_from(*self.device_page.get(device)?).ok()?;
-        let kind = self.devices.iter().find(|d| d.id == device)?.kind;
-        let profile = shipped_profile(profile_base(kind)?, self.lang(), self.edition);
+        let profile = self.profile_here(self.devices.iter().find(|d| d.id == device)?)?;
         self.pages.get(&profile)?.get(number).cloned()
     }
 
@@ -762,15 +811,6 @@ impl Plugin {
         }
     }
 
-    /// Keeps that the profile `profile` of the plugin is installed for `device`; the event that saves it.
-    fn remember_profile(&mut self, device: &str, profile: &str) -> Option<Value> {
-        if self.global["profil_da"][device] == profile {
-            return None;
-        }
-        self.global["profil_da"][device] = json!(profile);
-        Some(self.save_global())
-    }
-
     /// The game started: the switch is due in a moment, once.
     fn game_starts(&mut self) {
         self.game_on = true;
@@ -779,7 +819,7 @@ impl Plugin {
     }
 
     /// The switch after a start of the game, once a run and device: a device that has the profile of the plugin
-    /// and does not show it goes there. The mark says until the end of the game whether the device goes back then,
+    /// and does not show it goes there, also from the profile of another size. The mark says until the end of the game whether the device goes back then,
     /// also over a new start of the plugin; a device that showed the profile already goes back too.
     fn follow_launch(&mut self) -> Vec<Value> {
         let now = self.now();
@@ -795,15 +835,12 @@ impl Plugin {
             let fresh = self.global["auto_spiel"][id]["seit"]
                 .as_u64()
                 .is_some_and(|since| time.saturating_sub(since) < MARK_MAX_AGE);
-            if fresh || VIRTUAL_KINDS.contains(&device.kind) {
+            if fresh || device.kind == TOOL_DECK {
                 continue;
             }
-            let Some(profile) = self.global["profil_da"][id].as_str().map(String::from) else { continue };
-            if !self.profiles.contains(&profile) {
-                continue;
-            }
+            let Some(profile) = self.installed_here(&device) else { continue };
             let back = self.table.auto_profile && !self.unlinked.iter().any(|d| d == id);
-            let switch = back && !self.shows_profile(id);
+            let switch = back && (!self.shows_profile(id) || self.shows_other_size(&device, &profile));
             // A switch of an earlier start of this run stays noted.
             let owed = self.global["auto_spiel"][id]["geschaltet"] == true;
             self.global["auto_spiel"][id] = json!({"geschaltet": back || owed, "seit": time});
@@ -821,7 +858,8 @@ impl Plugin {
             self.empty_since.insert(id.to_string(), now);
             self.entering.retain(|d| d != id);
             self.switch_waiting.insert(id.to_string(), (page.map_or(0, |p| p as u64), now));
-            self.launch_sent.insert(id.to_string());
+            self.launch_sent.insert(id.to_string(), profile.clone());
+            self.page_goal.remove(id);
             out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": id, "payload": payload}));
             out.push(note(&format!("Spiel gestartet: {profile} auf Gerät {id}")));
         }
@@ -868,10 +906,10 @@ impl Plugin {
     /// The profile of the plugin for `device`: the one known to be installed there, else the shipped one of its kind.
     fn profile_of_device(&self, device: &str) -> Option<String> {
         let shipped = |profile: &String| self.profiles.contains(profile);
-        self.global["profil_da"][device].as_str().map(String::from).filter(shipped).or_else(|| {
-            let kind = self.devices.iter().find(|d| d.id == device)?.kind;
-            Some(shipped_profile(profile_base(kind)?, self.lang(), self.edition)).filter(shipped)
-        })
+        match self.devices.iter().find(|d| d.id == device) {
+            Some(device) => self.installed_here(device).or_else(|| self.fitting(device).filter(shipped)),
+            None => self.global["profil_da"][device].as_str().map(String::from).filter(shipped),
+        }
     }
 
     /// The key that opens the profile of the plugin, pressed on a profile of the player: the device goes there by a
@@ -914,13 +952,16 @@ impl Plugin {
         let mut out = Vec::new();
         for device in late {
             self.switch_waiting.remove(&device);
-            // No key came after a start of the game: the profile may be gone. No later start asks for it.
-            if self.launch_sent.remove(&device)
-                && self.devices.iter().any(|d| d.id == device)
-                && let Some(installed) = self.global["profil_da"].as_object_mut()
-                && installed.remove(&device).is_some()
+            // No key came although the profile was seen there: it may be gone. No later switch asks for it.
+            if let Some(profile) = self.launch_sent.remove(&device)
+                && let Some(known) = self.devices.iter().find(|d| d.id == device).cloned()
             {
-                out.push(self.save_global());
+                out.extend(self.forget_profile(&device, &profile));
+                // The profile of the size before still shows and stays linked.
+                if self.shown_profile(&known).is_some_and(|shown| shown != profile) {
+                    out.push(note(&format!("Gerät {device}: {profile} fehlt, das gezeigte Profil bleibt")));
+                    continue;
+                }
             }
             if !self.unlinked.contains(&device) {
                 self.unlinked.push(device.clone());
@@ -1075,14 +1116,13 @@ impl Plugin {
                     self.switch_seen(device);
                 }
                 // A key that carries the edition of the plugin proves that profile is on this device.
-                let proof = (payload["settings"]["ausgabe"] == self.edition)
-                    .then(|| payload["settings"]["profil"].as_str())
-                    .flatten()
+                let proof = payload["settings"]["profil"]
+                    .as_str()
                     .and_then(|p| crate::pack::packed_profile(p, self.edition))
-                    // A key copied to another kind of device proves nothing there.
                     .filter(|profile| {
-                        kind.and_then(profile_base).is_some_and(|base| {
-                            [Lang::De, Lang::En].iter().any(|l| *profile == shipped_profile(base, *l, self.edition))
+                        crate::pack::profile_of(profile, self.edition).is_some_and(|(made_for, base, _)| {
+                            // A key copied to another kind of device proves nothing there.
+                            kind == Some(made_for) && payload["settings"]["ausgabe"] == edition_for(base, self.edition)
                         })
                     });
                 let installed = proof.and_then(|profile| self.remember_profile(device, &profile));
@@ -1114,6 +1154,7 @@ impl Plugin {
                 self.shown.remove(&context);
                 let mut out = vec![note(&line), event("setTitle", &context, json!({"title": ""}))];
                 out.extend(installed);
+                out.extend(self.reach_goal(device, &column));
                 out.extend(self.first_page(device, &column));
                 if let Some(settings) = updated {
                     out.push(note(&format!("Taste {context} auf den neuen Stand gebracht")));
@@ -1199,13 +1240,17 @@ impl Plugin {
             }
             "propertyInspectorDidAppear" => self.inspector(&context),
             "sendToPlugin" => self.inspector_asked(&context, payload, verse),
-            "deviceDidConnect" => {
+            "deviceDidConnect" | "deviceDidChange" => {
+                let info = &message["deviceInfo"];
                 let device = Device {
                     id: message["device"].as_str().unwrap_or("").to_string(),
-                    kind: message["deviceInfo"]["type"].as_u64().unwrap_or(u64::MAX),
-                    name: message["deviceInfo"]["name"].as_str().unwrap_or("").to_string(),
+                    kind: info["type"].as_u64().unwrap_or(u64::MAX),
+                    name: info["name"].as_str().unwrap_or("").to_string(),
+                    size: info["size"]["columns"].as_u64().zip(info["size"]["rows"].as_u64()),
                 };
-                let line = format!("Gerät {} Typ {} „{}“", device.id, device.kind, device.name);
+                let size = device.size.map_or(String::new(), |(columns, rows)| format!(" {columns}×{rows}"));
+                let line = format!("Gerät {} Typ {} „{}“{size}", device.id, device.kind, device.name);
+                self.take_size(&device);
                 self.devices.retain(|d| d.id != device.id);
                 self.devices.push(device);
                 let mut out = vec![note(&line)];
@@ -1365,6 +1410,10 @@ impl Plugin {
             }
             self.table = table;
         }
+        self.switched_off = value[streamdeck::FIELD_SWITCHED_OFF]
+            .as_array()
+            .map(|names| names.iter().filter_map(|n| n.as_str().map(String::from)).collect())
+            .unwrap_or_default();
         self.bindings = value["aktionen"]
             .as_array()
             .map(|list| {
@@ -2261,6 +2310,11 @@ impl Plugin {
         if key.action == Action::Version {
             return Vec::new();
         }
+        if is_shown_area(&key) {
+            let now = self.now();
+            self.pressed.insert(context.to_string(), now);
+            return Vec::new();
+        }
         if key.action == Action::PageSwitch {
             return self.switch_by_key(context, &key);
         }
@@ -2530,6 +2584,16 @@ impl Plugin {
         let held_for = self.pressed.remove(context).map(|at| self.now().saturating_duration_since(at));
         let key = self.keys.get(context).cloned();
         if let (Some(key), Some(held_for)) = (&key, held_for)
+            && is_shown_area(key)
+        {
+            let mut key = key.clone();
+            if held_for >= AREA_HOLD {
+                // Held long it is the key of an area not shown: it leads to the selection page.
+                key.settings["aktiv"] = Value::Null;
+            }
+            return self.switch_by_key(context, &key);
+        }
+        if let (Some(key), Some(held_for)) = (&key, held_for)
             && Self::counts(key)
         {
             return self.switch_counted(context, key, held_for, verse);
@@ -2577,11 +2641,9 @@ impl Plugin {
     fn back_to_page(&mut self, key: &Key) -> Vec<Value> {
         let Some(page) = key.settings["zurueck_seite"].as_u64() else { return Vec::new() };
         let Some(device) = self.devices.iter().find(|d| d.id == key.device).cloned() else { return Vec::new() };
-        let Some(base) = profile_base(device.kind) else { return Vec::new() };
-        let profile = shipped_profile(base, self.lang(), self.edition);
-        if !self.profiles.contains(&profile) {
+        let Some(profile) = self.profile_here(&device).filter(|p| self.profiles.contains(p)) else {
             return Vec::new();
-        }
+        };
         // The emote page is another one than the page it goes back to: a switch that brings no key is unlinked.
         self.switch_page(&device.id, &profile, page, true)
     }
@@ -2626,6 +2688,7 @@ impl Plugin {
         for device in &back {
             self.entering.retain(|d| d != device);
             self.end_sent.insert(device.clone(), self.now());
+            self.page_goal.remove(device);
             out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device, "payload": {}}));
             out.push(note(&format!("Spiel beendet: Bitte um das vorige Profil auf Gerät {device}")));
         }
@@ -2732,8 +2795,7 @@ impl Plugin {
         self.page_pending = None;
         let mut out = Vec::new();
         for device in self.devices.clone() {
-            let Some(base) = profile_base(device.kind) else { continue };
-            let profile = shipped_profile(base, self.lang(), self.edition);
+            let Some(profile) = self.profile_here(&device) else { continue };
             let Some(names) = self.profiles.contains(&profile).then(|| self.pages.get(&profile)).flatten() else {
                 continue;
             };
@@ -2924,6 +2986,7 @@ impl Plugin {
             || !self.switch_waiting.is_empty()
             || self.launch_due.is_some()
             || self.page_pending.is_some()
+            || self.sizes_due()
             || !self.vitals_alarm.is_empty()
             || self.moves()
     }
@@ -2941,6 +3004,7 @@ impl Plugin {
         out.extend(self.follow_end());
         out.extend(self.follow_launch());
         out.extend(self.follow_missed_end());
+        out.extend(self.follow_sizes(verse));
         out.extend(self.carry_out_page_wish());
         let due: Vec<String> =
             self.motion.iter().filter(|(_, (_, _, at))| *at <= now).map(|(c, _)| c.clone()).collect();
@@ -3058,12 +3122,11 @@ impl Plugin {
                 }
             }
         }
-        let (lang, edition) = (self.lang(), self.edition);
         let shipped = self
             .devices
             .iter()
-            .filter_map(|d| profile_base(d.kind))
-            .filter_map(|base| self.profile_actions.get(&shipped_profile(base, lang, edition)))
+            .filter_map(|d| self.profile_here(d).or_else(|| self.fitting(d)))
+            .filter_map(|profile| self.profile_actions.get(&profile))
             .flatten();
         let mut names: Vec<String> = Vec::new();
         for name in self.seen_actions.iter().chain(shipped) {
@@ -3166,7 +3229,7 @@ impl Plugin {
                 // Why it cannot be pressed, in the words the key would say.
                 let hint = if sendable { String::new() } else { self.t(&format!("sd_ga_{}", b.kind)) };
                 json!({"id": id, "name": b.name, "gruppe": b.group, "art": b.kind, "taste": b.key,
-                       "sendbar": sendable, "hinweis": hint})
+                       "sendbar": sendable, "hinweis": hint, "abgeschaltet": self.switched_off.contains(id)})
             })
             .collect();
         let texts: serde_json::Map<String, Value> = [
@@ -3199,6 +3262,7 @@ impl Plugin {
             "sd_pi_zurueck_h",
             "sd_pi_zurueck_bsp",
             "sd_pi_seite_waehlen",
+            "sd_pi_abgeschaltet",
             "sd_pi_nur_sendbar",
             "sd_pi_nur_sendbar_h",
             "sd_pi_wert",
@@ -3355,7 +3419,8 @@ impl Plugin {
         })
     }
 
-    /// Offers the shipped profile in the language of VerseKit once per device; says when a device has none.
+    /// Offers the shipped profile in the language of VerseKit once per device (and size, where the player sets it);
+    /// says when a device has none.
     fn offer_profiles(&mut self, verse: &mut dyn Verse) -> Vec<Value> {
         if !self.global_read || self.state.is_none() || self.missing.is_some() {
             return Vec::new();
@@ -3379,31 +3444,31 @@ impl Plugin {
                 .devices
                 .iter()
                 .filter(|d| wanted.as_ref().is_none_or(|id| *id == d.id))
-                .map(|d| offer_mark(&d.id, self.edition))
+                .filter_map(|d| Some(sizes::size_mark(&d.id, d.kind, d.base()?, self.edition)))
                 .collect();
             wished.clone_from(&marks);
             self.offered.retain(|mark| !marks.contains(mark));
             self.offer_waiting = None;
         }
-        let shown: Vec<(String, String, Option<u64>)> = self
+        let shown: Vec<streamdeck::DeckDevice> = self
             .devices
             .iter()
-            .filter(|d| !VIRTUAL_KINDS.contains(&d.kind) && profile_base(d.kind).is_some())
+            .filter(|d| d.base().is_some())
             .take(streamdeck::MAX_DEVICES)
             .map(|d| {
                 let name: String = d.name.chars().filter(|c| !c.is_control()).take(64).collect();
-                (d.id.clone(), if name.trim().is_empty() { "Stream Deck".to_string() } else { name }, Some(d.kind))
+                let name = if name.trim().is_empty() { "Stream Deck".to_string() } else { name };
+                streamdeck::DeckDevice { id: d.id.clone(), name, kind: Some(d.kind), size: d.size }
             })
             .collect();
         if self.told_devices.as_ref() != Some(&shown) && verse.command(&Command::Devices(shown.clone())).is_ok() {
             self.told_devices = Some(shown);
         }
         for device in self.devices.clone() {
-            // A device without keys of its own (the virtual deck of a tool) gets no profile and no hint.
-            if VIRTUAL_KINDS.contains(&device.kind) {
+            if device.kind == TOOL_DECK {
                 continue;
             }
-            let Some(base) = profile_base(device.kind) else {
+            let Some(base) = device.base() else {
                 hint = Some(device.name.clone());
                 continue;
             };
@@ -3412,12 +3477,15 @@ impl Plugin {
                 hint = Some(device.name.clone());
                 continue;
             }
-            let mark = offer_mark(&device.id, self.edition);
+            let mark = sizes::size_mark(&device.id, device.kind, base, self.edition);
             if self.offered.contains(&mark) || self.offer_waiting.is_some() {
                 continue;
             }
+            if !wished.contains(&mark) && !self.size_lets_offer(&device) {
+                continue;
+            }
             // VerseKit opened this profile already, and there is only one device it can be for: not a second question.
-            let alone = self.devices.iter().filter(|d| profile_base(d.kind) == Some(base)).count() == 1;
+            let alone = self.devices.iter().filter(|d| d.base() == Some(base)).count() == 1;
             let by_versekit = self.state.as_ref().map(streamdeck::profile_asked_of).unwrap_or_default();
             if alone && !wished.contains(&mark) && by_versekit.iter().any(|b| b == base) {
                 self.offered.push(mark);
@@ -3427,7 +3495,13 @@ impl Plugin {
             self.offered.push(mark);
             self.offer_waiting = Some((device.id.clone(), now));
             changed = true;
-            out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device.id, "payload": {"profile": profile_name(&profile)}}));
+            let mut payload = json!({"profile": profile_name(&profile)});
+            if let Some(page) = self.offer_for_size(&device, &profile) {
+                payload["page"] = json!(page);
+            }
+            out.push(
+                json!({"event": "switchToProfile", "context": self.uuid, "device": device.id, "payload": payload}),
+            );
             out.push(note(&format!("switchToProfile {} für Gerät {}", profile_name(&profile), device.id)));
             // VerseKit keeps it, so it does not open the same profile beside this question.
             let _ = verse.command(&Command::ProfileAsked(device.id.clone()));
@@ -3536,6 +3610,7 @@ fn catalogue_choices(lang: language::Lang) -> Vec<Value> {
 
 mod new_dials;
 mod new_keys;
+mod sizes;
 
 #[cfg(test)]
 mod edition5;

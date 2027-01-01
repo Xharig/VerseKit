@@ -530,7 +530,34 @@ function compact(rel) {
     vorab: !!rel.prerelease,
     windows: (rel.assets || []).filter((a) => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0),
     linux: (rel.assets || []).filter((a) => a.name.endsWith('.AppImage')).reduce((s, a) => s + a.download_count, 0),
+    // The fetches of `aktiv.json`: one per installation and day. null = the release does not have the file.
+    aktiv: (rel.assets || []).filter((a) => a.name === 'aktiv.json').map((a) => a.download_count)[0] ?? null,
   };
+}
+
+// The day a count belongs to. The run shortly after midnight (UTC) still closes the day before: a day then
+// reaches from about 00:17 to 00:17, and its last count holds the fetches just before midnight too.
+const countDay = (now) => new Date(now - 3600000).toISOString().slice(0, 10);
+
+// Active per day and version from the counts: the difference to the count before. Incomplete are the first count
+// of a version (everything since it came out), a day after a gap (it holds several days) and a count below the one
+// before (the file was replaced, GitHub counts anew). `laeuft`: the day is still open.
+export function activePerDay(rows, now = Date.now()) {
+  const before = {};
+  const out = [];
+  for (const r of [...rows].sort((a, b) => a.tag.localeCompare(b.tag))) {
+    const prev = before[r.version];
+    before[r.version] = r;
+    let n = r.stand, hinweis = 'erster Stand, unvollständig';
+    if (prev && r.stand < prev.stand) hinweis = 'Zähler neu begonnen, unvollständig';
+    else if (prev) {
+      n = r.stand - prev.stand;
+      const gap = Date.parse(r.tag) - Date.parse(prev.tag) > 86400000;
+      hinweis = gap ? 'mehrere Tage zusammen, unvollständig' : '';
+    }
+    out.push({ tag: r.tag, version: r.version, n, hinweis, laeuft: r.tag === countDay(now) });
+  }
+  return out;
 }
 
 export async function downloads(env, now = Date.now()) {
@@ -634,7 +661,11 @@ async function data(env, ctx, days) {
     stored(env, 'rueckkehr_ab').then((r) => (r && typeof r.data === 'string' ? r.data : null)),
   ]);
   const github = await trafficData(env, since2);
-  return { github, tage: t.results || [], merkmale: m.results || [], downloads: dl.liste,
+  const staende = await env.DB.prepare('SELECT tag, version, stand FROM aktiv_stand').all()
+    .then((r) => r.results || []).catch(() => []);
+  // Over all counts, so that nothing at the start of the period passes for a first one.
+  const aktive = activePerDay(staende.filter((r) => Number.isInteger(r.stand))).filter((r) => r.tag >= since2);
+  return { github, aktive, tage: t.results || [], merkmale: m.results || [], downloads: dl.liste,
            downloads_stand: dl.stand, downloads_alt: dl.alt, kurzlinks: links.results || [],
            bestand: bestand.results || [], verlauf: verlauf.results || [],
            seiten: nav[0], seiten_wege: nav[1], seiten_klicks: nav[2], seiten_fehlgriffe: nav[3],
@@ -777,6 +808,14 @@ export async function snapshot(env, now = Date.now()) {
   const { results } = await env.DB.prepare(
     'SELECT COUNT(*) AS n, SUM(gesamt) AS je FROM download_bestand').all();
   const row = (results && results[0]) || { n: 0, je: 0 };
+  // On its own: while the table is missing, the downloads are still recorded.
+  const counted = dl.liste.filter((r) => Number.isInteger(r.aktiv));
+  if (counted.length) {
+    await env.DB.batch(counted.map((r) => env.DB.prepare(
+      'INSERT INTO aktiv_stand (tag, version, stand) VALUES (?1, ?2, ?3) ' +
+      'ON CONFLICT (tag, version) DO UPDATE SET stand = ?3'
+    ).bind(countDay(now), r.tag, r.aktiv))).catch(() => {});
+  }
   const win = dl.liste.reduce((a, r) => a + r.windows, 0);
   const lin = dl.liste.reduce((a, r) => a + r.linux, 0);
   await env.DB.prepare(
@@ -892,7 +931,7 @@ async function exportAll(env) {
   for (const t of tables) {
     out[t] = (await env.DB.prepare('SELECT * FROM ' + t).all()).results || [];
   }
-  for (const t of [...NAV_TABLES, 'installationen_alter', 'rueckkehr', ...NEW_TABLES, 'github_tage', 'github_herkunft']) {
+  for (const t of ['aktiv_stand', ...NAV_TABLES, 'installationen_alter', 'rueckkehr', ...NEW_TABLES, 'github_tage', 'github_herkunft']) {
     out[t] = await env.DB.prepare('SELECT * FROM ' + t).all()
       .then((r) => r.results || []).catch(() => []);
   }

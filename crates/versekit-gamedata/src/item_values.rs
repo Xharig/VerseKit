@@ -45,6 +45,7 @@
 use p4kx_dataforge::{RecordTree, StructValue};
 
 use crate::Localization;
+use crate::catalog::described;
 use crate::description_stats::{flow, running_state};
 use crate::fields::{Trees, class_name, component, integer, number, structs, structure, text};
 use crate::recipes::english;
@@ -241,6 +242,8 @@ pub(crate) fn read(tree: &RecordTree<'_>, trees: &mut Trees<'_, '_>, texts: &Loc
             .or_else(|| text(Some(maker.root()), "Code").map(str::to_string))
             .or_else(|| Some(class_name(&maker).to_string()))
     });
+    let described_manufacturer = english(structure(definition, "Localization"), "Description", texts)
+        .and_then(|description| described(&description, "Manufacturer"));
     let attach_type = text(definition, "Type").map(str::to_string);
     let item_type = item_type(attach_type.as_deref());
     let mut stats = std::collections::BTreeMap::new();
@@ -282,6 +285,7 @@ pub(crate) fn read(tree: &RecordTree<'_>, trees: &mut Trees<'_, '_>, texts: &Loc
         grade: integer(definition, "Grade"),
         manufacturer,
         manufacturer_record,
+        described_manufacturer,
         weapon,
         stats,
         beams: Vec::new(),

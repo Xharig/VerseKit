@@ -56,6 +56,8 @@ pub enum Error {
     Reputation { source: Cause },
     /// p4kx could not build its whole catalog (the places where raw materials lie), or its JSON could not be read.
     Places { source: Cause },
+    /// The archive changed while it was read (the launcher wrote it): what was read is a mix and does not count.
+    ArchiveChanged,
 }
 
 impl Error {
@@ -85,6 +87,7 @@ impl fmt::Display for Error {
             Self::Places { .. } => {
                 f.write_str("cannot read the places of the raw materials of the game data with p4kx")
             }
+            Self::ArchiveChanged => f.write_str("the game data changed while they were read"),
         }
     }
 }
@@ -94,6 +97,7 @@ impl std::error::Error for Error {
         match self {
             Self::NoGameFolder
             | Self::Cancelled
+            | Self::ArchiveChanged
             | Self::MissingEntry { .. }
             | Self::TooLarge { .. }
             | Self::Encrypted { .. } => None,

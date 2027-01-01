@@ -92,6 +92,31 @@ pub fn read_item_traits(file: &str) -> std::collections::HashMap<String, ItemTra
         .collect()
 }
 
+type Makers = std::sync::Arc<std::collections::HashMap<String, String>>;
+
+/// The makers of [`ITEM_TRAITS_FILE`] by GUID in lower case. The file is read once for each state of it.
+fn item_makers(file: &str) -> Makers {
+    type State = (String, Option<std::time::SystemTime>, u64);
+    static KEPT: Mutex<Option<(State, Makers)>> = Mutex::new(None);
+    let Ok(meta) = std::fs::metadata(file) else { return Makers::default() };
+    let state = (file.to_string(), meta.modified().ok(), meta.len());
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((of, makers)) = kept.as_ref()
+        && *of == state
+    {
+        return makers.clone();
+    }
+    let makers: Makers = std::sync::Arc::new(
+        read_item_traits(file)
+            .into_iter()
+            .filter(|(_, traits)| !traits.maker.is_empty())
+            .map(|(guid, traits)| (guid, traits.maker))
+            .collect(),
+    );
+    *kept = Some((state, makers.clone()));
+    makers
+}
+
 /// The sections whose size the game data decide: parts of ships. The size of a helmet or a jacket says nothing.
 const SIZED_SECTIONS: [&str; 4] = ["Systems", "Vehicle Weapons", "Propulsion", "Utility"];
 
@@ -422,9 +447,18 @@ fn pair_of(value: Option<&Value>) -> Option<(Value, String)> {
 
 impl Catalog {
     /// Reads the stored file; without a usable one the catalog is empty. Where a part was looked up after the
-    /// catalog was fetched, its prices there are the newer ones ([`take_younger`]).
+    /// catalog was fetched, its prices there are the newer ones ([`take_younger`]). The makers are the ones the game
+    /// data name now, also where the catalog was fetched before they were read.
     pub fn load(paths: &Paths) -> Catalog {
         let mut catalog = Catalog::stored(paths);
+        if !catalog.parts.is_empty() {
+            let makers = item_makers(&paths.app_file(ITEM_TRAITS_FILE));
+            for part in &mut catalog.parts {
+                if let Some(maker) = makers.get(&part.code.to_ascii_lowercase()) {
+                    part.maker.clone_from(maker);
+                }
+            }
+        }
         if catalog.knows_outlets() {
             take_younger(&mut catalog, &mut Shops::stored(paths));
         }
@@ -1642,6 +1676,14 @@ mod tests {
         );
         assert_eq!(items.iter().find(|i| i.name == "Ping").map(|i| i.class.as_str()), Some("Stealth"));
         assert!(!asked.lock().unwrap().iter().any(|u| *u == format!("{SOURCE_ATTRIBUTES}19")));
+        // The game data name another maker later: the stored catalog shows it without being fetched again.
+        let before = asked.lock().unwrap().len();
+        std::fs::write(&file, r#"{"format": 1, "teile": {"u-frost": {"hersteller": "Maker Of The Description"}}}"#)
+            .unwrap();
+        let items = Catalog::load(&paths).items();
+        let maker = |name: &str| items.iter().find(|i| i.name == name).map(|i| i.maker.clone()).unwrap();
+        assert_eq!((maker("Frostline").as_str(), maker("Ping").as_str()), ("Maker Of The Description", "Wen"));
+        assert_eq!(asked.lock().unwrap().len(), before);
         let _ = std::fs::remove_dir_all(folder);
     }
 

@@ -43,10 +43,11 @@ def shown_name(name, lang):
     return NAMES_EN.get(german, german) if lang == "EN" else german
 PICTURES = ROOT / "streamdeck-plugin" / "tasten-bilder"
 # The version at the end of the name of every profile, kept beside the edition in the plugin.
-PROFILE_VERSION = re.search(
-    r'PROFILE_VERSION: &str = "([^"]+)"',
-    (ROOT / "crates" / "versekit-streamdeck" / "src" / "plugin.rs").read_text(encoding="utf-8"),
-).group(1)
+_PLUGIN_SOURCE = (ROOT / "crates" / "versekit-streamdeck" / "src" / "plugin.rs").read_text(encoding="utf-8")
+PROFILE_VERSION, CHOOSING_VERSION = (
+    re.search(rf'{name}: &str = "([^"]+)"', _PLUGIN_SOURCE).group(1)
+    for name in ("PROFILE_VERSION", "CHOOSING_VERSION")
+)
 REQUESTS = {}
 
 
@@ -62,6 +63,12 @@ STEM = "VerseKit-StreamDeck-PlusXL"
 BACK = "Zurück|z|back|undo-2"
 BACK_PAGE, BACK_ROW, BACK_COL, BACK_TAKES = "Übersicht", 0, 6, "Auftrag|v|auftrag_fortschritt"
 NAMES_EN["Zurück"] = "Back"
+
+
+def under_name(page, lang):
+    """The page of an area as written small under the name of the area."""
+    short = {"Körper": "Vitals", "Zielhilfe": "Pips", "Flughilfe": "IFCS"}.get(page, page)
+    return EN_PAGES.get(short, short) if lang == "EN" else short
 
 
 def rows_with_back(page):
@@ -465,8 +472,7 @@ class Builder:
                     settings["aktiv"] = True
                 # The page of the area written small under its name: the page shown, or the first of the area.
                 under = page["name"] if inside else pages[first_of[name]][1]["name"]
-                under = {"Körper": "Vitals", "Zielhilfe": "Pips", "Flughilfe": "IFCS"}.get(under, under)
-                settings["unter"] = EN_PAGES.get(under, under) if lang == "EN" else under
+                settings["unter"] = under_name(under, lang)
                 action = base_action("seitenwechsel", settings, shown, f"{context}/side{g_row}")
                 action["States"][0]["TitleColor"] = "#9ce430"
                 keypad[f"0,{g_row}"] = action

@@ -33,6 +33,7 @@ CLAUDE.md
 # Zeile hier steht, und verweigert sonst den Dienst.
 .sperrliste
 tools/bericht-worker/.wrangler/
+tools/bericht-worker/.zurueck/
 tools/bericht-worker/node_modules/
 tools/nutzung-worker/.wrangler/
 tools/nutzung-worker/node_modules/

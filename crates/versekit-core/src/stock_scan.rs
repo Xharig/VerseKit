@@ -423,7 +423,7 @@ impl TilePrint {
                         seen += 1;
                     }
                 }
-                means.push((seen * 2 > all).then(|| sum as f64 / seen as f64));
+                means.push((seen * 2 > all).then_some(sum as f64 / seen as f64));
             }
         }
         let known: Vec<f64> = means.iter().flatten().copied().collect();

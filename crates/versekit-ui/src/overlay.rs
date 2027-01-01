@@ -35,12 +35,12 @@ use versekit_core::armistice::Zone;
 use versekit_core::contested::{LAMPS, Lamp, OverlayLine, Phase};
 use versekit_core::contracts::OBJECTIVES_MAX;
 use versekit_core::language::{Phrase, t, tf};
-use versekit_core::live_contracts::Line as ContractLine;
+use versekit_core::live_contracts::{Behind, Line as ContractLine};
 use versekit_core::overlay::{BarSide, Message, Row, Rows, Shown};
 pub use versekit_core::overlay_tabs::Pane;
 use versekit_core::theme::{Color, IconTint, Scheme};
 
-use crate::widgets::{TabSize, corner_marks, rounded_corner_marks};
+use crate::widgets::{TabFit, TabSize, corner_marks, rounded_corner_marks};
 use crate::{box_radius, color};
 
 /// Height of the bar in points.
@@ -62,6 +62,8 @@ pub struct View<'a> {
     pub contracts: &'a [ContractLine],
     /// The most contracts the game allows at a time, for the head of the bar (`3/10`).
     pub contracts_max: usize,
+    /// What stands behind a running contract.
+    pub behind: Behind,
     /// Whether a standing bounty contract shows its count of kills.
     pub bounty_line: bool,
     /// The contracts that ended in this session and wait to be taken again, one finished line each ("title ·
@@ -135,6 +137,8 @@ pub struct View<'a> {
     pub compass_inside: bool,
     /// The question whether to follow another channel of the game, above everything else; `None` while there is none.
     pub channel: Option<&'a ChannelPrompt>,
+    /// An answer to an own report is unread: the text of the line above the tabs.
+    pub report_line: Option<&'a str>,
 }
 
 /// The question about the channel of the game, with its two answers and their hints.
@@ -212,6 +216,8 @@ pub struct DashTile {
     pub lamps: Option<[u8; 10]>,
     /// The whole value where `value` is shortened (the full name of the shard): it stands on hover.
     pub whole: Option<String>,
+    /// What the view with rows writes instead of `value`, where it has room for more than a small tile.
+    pub row: Option<String>,
     /// The value is a text (a place, a name): the row view gives it the room before the name where both do not fit,
     /// and it takes shorter forms of itself ([`versekit_core::telemetry::catalog::place_forms`]) before it is cut.
     pub text: bool,
@@ -243,6 +249,18 @@ fn hint_rect_id() -> egui::Id {
     egui::Id::unique("overlay-hinweis-stelle")
 }
 
+/// A tooltip that is never wider than its window: egui wraps it at 500 points, and the overlay is narrower.
+fn tooltip(response: Response, text: &str) -> Response {
+    // The frame of the tooltip and a margin at both sides.
+    let room = response.ctx.content_rect().width() - 4.0 * PAD;
+    let width = room.min(response.ctx.global_style().spacing.tooltip_width).max(BAR_BUTTON);
+    egui::Tooltip::for_enabled(&response).width(width).show(|ui| {
+        ui.set_max_width(width);
+        ui.label(text);
+    });
+    response
+}
+
 /// Shows `meaning` on hover: as a tooltip, or, where the view gives its hints to a window of its own, only in `hint`
 /// once the pointer rested on it as long as a tooltip waits.
 fn hover_hint(ui: &Ui, response: Response, meaning: &str, hint: &mut Option<String>) -> Response {
@@ -257,7 +275,7 @@ fn hover_hint(ui: &Ui, response: Response, meaning: &str, hint: &mut Option<Stri
             *hint = Some(meaning.to_string());
             remember(ui);
         }
-        return response.on_hover_text(meaning);
+        return tooltip(response, meaning);
     }
     if response.hovered() {
         let delay = ui.style().interaction.tooltip_delay;
@@ -371,6 +389,10 @@ pub struct Output {
     pub hide: Option<String>,
     /// The hide buttons of the contract lines in window points, in the order of the lines.
     pub hide_buttons: Vec<Rect>,
+    /// The player chose what stands behind a running contract.
+    pub behind: Option<Behind>,
+    /// The two choices of it in window points, while the contracts are drawn.
+    pub behind_buttons: Vec<(Behind, Rect)>,
     /// The player took the hiding back (the button of the line that says a contract was hidden).
     pub unhide: bool,
     /// That button in window points; `None` while the line is not drawn.
@@ -392,6 +414,12 @@ pub struct Output {
     pub open_bank: bool,
     /// The hint "the Basetool waits for you" was clicked: the text key of the row that was clicked.
     pub open_notice: Option<&'static str>,
+    /// The line or a row about an own report was clicked: "Meine Meldungen" of the main window opens.
+    pub open_reports: bool,
+    /// The cross of the line about an answer: it goes until the next start of the program.
+    pub hide_report_line: bool,
+    /// That line and its cross in window points; `None` while it is not drawn.
+    pub report_line: Option<(Rect, Rect)>,
     /// The player asked to install the waiting update now (the button of its line, only while the game is closed).
     pub update_now: bool,
     /// That button in window points, and whether it can be used; `None` while the line is not drawn.
@@ -846,13 +874,15 @@ fn row_hint_key(entry: &Row) -> &'static str {
 }
 
 /// One row: its icon and its texts, wrapping instead of cutting off.
-fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, out: &mut Output) {
+fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, locked: bool, out: &mut Output) {
     let meaning = t(row_hint_key(entry));
     let (icon, tint, name, line, line_color) = match entry {
         Row::Found { name, kind, code, time, caught_up } => {
             ("check", scheme.accent, Some(name.clone()), Row::found_line(kind, code, time, *caught_up), scheme.sub)
         }
-        Row::Hint { text, .. } => ("info", scheme.sub, None, text.render(), scheme.sub),
+        Row::Hint { text, .. } => {
+            (if report_row(entry) { "bug" } else { "info" }, scheme.sub, None, text.render(), scheme.sub)
+        }
         Row::Catalog { name, kind, time, watch_title } => {
             let (icon, tint, first) = match watch_title {
                 Some(title) => ("star", scheme.yellow, tf("ov_jetzt_craftbar", &[("0", title.as_str().into())])),
@@ -888,13 +918,13 @@ fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, out: &mut Output) {
                 }
                 _ => None,
             };
-            if let Some(key) = notice {
-                let text = RichText::new(&line).small().color(color(scheme.accent)).underline();
-                let label = egui::Label::new(text).wrap().sense(Sense::click());
-                let hint = t("ov_hinweis_oeffnen");
-                let shown = ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&hint);
-                shown.widget_info(|| WidgetInfo::labeled(Role::Link, true, &line));
-                if shown.clicked() {
+            // With the lock closed the clicks go to the game: nothing looks as if it took one.
+            if report_row(entry) && !locked {
+                if link(ui, scheme, &line, &t("ov_meldung_oeffnen")) {
+                    out.open_reports = true;
+                }
+            } else if let Some(key) = notice {
+                if link(ui, scheme, &line, &t("ov_hinweis_oeffnen")) {
                     out.open_notice = Some(key);
                 }
             } else {
@@ -905,6 +935,65 @@ fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, out: &mut Output) {
     if ui.clip_rect().contains_rect(shown.response.rect) {
         out.visible_rows += 1;
     }
+}
+
+/// Whether a row tells about an own report: it opens "Meine Meldungen".
+fn report_row(entry: &Row) -> bool {
+    matches!(entry, Row::Hint { text: Message::Phrase(p), .. }
+        if versekit_core::my_reports::HINT_KEYS.contains(&p.key.as_str()))
+}
+
+/// The text of a row as a link; `true` when it was clicked.
+fn link(ui: &mut Ui, scheme: &Scheme, line: &str, hint: &str) -> bool {
+    let text = RichText::new(line).small().color(color(scheme.accent)).underline();
+    let label = egui::Label::new(text).wrap().sense(Sense::click());
+    let shown = tooltip(ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand), hint);
+    shown.widget_info(|| WidgetInfo::labeled(Role::Link, true, line));
+    shown.clicked()
+}
+
+/// The line about an unread answer, above the tabs on every tab: the sign of "Fehler melden", the text as a link and
+/// the cross that hides it until the next start. With the lock closed the clicks go to the game: then only the text
+/// stands there, without underline and without cross.
+fn report_line(ui: &mut Ui, s: &Scheme, text: &str, locked: bool, out: &mut Output) {
+    let mut drawn = Rect::NOTHING;
+    let right = ui.cursor().left() + ui.available_width();
+    let cross_room = if locked { 0.0 } else { BAR_BUTTON + 4.0 };
+    let column = (ui.available_width() - cross_room).max(40.0);
+    // Room above and below, so that the cross, higher than one line of text, stays inside the row.
+    let room = ((BAR_BUTTON - BAR_ICON) / 2.0).max(0.0);
+    ui.allocate_ui_with_layout(vec2(column, 0.0), Layout::top_down(Align::Min), |ui| {
+        ui.set_width(column);
+        ui.add_space(room);
+        let shown = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (icon, _) = ui.allocate_exact_size(vec2(BAR_ICON, BAR_ICON), Sense::hover());
+            if let Some(image) = crate::icons::image("bug", s.accent, BAR_ICON - 2.0) {
+                image.paint_at(ui, Rect::from_center_size(icon.center(), Vec2::splat(BAR_ICON - 2.0)));
+            }
+            if locked {
+                ui.add(egui::Label::new(RichText::new(text).small().color(color(s.accent))).wrap());
+            } else if link(ui, s, text, &t("ov_meldung_oeffnen")) {
+                out.open_reports = true;
+            }
+        });
+        drawn = shown.response.rect;
+        ui.add_space(room);
+    });
+    let mut cross = Rect::NOTHING;
+    if !locked {
+        // On the middle of the text, at the right edge.
+        cross = Rect::from_center_size(pos2(right - BAR_BUTTON / 2.0, drawn.center().y), Vec2::splat(BAR_BUTTON));
+        let meaning = t("ov_meldung_aus");
+        let button =
+            bar_button_named(ui, cross, "x", s.sub, s.red, &meaning, &meaning, "meldung-zeile-aus", &mut out.hint);
+        if button.clicked() {
+            out.hide_report_line = true;
+        }
+    }
+    out.report_line = Some((drawn, cross));
+    out.drawn.push(text.to_string());
+    ui.add_space(2.0);
 }
 
 /// The line "earned today": the sum in green (nought or more) or red, its biggest changes on hover. It has no button:
@@ -969,17 +1058,23 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
         return;
     }
     let head = contracts_head(versekit_core::live_contracts::running(view.contracts), view.contracts_max);
-    quiet(ui, &head);
+    head_with_switch(ui, view, out, &head);
     out.contract_texts.push(head);
-    let folds = |line: &ContractLine| line.complete && !line.grey && !line.goals.is_empty();
+    let behind = view.behind;
+    let folds = |line: &ContractLine| line.complete && !line.grey && !line.goals_below(behind).is_empty();
     // Where one line folds, every title keeps the room of the arrow: the titles stand in one column, the
     // objectives under them indented by as much more.
     let lead = if view.contracts.iter().any(folds) { FOLD_ICON + 2.0 } else { 0.0 };
     let indent = 14.0 + lead;
     for line in view.contracts {
         let text = match line.count {
-            0 | 1 => line.text.render(),
-            count => tf("ov_a_zeile_mehrfach", &[("0", count.into()), ("1", line.text.render().into())]),
+            0 | 1 => line.shown(behind),
+            count => tf("ov_a_zeile_mehrfach", &[("0", count.into()), ("1", line.shown(behind).into())]),
+        };
+        let further = match line.further_goals(behind) {
+            0 => None,
+            1 => Some(t("ov_a_ziel_weiteres")),
+            n => Some(tf("ov_a_ziele_weitere", &[("0", n.into())])),
         };
         let tone = if line.grey { s.sub } else { s.fg };
         // A contract with every blueprint had folds to its line: its objectives come with a click on it.
@@ -1001,7 +1096,13 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
                         image.paint_at(ui, Rect::from_center_size(place.center(), Vec2::splat(FOLD_ICON)));
                     }
                 }
-                ui.add(egui::Label::new(RichText::new(&text).small().color(color(tone))).wrap());
+                let font = TextStyle::Small.resolve(ui.style());
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&text, 0.0, egui::TextFormat::simple(font.clone(), color(tone)));
+                if let Some(further) = &further {
+                    job.append(&format!(" {further}"), 0.0, egui::TextFormat::simple(font, color(s.sub)));
+                }
+                ui.add(egui::Label::new(job).wrap());
             });
             if foldable {
                 fold = Some((head.response.rect, field));
@@ -1036,7 +1137,10 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
         if bar_button_named(ui, rect, "x", s.sub, s.red, &meaning, &name, id, &mut out.hint).clicked() {
             out.hide = Some(line.title.clone());
         }
-        out.contract_texts.push(text);
+        out.contract_texts.push(match further {
+            Some(further) => format!("{text} {further}"),
+            None => text,
+        });
         if let Some(tally) = line.bounty.filter(|_| view.bounty_line) {
             let count = bounty_text(tally);
             ui.horizontal_top(|ui| {
@@ -1057,7 +1161,8 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
         if !unfolded {
             continue;
         }
-        for goal in line.goals.iter().take(OBJECTIVES_MAX) {
+        let below = line.goals_below(behind);
+        for goal in below.iter().take(OBJECTIVES_MAX) {
             ui.horizontal_top(|ui| {
                 ui.add_space(indent);
                 // An empty circle: still open, as on the blueprint list.
@@ -1070,7 +1175,7 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
             });
             out.contract_texts.push(goal.clone());
         }
-        if let Some(rest) = line.goals.len().checked_sub(OBJECTIVES_MAX).filter(|r| *r > 0) {
+        if let Some(rest) = below.len().checked_sub(OBJECTIVES_MAX).filter(|r| *r > 0) {
             let more = tf("ov_ziele_mehr", &[("0", rest.into())]);
             ui.horizontal_top(|ui| {
                 ui.add_space(indent);
@@ -1081,6 +1186,60 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
     }
     cooldown_lines(ui, view, out);
     ui.add_space(2.0);
+}
+
+/// The head of the contracts with the choice of what stands behind each: at the right of the same line, below it
+/// where the overlay is too narrow for both.
+fn head_with_switch(ui: &mut Ui, view: &View, out: &mut Output, head: &str) {
+    let s = view.scheme;
+    let font = TextStyle::Small.resolve(ui.style());
+    let names = Behind::ALL.map(|behind| t(behind.text_key()));
+    let text = ui.painter().layout_no_wrap(head.to_string(), font, color(s.sub)).size().x;
+    let switch: f32 = names.iter().map(|name| crate::channel_switch::segment_width(ui, s, name) + 2.0).sum();
+    let beside = text + switch + 12.0 <= ui.available_width();
+    let label = |ui: &mut Ui| ui.add(egui::Label::new(RichText::new(head).small().color(color(s.sub))).wrap());
+    let mut segments = |ui: &mut Ui| {
+        for (behind, name) in Behind::ALL.into_iter().zip(&names) {
+            let on = view.behind == behind;
+            let hint = t(match behind {
+                Behind::Blueprints => "ov_a_hinter_bauplaene_h",
+                Behind::Objective => "ov_a_hinter_ziel_h",
+            });
+            let (rect, clicked) = segment(ui, s, name, on, &hint, &mut out.hint);
+            out.behind_buttons.push((behind, rect));
+            if clicked && !on {
+                out.behind = Some(behind);
+            }
+        }
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            label(ui);
+            ui.add_space((ui.available_width() - switch).max(0.0));
+            segments(ui);
+        });
+    } else {
+        label(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            segments(ui);
+        });
+    }
+}
+
+/// One choice of the switch in the head of the contracts: where it was drawn and whether it was clicked.
+fn segment(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    name: &str,
+    on: bool,
+    hint_text: &str,
+    hint: &mut Option<String>,
+) -> (Rect, bool) {
+    let response = crate::channel_switch::segment_shape(ui, scheme, name, on, false);
+    let response = hover_hint(ui, response, hint_text, hint);
+    (response.rect, response.clicked())
 }
 
 /// What a standing contract that pays per kill brought in this session; the money is covered in the streamer mode.
@@ -1252,9 +1411,29 @@ fn draw(ui: &mut Ui, view: &View) -> Output {
             }
             body.max.y = (tab_rect.min.y - 4.0).max(body.min.y);
         }
+        // At the bottom the tabs stand under the body: the line takes the room right above them.
+        if let Some(text) = view.report_line.filter(|_| view.bar == BarSide::Bottom) {
+            let id = egui::Id::unique("overlay-meldung-hoehe");
+            let height = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(BAR_BUTTON);
+            let line_rect = Rect::from_min_max(pos2(body.min.x, (body.max.y - height).max(body.min.y)), body.max);
+            let mut line_ui =
+                ui.new_child(egui::UiBuilder::new().max_rect(line_rect).layout(Layout::top_down(Align::Min)));
+            report_line(&mut line_ui, s, text, view.locked, &mut out);
+            let used = line_ui.min_rect().height();
+            if (used - height).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(id, used));
+                ui.ctx().request_repaint();
+            }
+            body.max.y = (line_rect.min.y - 4.0).max(body.min.y);
+        }
         let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
-        if let Some(tabs) = view.tabs.filter(|_| view.bar == BarSide::Top) {
-            tab_row(&mut content, view, tabs, rect, &mut out);
+        if view.bar == BarSide::Top {
+            if let Some(text) = view.report_line {
+                report_line(&mut content, s, text, view.locked, &mut out);
+            }
+            if let Some(tabs) = view.tabs {
+                tab_row(&mut content, view, tabs, rect, &mut out);
+            }
         }
         let keep_clear = |ui: &mut Ui, text: RichText| {
             ui.horizontal(|ui| {
@@ -1367,7 +1546,7 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
             let tint = if *needs { s.accent } else { s.fg };
             let label =
                 egui::Label::new(RichText::new(line).small().color(color(tint))).truncate().sense(Sense::click());
-            let response = content.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&open);
+            let response = tooltip(content.add(label).on_hover_cursor(egui::CursorIcon::PointingHand), &open);
             if response.clicked() {
                 out.open_bank = true;
             }
@@ -1393,7 +1572,7 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
                     for entry in view.rows.iter() {
                         let hint = matches!(entry, Row::Hint { .. });
                         if (hint && hints) || (!hint && finds) {
-                            row(ui, s, entry, out);
+                            row(ui, s, entry, view.locked, out);
                         }
                     }
                 },
@@ -1445,13 +1624,16 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
     let left = ui.cursor().left();
     let right = ui.max_rect().right().min(ui.clip_rect().right() - PAD);
     let room = (right - left).max(BAR_BUTTON);
-    // The hints that came while their tab was not in sight: a dot with their count at the tab of the hints.
+    // The hints that came while their tab was not in sight: a dot with their count at the tab of the hints. The
+    // count is always written out; where the room is short, the name of that tab is cut or left out instead.
     let unseen = view.rows.unseen();
-    let marked = tabs.iter().position(|&pane| pane == Pane::Logs && pane != view.tab).filter(|_| unseen > 0);
+    // In front, the hints are seen at once: the number stays there only for what waits to be read.
+    let in_sight = view.tab == Pane::Logs && view.rows.standing() == 0;
+    let marked = tabs.iter().position(|&pane| pane == Pane::Logs).filter(|_| unseen > 0 && !in_sight);
     let count = if unseen > 9 { "9+".to_string() } else { unseen.to_string() };
     let spoken =
         if unseen == 1 { t("ov_reiter_logs_neu_eins") } else { tf("ov_reiter_logs_neu", &[("0", unseen.into())]) };
-    let (widths, shape) = tab_widths(ui, tabs, room, marked, &count);
+    let fits = tab_fits(ui, tabs, room);
     let layout = Layout::left_to_right(Align::Center);
     let mut chosen = None;
     let drawn = ui.allocate_ui_with_layout(vec2(room, 0.0), layout, |row| {
@@ -1459,13 +1641,9 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
         row.spacing_mut().item_spacing.x = TAB_GAP;
         for (index, &pane) in tabs.iter().enumerate() {
             let name = t(pane.text_key());
-            let most = widths[index];
-            let mark = (marked == Some(index)).then_some(crate::widgets::TabMark {
-                shown: if shape == MarkShape::Count { &count } else { "" },
-                spoken: &spoken,
-                in_padding: shape == MarkShape::Padding,
-            });
-            let tab = crate::widgets::tab_marked(row, s, pane == view.tab, &name, TabSize::Small, most, mark)
+            let fit = fits[index];
+            let mark = (marked == Some(index)).then_some(crate::widgets::TabMark { shown: &count, spoken: &spoken });
+            let tab = crate::widgets::tab_marked(row, s, pane == view.tab, &name, TabSize::Small, fit, mark)
                 .interact(Sense::click_and_drag());
             if pane == view.tab {
                 chosen = Some(tab.rect);
@@ -1484,7 +1662,7 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
                 out.pull_out = Some(pane);
             }
             // A shortened name stands whole in the hint.
-            let told = if most.is_finite() { format!("{name}\n{hint}") } else { hint.clone() };
+            let told = if fit.most.is_finite() { format!("{name}\n{hint}") } else { hint.clone() };
             let told = if mark.is_some() { format!("{spoken}\n{told}") } else { told };
             hover_hint(row, tab, &told, &mut out.hint);
         }
@@ -1497,40 +1675,49 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
 /// The gap between two tabs of the overlay.
 const TAB_GAP: f32 = 2.0;
 
-/// The widest each tab of the overlay may be in `room` (no limit when all of `tabs` fit side by side at the small
-/// size, else an equal share of the room), and the shape of the mark of the tab at `marked`: the count where the names
-/// and the dot with it fit side by side, else the dot alone beside the name, else (the names would have to be cut for
-/// it) the dot in the padding of its tab. No name is cut for the mark.
-fn tab_widths(ui: &Ui, tabs: &[Pane], room: f32, marked: Option<usize>, count: &str) -> (Vec<f32>, MarkShape) {
-    let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
-    let names: f32 = tabs.iter().map(|pane| TabSize::Small.width(ui, &t(pane.text_key()))).sum::<f32>() + gaps;
-    let mark = |shown: &str| {
-        if marked.is_some() { crate::widgets::tab_mark_width(ui, TabSize::Small, Some(shown)) } else { 0.0 }
-    };
-    let (with_count, dot) = (mark(count), mark(""));
-    if names + with_count <= room {
-        return (vec![f32::INFINITY; tabs.len()], MarkShape::Count);
-    }
-    if names + dot <= room {
-        return (vec![f32::INFINITY; tabs.len()], MarkShape::Dot);
-    }
-    if names <= room {
-        return (vec![f32::INFINITY; tabs.len()], MarkShape::Padding);
-    }
-    // Squeezed: an equal share for the names, as without the mark.
-    let share = ((room - gaps) / tabs.len().max(1) as f32).floor();
-    (vec![share; tabs.len()], MarkShape::Padding)
-}
+/// The least room at the sides of a name in a tab of the overlay, left and right together.
+const TAB_INSET_TIGHT: f32 = 4.0;
 
-/// How the mark of a tab is drawn, by the room there is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarkShape {
-    /// A dot with the count, beside the name.
-    Count,
-    /// A dot beside the name.
-    Dot,
-    /// A dot in the padding at the edge of the tab, taking no room.
-    Padding,
+/// How each of `tabs` stands in `room`. The tab of the hints always keeps the room of its count, so that no tab moves
+/// when the count comes. Before a name is cut, the room at the sides of all names shrinks. Where that is not enough,
+/// the names of the other tabs are cut first, the longest ones first, and the name at the count last.
+fn tab_fits(ui: &Ui, tabs: &[Pane], room: f32) -> Vec<TabFit> {
+    let full = TabSize::Small.inset();
+    let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
+    let names: Vec<f32> =
+        tabs.iter().map(|pane| (TabSize::Small.width(ui, &t(pane.text_key())) - full).ceil()).collect();
+    let hints = tabs.iter().position(|&pane| pane == Pane::Logs);
+    let reserve = hints.map_or(0.0, |_| crate::widgets::tab_mark_width(ui, TabSize::Small, Some("9+")).ceil());
+    let free = room - gaps - reserve - names.iter().sum::<f32>();
+    let inset = (free / tabs.len().max(1) as f32).floor().clamp(TAB_INSET_TIGHT, full);
+    let whole = |at: usize| names[at] + inset + if hints == Some(at) { reserve } else { 0.0 };
+    let mut fits: Vec<TabFit> = (0..tabs.len())
+        .map(|at| TabFit { most: f32::INFINITY, inset, least: if hints == Some(at) { whole(at) } else { 0.0 } })
+        .collect();
+    if free >= inset * tabs.len() as f32 {
+        return fits;
+    }
+    // Even a cut tab shows the start of its name.
+    let floor = inset + 2.0 * TabSize::Small.width(ui, "…") - 2.0 * full;
+    let mut left = room - gaps;
+    let mut others: Vec<usize> = (0..tabs.len()).filter(|&at| hints != Some(at)).collect();
+    if let Some(at) = hints {
+        let width = whole(at).min((left - floor * others.len() as f32).max(floor));
+        fits[at] = TabFit { most: width, inset, least: width };
+        left -= width;
+    }
+    // The shortest names first: what they do not need goes to the longer ones.
+    others.sort_by(|&a, &b| names[a].total_cmp(&names[b]));
+    for (done, &at) in others.iter().enumerate() {
+        let share = (left / (others.len() - done) as f32).floor();
+        if whole(at) <= share {
+            left -= whole(at);
+        } else {
+            fits[at].most = share;
+            left -= share;
+        }
+    }
+    fits
 }
 
 /// The compass band above the tabs: dragged out of the window and let go there, it stands in a window of its own.
@@ -1840,6 +2027,9 @@ fn value_row(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
         let forms = value_forms(tile);
         let width_of = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), ink).size().x;
         let name_width = ui.painter().layout_no_wrap(tile.name.clone(), font.clone(), ink).size().x;
+        // The longer form of a row stands where the whole name stays beside it.
+        let longer = tile.row.as_ref().filter(|row| name_width + VALUE_GAP + width_of(row) <= room);
+        let value = longer.unwrap_or(&tile.value);
         // A text takes the first of its forms that stands beside the whole name; where none does, the name gives way
         // and the value takes the row. Any other value keeps up to two thirds of the row, the name takes the rest.
         let beside = forms.iter().find(|form| name_width + VALUE_GAP + width_of(form) <= room);
@@ -1848,7 +2038,7 @@ fn value_row(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
                 (true, crate::text_fit::fit_forms(ui.painter(), std::slice::from_ref(form), font, ink, room))
             }
             (true, None) => (false, crate::text_fit::fit_forms(ui.painter(), &forms, font, ink, room)),
-            (false, _) => (true, crate::text_fit::in_rows(ui.painter(), &tile.value, font, ink, room * VALUE_SHARE, 1)),
+            (false, _) => (true, crate::text_fit::in_rows(ui.painter(), value, font, ink, room * VALUE_SHARE, 1)),
         };
         let value = Rect::from_min_size(
             pos2(inner.right() - galley.size().x, inner.center().y - galley.size().y / 2.0),
@@ -2042,6 +2232,7 @@ mod tests {
     #[test]
     fn a_shortened_tile_names_the_whole_value_on_hover() {
         let mut tile = DashTile {
+            row: None,
             icon: "server",
             name: "Shard".into(),
             value: "PTU use1b · 010".into(),
@@ -2105,6 +2296,7 @@ mod tests {
             rows,
             contracts: &[],
             contracts_max: 10,
+            behind: Behind::Blueprints,
             bounty_line: true,
             hidden: None,
             cooldowns: &[],
@@ -2138,6 +2330,7 @@ mod tests {
             compass: None,
             compass_inside: false,
             channel: None,
+            report_line: None,
         }
     }
 
@@ -2194,6 +2387,7 @@ mod tests {
             chosen: 0,
             tiles: vec![
                 DashTile {
+                    row: None,
                     icon: "heart-pulse",
                     name: "Gesundheit".into(),
                     value: "97 %".into(),
@@ -2203,6 +2397,7 @@ mod tests {
                     text: false,
                 },
                 DashTile {
+                    row: None,
                     icon: "wallet",
                     name: "Kontostand".into(),
                     value: "1,3M".into(),
@@ -2369,6 +2564,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, value)| DashTile {
+                    row: None,
                     icon: "gauge",
                     name: t(&format!("tm_w_{}", keys[i % keys.len()])),
                     value: (*value).into(),
@@ -2518,6 +2714,7 @@ mod tests {
             language::set_thread_language(choice);
             for place in LONGEST_PLACES.iter().chain(&["Lorville", "Everus Harbor"]) {
                 let text_tile = |key: &str, icon: &'static str, value: &str, whole: Option<String>| DashTile {
+                    row: None,
                     icon,
                     name: t(&format!("tm_w_{key}")),
                     value: value.into(),
@@ -2599,6 +2796,7 @@ mod tests {
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
         let tile = |value: &str, text: bool| DashTile {
+            row: None,
             icon: "map-pin",
             name: "Name".into(),
             value: value.into(),
@@ -2704,6 +2902,7 @@ mod tests {
                 let entry = catalog::entry(key).expect("entry");
                 let reading = Reading::Choice(state);
                 DashTile {
+                    row: None,
                     icon: catalog::icon(entry),
                     name: entry.title(),
                     value: catalog::short_in(language::current(), entry, &reading),
@@ -2738,6 +2937,89 @@ mod tests {
         }
     }
 
+    /// What the shapes write, as it shows: a cut text with its ellipsis.
+    fn texts_of(shape: &egui::Shape, into: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                let rows = text.galley.rows.iter();
+                into.push(rows.map(|row| row.glyphs.iter().map(|glyph| glyph.chr).collect::<String>()).collect());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts_of(shape, into)),
+            _ => {}
+        }
+    }
+
+    /// The landing aid as tiles and as a row, in both languages and both widths.
+    #[test]
+    fn the_landing_row_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        use versekit_core::telemetry::catalog::{self, Landing, Reading};
+        use versekit_core::telemetry::look;
+        use versekit_core::telemetry::warnings::Limits;
+        let _language = crate::language_lock();
+        let scheme = dark_and_light()[0];
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        for (choice, word) in [(language::Choice::De, "de"), (language::Choice::En, "en")] {
+            language::set_thread_language(choice);
+            let tiles: Vec<DashTile> = [(96.0, 12.0), (30.0, 9.0)]
+                .into_iter()
+                .map(|(distance, speed)| {
+                    let entry = catalog::entry("landehilfe").expect("entry");
+                    let reading = Reading::Landing(Landing::Sinking { distance, speed });
+                    DashTile {
+                        row: catalog::row_text(entry, &reading),
+                        icon: catalog::icon(entry),
+                        name: entry.title(),
+                        value: catalog::shown(entry, &reading),
+                        gauge: look::gauge_or_none(entry, Some(&reading), &Limits::default()),
+                        lamps: None,
+                        whole: catalog::whole_text(entry, &reading),
+                        text: false,
+                    }
+                })
+                .collect();
+            for (rows_view, size) in
+                [(false, vec2(264.0, 150.0)), (true, vec2(260.0, 150.0)), (true, vec2(480.0, 150.0))]
+            {
+                let board = Dashboard {
+                    presets: Vec::new(),
+                    chosen: 0,
+                    tiles: tiles.clone(),
+                    waiting: None,
+                    names: true,
+                    rows: rows_view,
+                };
+                let mut shown = view(scheme, &rows, &status, Shown::Open);
+                shown.dashboard = Some(&board);
+                shown.parts = Parts::only(Pane::Dashboard);
+                let ctx = egui::Context::default();
+                crate::install(&ctx);
+                crate::apply(&ctx, scheme);
+                let mut drawn = Vec::new();
+                let image = frame(&ctx, scheme, size, 2.0, |ui| {
+                    show(ui, &shown);
+                    let shapes = ui.ctx().graphics(|layers| {
+                        layers.get(ui.layer_id()).map(|list| list.all_entries().cloned().collect::<Vec<_>>())
+                    });
+                    drawn.clear();
+                    for clipped in shapes.unwrap_or_default() {
+                        texts_of(&clipped.shape, &mut drawn);
+                    }
+                });
+                if rows_view {
+                    let name = &tiles[0].name;
+                    let longer = tiles[0].row.as_ref().expect("row form");
+                    let has = |wanted: &str| drawn.iter().any(|text| text == wanted);
+                    assert!(has(name), "{word} {}: the whole name: {drawn:?}", size.x);
+                    assert_eq!(has(longer), size.x > 400.0, "{word} {}: {drawn:?}", size.x);
+                }
+                let kind = if rows_view { "zeilen" } else { "kacheln" };
+                keep(&image, &format!("overlay-landung-{kind}-{word}-{}.png", size.x as u32));
+            }
+        }
+        language::set_thread_language(language::Choice::De);
+    }
+
     #[test]
     fn the_location_in_pictures() {
         use crate::test_picture::{dark_and_light, frame, keep};
@@ -2755,6 +3037,7 @@ mod tests {
             ctx
         };
         let tile = |key: &str, icon: &'static str, value: &str, text: bool| DashTile {
+            row: None,
             icon,
             name: t(&format!("tm_w_{key}")),
             value: value.into(),
@@ -2844,6 +3127,7 @@ mod tests {
             let tiles: Vec<DashTile> = keys
                 .iter()
                 .map(|key| DashTile {
+                    row: None,
                     icon: "gauge",
                     name: t(&format!("tm_w_{key}")),
                     value: "36,5 °C".into(),
@@ -2923,6 +3207,7 @@ mod tests {
         let tiles: Vec<DashTile> = ["36,5 °C", "100 %", "60 bpm", "27,3M", "-0,0 °C"]
             .iter()
             .map(|value| DashTile {
+                row: None,
                 icon: "gauge",
                 name: "x".into(),
                 value: (*value).into(),
@@ -2953,6 +3238,7 @@ mod tests {
         let tiles: Vec<DashTile> = ["gesundheit", "puls", "durst"]
             .iter()
             .map(|key| DashTile {
+                row: None,
                 icon: "gauge",
                 name: t(&format!("tm_w_{key}")),
                 value: "–".into(),
@@ -2989,6 +3275,7 @@ mod tests {
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
         let tile = |key: &str| DashTile {
+            row: None,
             icon: "gauge",
             name: t(&format!("tm_w_{key}")),
             value: "–".into(),
@@ -3085,7 +3372,7 @@ mod tests {
     }
 
     /// New hints, while the tab of the hints is not shown, make a dot with their count at that tab (9+ above nine);
-    /// shown, or without a hint, or with only finds, there is none, and the other tabs keep their widths.
+    /// shown, or without a hint, or with only finds, there is none. The tab keeps the room for it: no tab changes.
     #[test]
     fn a_dot_with_the_count_stands_at_the_tab_of_the_hints() {
         let _language = crate::language_lock();
@@ -3097,8 +3384,7 @@ mod tests {
         for (n, shown) in [(1, "1"), (3, "3"), (9, "9"), (12, "9+")] {
             let (marked, painted) = tabs_of(&unseen_rows(n), 1.0, 520.0, Pane::Blueprints);
             assert!(painted.iter().any(|text| text == shown), "{n}: {shown} in {painted:?}");
-            assert!(width_of(&marked, Pane::Logs) > width_of(&quiet, Pane::Logs) + 2.0, "{n}: the tab takes room");
-            for pane in [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Other] {
+            for pane in Pane::ALL[..5].iter().copied() {
                 assert!(
                     (width_of(&marked, pane) - width_of(&quiet, pane)).abs() < 0.5,
                     "{n}: {pane:?} keeps its width"
@@ -3124,6 +3410,192 @@ mod tests {
         assert!((width_of(&after, Pane::Logs) - width_of(&quiet, Pane::Logs)).abs() < 0.5);
     }
 
+    /// The line about an unread answer stands above the tabs on every tab, whole and inside the window, at both sides
+    /// of the bar and at the narrowest; without it nothing takes room.
+    #[test]
+    fn the_line_about_an_answer_stands_above_the_tabs_on_every_tab() {
+        let _language = crate::language_lock();
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            let line = t("ov_meldung_zeile_viele");
+            for bar in [BarSide::Top, BarSide::Bottom] {
+                for chosen in &Pane::ALL[..5] {
+                    for width in [versekit_core::overlay::MIN_BAR_WIDTH, versekit_core::overlay::DEFAULT_WIDTH] {
+                        let what = format!("{choice:?} {bar:?} {chosen:?} {width}");
+                        let out = with_report_line(Some(&line), bar, *chosen, width as f32, &[]);
+                        let (text, cross) = out.report_line.expect("drawn");
+                        let top = out.tab_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
+                        assert!(text.bottom() <= top + 0.5 && cross.bottom() <= top + 0.5, "{what}: above the tabs");
+                        assert!(text.left() >= 0.0 && cross.right() <= width as f32, "{what}: inside");
+                        assert!(text.right() <= cross.left() + 0.5, "{what}: the cross is free");
+                        assert_eq!(with_report_line(None, bar, *chosen, width as f32, &[]).report_line, None);
+                    }
+                }
+            }
+        }
+    }
+
+    /// At the largest writing on the narrowest overlay the line about an answer stays inside the window, above the
+    /// tabs, with its cross free.
+    #[test]
+    fn the_line_about_an_answer_holds_at_the_largest_writing() {
+        let _language = crate::language_lock();
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            let scheme = theme::by_id("original").expect("scheme");
+            let status = Message::Plain("Status".into());
+            let rows = unseen_rows(1);
+            let zoom = crate::window_zoom(versekit_core::font_size::POINTS_RANGE.1, 130);
+            let width = versekit_core::overlay::MIN_BAR_WIDTH as f32;
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            ctx.set_zoom_factor(zoom);
+            let line = t("ov_meldung_zeile_viele");
+            let mut v = view(scheme, &rows, &status, Shown::Open);
+            v.tabs = Some(&Pane::ALL[..5]);
+            v.report_line = Some(&line);
+            let mut out = Output::default();
+            for _ in 0..3 {
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width * zoom, 600.0 * zoom));
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| out = show(ui, &v));
+                output.textures_delta.clear();
+            }
+            let (text, cross) = out.report_line.expect("drawn");
+            let top = out.tab_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
+            assert!(text.left() >= 0.0 && cross.right() <= width * zoom, "{choice:?}: {text:?} {cross:?} inside");
+            assert!(text.right() <= cross.left() + 0.5, "{choice:?}: the cross is free");
+            assert!(text.bottom() <= top + 0.5 && cross.bottom() <= top + 0.5, "{choice:?}: above the tabs");
+        }
+    }
+
+    /// A click on the line opens the reports, one on its cross hides it; a row about a report opens them too.
+    #[test]
+    fn the_line_and_the_row_about_an_answer_answer_to_a_click() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let line = t("ov_meldung_zeile");
+        let drawn = with_report_line(Some(&line), BarSide::Top, Pane::Blueprints, 420.0, &[]);
+        let (text, cross) = drawn.report_line.expect("drawn");
+        let on_text = pos2(text.left() + BAR_ICON + 20.0, text.center().y);
+        let out = with_report_line(Some(&line), BarSide::Top, Pane::Blueprints, 420.0, &[on_text]);
+        assert!(out.open_reports && !out.hide_report_line, "the text opens");
+        let out = with_report_line(Some(&line), BarSide::Top, Pane::Blueprints, 420.0, &[cross.center()]);
+        assert!(out.hide_report_line && !out.open_reports, "the cross hides");
+    }
+
+    /// The cross stands on the height of the line, and the number of an unread answer stands on the tab of the
+    /// hints also while that tab is in front.
+    #[test]
+    fn an_unread_answer_keeps_its_number_on_the_tab_in_front() {
+        let _language = crate::language_lock();
+        let line = t("ov_meldung_zeile");
+        let drawn = with_report_line(Some(&line), BarSide::Top, Pane::Blueprints, 420.0, &[]);
+        let (text, cross) = drawn.report_line.expect("drawn");
+        assert!((text.center().y - cross.center().y).abs() <= 2.0, "{text:?} {cross:?}");
+        let mut rows = unseen_rows(0);
+        rows.set_standing(1);
+        let (_, painted) = tabs_of(&rows, 1.0, 520.0, Pane::Logs);
+        assert!(painted.iter().any(|text| text == "1"), "{painted:?}");
+    }
+
+    /// With the lock closed the line and the row about an answer are only text: no cross, and a click where they
+    /// stand opens nothing.
+    #[test]
+    fn a_locked_overlay_shows_the_line_about_an_answer_without_link_and_cross() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let line = t("ov_meldung_zeile");
+        let open = report_frames(Some(&line), false, 420.0, &[]);
+        let (text, cross) = open.report_line.expect("drawn");
+        let on_text = pos2(text.left() + BAR_ICON + 20.0, text.center().y);
+        let locked = report_frames(Some(&line), true, 420.0, &[]);
+        let (shown, none) = locked.report_line.expect("still shown");
+        assert_eq!(none, Rect::NOTHING, "no cross");
+        assert!((shown.top() - text.top()).abs() < 4.0, "in its place: {shown:?} {text:?}");
+        let out = report_frames(Some(&line), true, 420.0, &[on_text, cross.center()]);
+        assert!(!out.open_reports && !out.hide_report_line, "nothing takes a click");
+        // The row among the hints: a link with the lock open, text with it closed.
+        for (lock, opens) in [(false, true), (true, false)] {
+            let at = row_link();
+            assert_eq!(report_frames(None, lock, 420.0, &[at]).open_reports, opens, "locked: {lock}");
+        }
+    }
+
+    /// The place of the link of the row about an answer, found by clicking down the overlay with the lock open.
+    fn row_link() -> Pos2 {
+        let mut ys = Vec::new();
+        for y in (20..580).step_by(4) {
+            let at = pos2(60.0, y as f32);
+            if report_frames(None, false, 420.0, &[at]).open_reports {
+                ys.push(y as f32);
+            }
+        }
+        assert!(!ys.is_empty(), "the row is a link while the lock is open");
+        pos2(60.0, ys[ys.len() / 2])
+    }
+
+    /// Frames of an overlay on the tab of the hints with one row about an answer and the line `line`.
+    fn report_frames(line: Option<&str>, locked: bool, width: f32, clicks: &[Pos2]) -> Output {
+        let mut rows = Rows::default();
+        let key = versekit_core::my_reports::HINT_KEYS[0];
+        rows.push(Row::Hint { text: Phrase::new(key).with("0", "Karte leer").into(), contract: None }, 9);
+        frames_with(&rows, line, locked, BarSide::Top, Pane::Logs, width, clicks)
+    }
+
+    /// An overlay with tabs and the line `line`, `width` wide, after a click at each of `clicks`.
+    fn with_report_line(line: Option<&str>, bar: BarSide, chosen: Pane, width: f32, clicks: &[Pos2]) -> Output {
+        frames_with(&unseen_rows(1), line, false, bar, chosen, width, clicks)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn frames_with(
+        rows: &Rows,
+        line: Option<&str>,
+        locked: bool,
+        bar: BarSide,
+        chosen: Pane,
+        width: f32,
+        clicks: &[Pos2],
+    ) -> Output {
+        let scheme = theme::by_id("original").expect("scheme");
+        let status = Message::Plain("Status".into());
+        let tabs = &Pane::ALL[..5];
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        let mut v = view(scheme, rows, &status, Shown::Open);
+        v.tabs = Some(tabs);
+        v.tab = chosen;
+        v.parts = Parts::only(chosen);
+        v.locked = locked;
+        v.bar = bar;
+        v.report_line = line;
+        let mut out = Output::default();
+        let frame = |events: Vec<egui::Event>, out: &mut Output| {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| *out = show(ui, &v));
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            frame(Vec::new(), &mut out);
+        }
+        for &at in clicks {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(at)], &mut out);
+            frame(vec![button(true)], &mut out);
+            frame(vec![button(false)], &mut out);
+        }
+        out
+    }
+
     /// The count in the name for screen readers and in the hint of the tab: the singular is right in both languages.
     #[test]
     fn the_new_hints_are_counted_in_words_in_both_languages() {
@@ -3136,11 +3608,11 @@ mod tests {
         assert_eq!(tf("ov_reiter_logs_neu", &[("0", 12.into())]), "12 new notes");
     }
 
-    /// With the dot, all the tabs stand in one line inside the window, at the width of a new overlay and at the
-    /// narrowest, at every size of the writing, in both languages; where the names fit whole without the dot they
-    /// fit with it (the other tabs keep their width).
+    /// With the number, all the tabs stand in one line inside the window, at the width of a new overlay and at the
+    /// narrowest, at every size of the writing, in both languages; the number is always written out and only the tab
+    /// of the hints gives up room for it.
     #[test]
-    fn with_the_dot_all_the_tabs_stand_in_one_line_and_no_name_is_cut_for_it() {
+    fn with_the_number_all_the_tabs_stand_in_one_line_and_only_its_own_tab_gives_room() {
         let _language = crate::language_lock();
         for choice in [language::Choice::De, language::Choice::En] {
             language::set_thread_language(choice);
@@ -3152,9 +3624,9 @@ mod tests {
                     {
                         let what = format!("{choice:?} {percent} % Stufe {points}, {width}");
                         let (quiet, _) = tabs_of(&Rows::default(), zoom, width, Pane::Blueprints);
-                        let (wide, _) = tabs_of(&Rows::default(), zoom, 2000.0, Pane::Blueprints);
-                        for n in [1, 12] {
-                            let (marked, _) = tabs_of(&unseen_rows(n), zoom, width, Pane::Blueprints);
+                        for (n, count) in [(1, "1"), (12, "9+")] {
+                            let (marked, painted) = tabs_of(&unseen_rows(n), zoom, width, Pane::Blueprints);
+                            assert!(painted.iter().any(|text| text == count), "{what}: the number: {painted:?}");
                             assert_eq!(marked.len(), 5, "{what}: every tab drawn");
                             for (i, (pane, a)) in marked.iter().enumerate() {
                                 assert!((a.top() - marked[0].1.top()).abs() < 0.5, "{what}: {pane:?} in another line");
@@ -3166,17 +3638,13 @@ mod tests {
                                     assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{what}: {a:?} lies on {b:?}");
                                 }
                             }
-                            // No name is cut for the dot: the other tabs keep their widths, the tab of the hints is
-                            // never narrower than without it, and where the names stood whole it is the wider by
-                            // the dot at most.
-                            let whole =
-                                quiet.iter().zip(&wide).all(|((_, a), (_, b))| (a.width() - b.width()).abs() < 0.5);
+                            // The other tabs keep their widths, the tab of the hints is never narrower than without
+                            // the number.
                             for ((pane, a), (_, q)) in marked.iter().zip(&quiet) {
                                 if *pane != Pane::Logs {
                                     assert!((a.width() - q.width()).abs() < 0.5, "{what}: {pane:?} cut for the dot");
                                 } else {
                                     assert!(a.width() >= q.width() - 0.5, "{what}: the tab of the hints got narrower");
-                                    assert!(whole || (a.width() - q.width()).abs() < 0.5, "{what}: widened while cut");
                                 }
                             }
                         }
@@ -3264,6 +3732,7 @@ mod tests {
                 let tiles: Vec<DashTile> = preset
                     .iter()
                     .map(|entry| DashTile {
+                        row: None,
                         icon: "gauge",
                         name: entry.name(),
                         value: "36,5 °C".into(),
@@ -3343,6 +3812,7 @@ mod tests {
             let tiles: Vec<DashTile> = versekit_core::telemetry::catalog::CATALOG[..12]
                 .iter()
                 .map(|entry| DashTile {
+                    row: None,
                     icon: "gauge",
                     name: entry.name(),
                     value: "86 %".into(),
@@ -3438,6 +3908,7 @@ mod tests {
         let tiles: Vec<DashTile> = [0.0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0]
             .into_iter()
             .map(|at| DashTile {
+                row: None,
                 icon: "weight",
                 name: t("tm_w_schwerkraft"),
                 value: "1,00".into(),
@@ -3868,6 +4339,118 @@ mod tests {
 
     /// [`drawn`] with the narrowest width the overlay asks for in that frame.
     fn drawn_with_width(view: &View, width: f32, points: i64, pointer: Option<Pos2>) -> (f32, Vec<Drawn>) {
+        let (out, found) = drawn_all(view, width, points, pointer);
+        (out.min_width, found)
+    }
+
+    /// In 496 points, at the usual size of the writing, every name of the five tabs stands whole, without a number and
+    /// with one or two digits at the hints, and no tab moves or grows when the number comes.
+    #[test]
+    fn every_tab_name_stands_whole_in_496_points_with_and_without_the_number() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let status = Message::Plain("Status".into());
+        let tabs = &Pane::ALL[..5];
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            // The narrowest width that takes all names beside the count with the tight sides: what they take in a very
+            // wide overlay, less the difference of the sides. The overlay is zoomed as a whole, so a window of 496
+            // leaves fewer points the larger the writing is: every width from there up counts.
+            let points = 1;
+            let none = Rows::default();
+            let mut wide = view(scheme, &none, &status, Shown::Open);
+            wide.tabs = Some(tabs);
+            wide.tab = tabs[0];
+            let (wide, _) = drawn_all(&wide, 2000.0, points, None);
+            let taken: f32 = wide.tab_rects.iter().map(|(_, r)| r.width()).sum();
+            // Tight sides are four points together.
+            let tight = taken + 4.0 * TAB_GAP - 5.0 * (TabSize::Small.inset() - 4.0);
+            // Two points more for the rounding of the sides, five for that of the names.
+            let narrowest = (tight + 2.0 * PAD + 7.0).ceil();
+            assert!(narrowest < 400.0, "{choice:?}: {narrowest}");
+            for width in [narrowest, narrowest + 12.0, narrowest + 30.0, 420.0, 440.0, 496.0] {
+                let mut places: Vec<Vec<(Pane, Rect)>> = Vec::new();
+                for hints in [0, 3, 12] {
+                    let mut rows = Rows::default();
+                    for n in 0..hints {
+                        rows.push(Row::Hint { text: Message::Plain(format!("Hinweis {n}")), contract: None }, 20);
+                    }
+                    let mut shown = view(scheme, &rows, &status, Shown::Open);
+                    shown.tabs = Some(tabs);
+                    shown.tab = tabs[0];
+                    shown.parts = Parts::only(tabs[0]);
+                    let (out, found) = drawn_all(&shown, width, points, None);
+                    let what = format!("{choice:?} {width} wide, {hints} hints");
+                    for pane in tabs {
+                        let name = t(pane.text_key());
+                        let drawn = found.iter().find(|d| d.text == name).unwrap_or_else(|| panic!("{what}: {name}"));
+                        assert!(!drawn.cut, "{what}: {name} is cut");
+                    }
+                    assert!(out.tab_rects.iter().all(|(_, r)| r.right() <= width - PAD + 0.5), "{what}: sticks out");
+                    places.push(out.tab_rects);
+                }
+                for other in &places[1..] {
+                    for ((pane, a), (_, b)) in places[0].iter().zip(other) {
+                        let same = (a.left() - b.left()).abs() < 0.5 && (a.width() - b.width()).abs() < 0.5;
+                        assert!(same, "{choice:?} {width}: {pane:?} moves with the number: {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The hint of every tab, and of everything else the pointer can rest on in the top lines, stands whole inside the
+    /// window, in 496 points and in the narrowest width.
+    #[test]
+    fn every_hint_stands_whole_inside_the_window() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let status = Message::Plain("Status".into());
+        let tabs = &Pane::ALL[..5];
+        let line = "Neue Antwort auf deine Meldung: der Scanner zeigt nach dem Patch keine Werte mehr an";
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            let mut rows = rows();
+            rows.push(Row::Hint { text: Message::Plain("Noch ein Hinweis".into()), contract: None }, 20);
+            let mut shown = view(scheme, &rows, &status, Shown::Open);
+            shown.tabs = Some(tabs);
+            shown.tab = tabs[0];
+            shown.parts = Parts::only(tabs[0]);
+            shown.report_line = Some(line);
+            for width in [versekit_core::overlay::MIN_BAR_WIDTH as f32, 496.0] {
+                let points = 1;
+                let (out, _) = drawn_all(&shown, width, points, None);
+                let mut places: Vec<Pos2> = out.tab_rects.iter().map(|(_, r)| r.center()).collect();
+                let lowest = places[0].y;
+                let mut y = 6.0;
+                while y < lowest {
+                    let mut x = 6.0;
+                    while x < width {
+                        places.push(pos2(x, y));
+                        x += 16.0;
+                    }
+                    y += 12.0;
+                }
+                let mut hints = 0;
+                for (index, at) in places.into_iter().enumerate() {
+                    let (_, found) = drawn_all(&shown, width, points, Some(at));
+                    if index < tabs.len() {
+                        let told = t("ov_reiter_h");
+                        assert!(found.iter().any(|d| d.text.contains(&told)), "{choice:?} {width}: no hint at {at:?}");
+                        hints += 1;
+                    }
+                    for d in &found {
+                        let inside = d.left >= -0.5 && d.right <= width + 0.5;
+                        assert!(inside, "{choice:?} {width} at {at:?}: {:?} {} to {}", d.text, d.left, d.right);
+                    }
+                }
+                assert_eq!(hints, tabs.len());
+            }
+        }
+    }
+
+    /// [`drawn`] with the whole output of the last frame.
+    fn drawn_all(view: &View, width: f32, points: i64, pointer: Option<Pos2>) -> (Output, Vec<Drawn>) {
         let ctx = egui::Context::default();
         crate::install(&ctx);
         crate::apply(&ctx, view.scheme);
@@ -3876,7 +4459,7 @@ mod tests {
             style.interaction.tooltip_delay = 0.0;
             style.interaction.show_tooltips_only_when_still = false;
         });
-        let (mut found, mut min_width) = (Vec::new(), 0.0);
+        let (mut found, mut last) = (Vec::new(), Output::default());
         for _ in 0..4 {
             let mut input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))),
@@ -3884,7 +4467,7 @@ mod tests {
             };
             input.events.extend(pointer.map(egui::Event::PointerMoved));
             let mut output = ctx.run_ui(input, |ui| {
-                min_width = show(ui, view).min_width;
+                last = show(ui, view);
             });
             output.textures_delta.clear();
             found = output
@@ -3903,7 +4486,7 @@ mod tests {
                 })
                 .collect();
         }
-        (min_width, found)
+        (last, found)
     }
 
     /// The shard stands at the right of the first line in every text size and the narrowest window: whole and inside
@@ -4910,6 +5493,7 @@ mod tests {
     fn line(title: &str, text: &str, goals: &[&str], grey: bool) -> ContractLine {
         ContractLine {
             bounty: None,
+            contract: None,
             title: title.into(),
             text: Message::Plain(text.into()),
             goals: goals.iter().map(|g| (*g).to_string()).collect(),
@@ -5608,5 +6192,108 @@ mod tests {
             }
         }
         assert!(covered.is_empty(), "painted beside the rounded box:\n{}", covered.join("\n"));
+    }
+
+    /// The choice a click at `target` makes, from whichever frame of the click tells it.
+    fn chosen_by_a_click(v: &View, size: Vec2, target: Pos2) -> Option<Behind> {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, v.scheme);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: target,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut chosen = None;
+        for events in [vec![], vec![egui::Event::PointerMoved(target)], vec![press(true)], vec![press(false)], vec![]] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| chosen = chosen.or(show(ui, v).behind));
+            output.textures_delta.clear();
+        }
+        chosen
+    }
+
+    /// The head of the contracts chooses what stands behind each: the current objective in its wording with the rest
+    /// counted, and no lines of objectives below. A narrow overlay puts the choice below the head, nothing cut off.
+    #[test]
+    fn the_head_of_the_contracts_chooses_what_stands_behind_each() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        for scheme in crate::test_picture::dark_and_light() {
+            let (rows, status) = (rows(), Message::Plain("Status".into()));
+            let lines = contract_lines();
+            let mut shown = view(scheme, &rows, &status, Shown::Open);
+            shown.contracts = &lines;
+            shown.contracts_max = 10;
+            let size = vec2(480.0, 600.0);
+            let (out, texts) = frame(&shown, size, None);
+            assert!(texts.iter().any(|t| t == "Ziel 2"), "the blueprints keep their objectives below: {texts:?}");
+            let names: Vec<Behind> = out.behind_buttons.iter().map(|(behind, _)| *behind).collect();
+            assert_eq!(names, Behind::ALL);
+            let target = out.behind_buttons[1].1.center();
+            assert_eq!(chosen_by_a_click(&shown, size, target), Some(Behind::Objective));
+            let chosen = out.behind_buttons[0].1.center();
+            assert_eq!(chosen_by_a_click(&shown, size, chosen), None, "the chosen one changes nothing");
+
+            shown.behind = Behind::Objective;
+            let (out, texts) = frame(&shown, size, None);
+            assert!(out.contract_texts.contains(&"Eins  →  Ziel 1 (+7 weitere)".to_string()), "{texts:?}");
+            assert!(out.contract_texts.contains(&"Zwei".to_string()), "a silent contract names no objective");
+            assert!(out.contract_texts.contains(&"Drei".to_string()), "no objective named: the title alone");
+            assert!(!texts.iter().any(|t| t.starts_with("Ziel ")), "no lines of objectives below: {texts:?}");
+
+            for width in [480.0_f32, 280.0, 220.0] {
+                let (out, _) = frame(&shown, vec2(width, 600.0), None);
+                let [first, second] = [out.behind_buttons[0].1, out.behind_buttons[1].1];
+                assert!(first.right() <= second.left() + 0.5 || first.bottom() <= second.top() + 0.5, "{width}");
+                for rect in [first, second] {
+                    assert!(rect.left() >= 0.0 && rect.right() <= width + 0.5, "{width}: {rect:?}");
+                }
+            }
+        }
+    }
+
+    /// The pictures of both choices in the overlay, small and large, in both languages.
+    #[test]
+    fn the_contract_choice_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        let _language = crate::language_lock();
+        let goals = ["Barge-Inverter in Shallow Frontier abholen", "Barge-Inverter abliefern"];
+        for (language_choice, name) in [(language::Choice::De, "de"), (language::Choice::En, "en")] {
+            language::set_thread_language(language_choice);
+            let lines = vec![
+                line(
+                    "Rattennest ausräuchern",
+                    "Rattennest ausräuchern  →  Baupläne 1/3 · dir fehlt: Helm",
+                    &goals,
+                    false,
+                ),
+                line("Frachtflug nach Ruin Station", "Frachtflug nach Ruin Station", &[], false),
+            ];
+            let scheme = dark_and_light()[0];
+            let (rows, status) = (rows(), Message::Plain("Status".into()));
+            for (size, scale) in [(vec2(260.0, 330.0), 1.5_f32), (vec2(520.0, 260.0), 2.0)] {
+                for behind in Behind::ALL {
+                    let ctx = egui::Context::default();
+                    crate::install(&ctx);
+                    crate::apply(&ctx, scheme);
+                    let mut shown = view(scheme, &rows, &status, Shown::Open);
+                    shown.contracts = &lines;
+                    shown.behind = behind;
+                    let picture = frame(&ctx, scheme, size, scale, |ui| {
+                        show(ui, &shown);
+                    });
+                    let file = format!("auftraege-{}-{name}-{}.png", behind.saved(), size.x as u32);
+                    if let Some(path) = keep(&picture, &file) {
+                        eprintln!("picture: {}", path.display());
+                    }
+                }
+            }
+        }
     }
 }
